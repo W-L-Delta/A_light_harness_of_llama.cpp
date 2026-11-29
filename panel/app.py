@@ -624,6 +624,51 @@ def port_owner_hint(port: int) -> str:
     return ""
 
 
+VRAM_CACHE = PANEL_DIR / "data" / "pool-vram.json"
+
+
+def _cpu_moe(values: dict, role: str) -> bool:
+    section = "gpu" if role == "base" else role
+    extra = cfg_get(values, section, "extra_args", "")
+    return "--cpu-moe" in extra or "--override-tensor" in extra
+
+
+def estimate_vram_mb(values: dict, role: str, info: dict) -> int:
+    """粗估某个实例占多少显存。
+
+    q4_0 KV 的经验系数是 0.45 MiB /（1024 ctx × 1 层）——用本机 9B
+    ctx 65536 / ngl 35 实测约 1.0 GB 反推出来的。
+    ``--cpu-moe``（或 override-tensor 把专家放 CPU）时权重不在显存里，
+    只算 KV；否则权重按文件大小算（保守）。
+    """
+    ctx = float(info.get("ctx") or 0)
+    ngl = float(info.get("ngl") or 0)
+    kv_mb = (ctx / 1024.0) * ngl * 0.45
+    size_mb = (info.get("size") or 0) / (1024 * 1024)
+    if _cpu_moe(values, role):
+        # --cpu-moe 只把「专家」放内存；注意力/输出层仍在显存，
+        # 实测约占文件体积的 5%（20.6 GB 的 3.6 实测约 1.1 GB）
+        weights_mb = size_mb * 0.05
+    else:
+        weights_mb = size_mb
+    return int(weights_mb + kv_mb)
+
+
+def load_vram_cache() -> dict:
+    try:
+        return json.loads(VRAM_CACHE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_vram_cache(data: dict) -> None:
+    try:
+        VRAM_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        VRAM_CACHE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def gpu_process_mem() -> dict:
     """每个 PID 的显存占用（MiB）。取不到就返回空字典。"""
     try:
@@ -664,8 +709,8 @@ def pool_instance_info(values: dict) -> dict:
             "running": bool(alive),
             "pid": pid,
             "vram_mb": mem.get(pid, 0),
-            "vram_est_mb": int(((info.get("size") or 0) + (info.get("ctx") or 0)
-                                * (info.get("ngl") or 0) * 2 * 0.5) / (1024 * 1024)),
+            "vram_est_mb": estimate_vram_mb(values, role, info),
+            "vram_measured_mb": int(load_vram_cache().get(str(port)) or 0),
             "port_busy": (not alive) and port_in_use(port),
             "port_owner": "" if alive else (port_owner_hint(port) if port_in_use(port) else ""),
             "label": info.get("label") or role,
@@ -1966,6 +2011,7 @@ class Handler(BaseHTTPRequestHandler):
                         owner = port_owner_hint(port) or "未知程序"
                         return self._error(
                             f"端口 {port} 已被占用：{owner}。请先停掉它，或在配置里给 [pool] 换一个 port_base。", 409)
+                before_gpu = (gpu_info() or {}).get("used_mb") or 0
                 log(f"pool instance {action}: {role} -> {' '.join(command[-3:])}")
                 # 输出重定向到文件而不是管道：llama-server 是被 Start-Process 拉起的孙进程，
                 # 会继承 stdout 句柄，用 PIPE 时父进程退出后 read() 等不到 EOF（实测卡 170s 且实例被拖死）
@@ -1994,6 +2040,15 @@ class Handler(BaseHTTPRequestHandler):
                     text = out_file.read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     text = ""
+                if ok and action == "start":
+                    # 用「启动前后总显存增量」作为该实例的实测占用（WDDM 下拿不到每进程值）
+                    after = (gpu_info() or {}).get("used_mb") or 0
+                    delta = after - before_gpu
+                    if delta > 0:
+                        cache = load_vram_cache()
+                        cache[str(port)] = int(delta)
+                        save_vram_cache(cache)
+                        log(f"pool vram measured: {role} -> {delta} MiB")
                 ok = done.returncode == 0
                 return self._json({"ok": ok, "role": role, "action": action,
                                    "output": text[-2000:],
