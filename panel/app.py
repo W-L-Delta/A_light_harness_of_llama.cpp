@@ -543,6 +543,80 @@ def systemd_scope() -> str:
     return scope
 
 
+POOL_PORT_BASE = 8081          # 多模型常驻：实例端口从这里开始分配
+POOL_PORT_MAX = 8087
+
+
+def pool_cfg(values: dict) -> dict:
+    """[pool] 段：多模型常驻的开关、常驻集合与端口起点。"""
+    models = [x.strip().lower() for x in
+              cfg_get(values, "pool", "models", "").split(",") if x.strip()]
+    known = all_roles(values)
+    models = [m for m in models if m in known]
+    base = as_int(cfg_get(values, "pool", "port_base", str(POOL_PORT_BASE)), POOL_PORT_BASE)
+    base = max(1024, min(base, 65000))
+    return {
+        "enabled": cfg_get(values, "pool", "enabled", "false").strip().lower() in ("true", "1", "yes", "on"),
+        "models": models,
+        "port_base": base,
+    }
+
+
+def pool_port_map(values: dict) -> dict:
+    """按常驻集合的顺序分配端口（第一个用 port_base）。"""
+    cfg = pool_cfg(values)
+    out = {}
+    for i, role in enumerate(cfg["models"]):
+        out[role] = min(cfg["port_base"] + i, POOL_PORT_MAX + 64)
+    return out
+
+
+def pool_instance_info(values: dict) -> dict:
+    cfg = pool_cfg(values)
+    ports = pool_port_map(values)
+    models = build_models(values)
+    out = {}
+    for role, port in ports.items():
+        info = models.get(role) or {}
+        alive = health(port)
+        pid = 0
+        try:
+            import re as _re
+            raw = (PANEL_DIR.parent / "logs" / f"llama-server-{port}.pid")
+            pid = int(raw.read_text(encoding="utf-8-sig").strip())
+        except (OSError, ValueError):
+            pid = 0
+        out[role] = {
+            "role": role,
+            "port": port,
+            "base": f"http://127.0.0.1:{port}",
+            "running": bool(alive),
+            "pid": pid,
+            "label": info.get("label") or role,
+            "alias": info.get("alias") or role,
+            "size": info.get("size") or 0,
+            "ctx": info.get("ctx") or 0,
+            "ngl": info.get("ngl") or 0,
+        }
+    return out
+
+
+def pool_instance_cmd(role: str, action: str) -> list:
+    """返回启动/停止某个常驻实例的命令。"""
+    values = parse_conf()
+    ports = pool_port_map(values)
+    port = ports.get(role)
+    if not port:
+        raise ValueError(f"「{role}」不在常驻集合里")
+    if action == "start":
+        if IS_WIN:
+            return launcher_cmd(["-InstanceRole", role, "-InstancePort", str(port)])
+        return ["bash", str(LAUNCHER), "--instance-role", role, "--instance-port", str(port)]
+    if IS_WIN:
+        return launcher_cmd(["-StopInstance", str(port)])
+    return ["bash", str(LAUNCHER), "--stop-instance", str(port)]
+
+
 def control_cmd(action: str, role: str = "") -> list:
     """返回「启动/停止/重启/切换」要执行的命令。
 
@@ -1351,6 +1425,7 @@ def build_state() -> dict:
         "memory": memory_info(pid),
         "active": active,
         "models": models,
+        "pool": {**pool_cfg(values), "instances": pool_instance_info(values)},
         "other_files": others,
         "platform": "win" if IS_WIN else "linux",
         "settings": {
@@ -1751,6 +1826,80 @@ class Handler(BaseHTTPRequestHandler):
                 log(f"model card removed: {key}")
                 return self._json({"ok": True, "removed": key,
                                    "roles": list(all_roles(parse_conf()).keys())})
+            if path == "/api/pool":
+                values = parse_conf()
+                updates = {"pool": {}}
+                if "enabled" in payload:
+                    updates["pool"]["enabled"] = "true" if payload.get("enabled") else "false"
+                if "models" in payload and isinstance(payload.get("models"), list):
+                    known = all_roles(values)
+                    clean = [str(m).strip().lower() for m in payload["models"]
+                             if str(m).strip().lower() in known]
+                    updates["pool"]["models"] = ",".join(clean)
+                if "port_base" in payload:
+                    updates["pool"]["port_base"] = str(
+                        max(1024, min(as_int(payload.get("port_base"), POOL_PORT_BASE), 65000)))
+                if not updates["pool"]:
+                    return self._error("缺少参数", 400)
+                was_enabled = pool_cfg(values)["enabled"]
+                backup_conf()
+                try:
+                    update_conf(updates)
+                except ValueError as exc:
+                    return self._error(str(exc), 400)
+                now_enabled = pool_cfg(parse_conf())["enabled"]
+                # 开关切换时腾显存：开 → 停单实例；关 → 停所有实例
+                if now_enabled and not was_enabled:
+                    try:
+                        subprocess.run(control_cmd("stop"), cwd=str(SCRIPTS),
+                                       capture_output=True, timeout=120,
+                                       creationflags=CREATE_NO_WINDOW)
+                        log("pool enabled: single instance stopped")
+                    except Exception as exc:  # noqa: BLE001
+                        log(f"pool enable: stop main failed: {exc}")
+                if not now_enabled and was_enabled:
+                    for role, port in pool_port_map(parse_conf()).items():
+                        try:
+                            subprocess.run(launcher_cmd(["-StopInstance", str(port)]),
+                                           cwd=str(SCRIPTS), capture_output=True,
+                                           timeout=60, creationflags=CREATE_NO_WINDOW)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    log("pool disabled: instances stopped")
+                log(f"pool config updated: {updates['pool']}")
+                return self._json(pool_cfg(parse_conf()))
+
+            if path == "/api/pool/instance":
+                role = str(payload.get("role") or "").strip().lower()
+                action = str(payload.get("action") or "start").strip().lower()
+                if action not in ("start", "stop"):
+                    return self._error("action 只能是 start / stop", 400)
+                try:
+                    command = pool_instance_cmd(role, action)
+                except ValueError as exc:
+                    return self._error(str(exc), 400)
+                log(f"pool instance {action}: {role} -> {' '.join(command[-3:])}")
+                # 输出重定向到文件而不是管道：llama-server 是被 Start-Process 拉起的孙进程，
+                # 会继承 stdout 句柄，用 PIPE 时父进程退出后 read() 等不到 EOF（实测卡 170s 且实例被拖死）
+                out_file = PANEL_DIR / ".pool-instance.log"
+                try:
+                    if out_file.exists():
+                        out_file.unlink()
+                    with open(out_file, "wb") as handle:
+                        done = subprocess.run(command, cwd=str(SCRIPTS), stdout=handle,
+                                              stderr=subprocess.STDOUT, timeout=280,
+                                              creationflags=CREATE_NO_WINDOW)
+                except subprocess.TimeoutExpired:
+                    return self._error("启动超时（280 秒），去看 logs 里对应实例的日志", 504)
+                try:
+                    text = out_file.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    text = ""
+                ok = done.returncode == 0
+                return self._json({"ok": ok, "role": role, "action": action,
+                                   "output": text[-2000:],
+                                   "instances": pool_instance_info(parse_conf())})
+
             if path == "/api/models/new":
                 key = str(payload.get("key") or "").strip().lower()
                 rel = str(payload.get("file") or "").strip()
