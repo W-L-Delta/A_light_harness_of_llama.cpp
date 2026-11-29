@@ -264,6 +264,100 @@ ROLE_ALIAS_KEY = {
 ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,32}$")
 
 
+def _norm_name(t: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(t or "").lower())
+
+
+def family_of(name: str) -> str:
+    """展示用家族（决定皮肤/图标）：文件名同时含两家时优先 deepseek，
+    保持 DeepSeek-R1-* 这类蒸馏模型仍用 deepseek 皮肤。"""
+    low = str(name or "").lower()
+    if "deepseek" in low:
+        return "deepseek"
+    if "qwen" in low:
+        return "qwen"
+    return "other"
+
+
+def base_family_of(name: str) -> str:
+    """底模家族：蒸馏模型形如 DeepSeek-V4-Pro-Qwen3.5-9B-…，
+    底模是更靠后出现的那个名字（这里应为 qwen）。仅作技术信息展示。"""
+    low = str(name or "").lower()
+    pq, pd = low.find("qwen"), low.find("deepseek")
+    if pq >= 0 and (pd < 0 or pq > pd):
+        return "qwen"
+    if pd >= 0:
+        return "deepseek"
+    return "other"
+
+
+QUANT_RE = re.compile(r"[._\-]?(I?Q\d[\w]*|F16|F32|BF16|F8|MXFP4)$", re.I)
+
+
+def strip_quant(stem: str) -> str:
+    return QUANT_RE.sub("", str(stem or ""))
+
+
+def model_base_name(filename: str) -> str:
+    """从文件名里去掉量化段，得到「模型名+版本」：
+    Qwen3.5-9B-Q4_K_M.gguf -> Qwen3.5-9B
+    DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.Q4_K_M.gguf
+        -> DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic
+    """
+    return strip_quant(Path(str(filename or "")).stem)
+
+
+def mmproj_matches(model_file: str, mmproj_file: str) -> bool:
+    """视觉投影是否「就是」这个模型的投影。
+
+    判定用名字+版本相等，或只差一个很短的尾巴（如 -UD / -INSTRUCT）。
+    不能用「互相包含」：Qwen3.5-9B 的投影会被
+    DeepSeek-V4-Pro-Qwen3.5-9B-...mmproj 误判为匹配（那其实是微调版的投影）。
+    """
+    base = _norm_name(model_base_name(model_file))
+    if not base:
+        return False
+    mm_stem = re.sub(r"mmproj|projector", "", Path(str(mmproj_file or "")).stem, flags=re.I)
+    mm = _norm_name(strip_quant(mm_stem))
+    if not mm:
+        return False
+    if base == mm:
+        return True
+    if mm.startswith(base):                      # 投影名多带了后缀
+        return True
+    if base.startswith(mm) and len(base) - len(mm) <= 6:   # 模型名多带了 -UD 之类
+        return True
+    return False
+
+
+def conf_delete(section_keys: dict, drop_sections=()) -> None:
+    """删掉配置里的若干键 / 整段。"""
+    raw = CONF.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    text = raw.decode("utf-8-sig")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    drops = {str(x).strip().lower() for x in (drop_sections or ())}
+    targets = {str(k).strip().lower(): {str(x).strip().lower() for x in v}
+               for k, v in (section_keys or {}).items()}
+    out, cur = [], "global"
+    for line in text.splitlines():
+        h = HEADER_RE.match(line)
+        if h:
+            cur = h.group(1).strip().lower()
+            out.append(line)
+            continue
+        if cur in drops:
+            continue
+        m = KV_RE.match(line)
+        if m and cur in targets and m.group(2).strip().lower() in targets[cur]:
+            continue
+        out.append(line)
+    body = newline.join(out)
+    if not body.endswith(newline):
+        body += newline
+    CONF.write_bytes((b"\xef\xbb\xbf" if bom else b"") + body.encode("utf-8"))
+
+
 def all_roles(values: dict) -> dict:
     """全部模型槽位：内置三个 + 配置里额外的 [model] 键（用户自建的模型卡）。
 
@@ -873,7 +967,8 @@ def scan_models(values: dict) -> dict:
                 "size": image_size(item),
                 "mmproj": is_mm,
                 "quant": quant_of(item.name),
-                "family": "deepseek" if "deepseek" in low else ("qwen" if "qwen" in low else "other"),
+                "family": family_of(item.name),
+                "base_family": base_family_of(item.name),
                 "configured_as": configured.get(str(item.resolve()).lower(), ""),
                 "role_label": (all_roles(values).get(configured.get(str(item.resolve()).lower(), "").split(":")[0], {}) or {}).get("label", ""),
             })
@@ -905,7 +1000,7 @@ def build_models(values: dict) -> dict:
         path = resolve_path(rel) if rel else None
         low = rel.lower()
         # 注意顺序：DeepSeek-R1 的权重是 Qwen3 蒸馏，文件名里同时含 qwen，必须先判 deepseek
-        family = "deepseek" if "deepseek" in low else ("qwen" if "qwen" in low else "other")
+        family = family_of(rel)
         mmproj_rel = cfg_get(values, section, "mmproj", cfg_get(values, "model", "mmproj", ""))
         mmproj_path = resolve_path(mmproj_rel) if mmproj_rel else None
         mmproj_ok = bool(mmproj_path and mmproj_path.exists())
@@ -913,20 +1008,21 @@ def build_models(values: dict) -> dict:
         # （用户可能给非 Qwen 模型强行配投影；能不能真的看图由模型本身决定，
         #   这里只负责不挡路，并在提示里说明风险）
         if not mmproj_rel:
-            vision_ok, vision_reason = False, "没有为该槽位配置 mmproj（可在「扫描目录」里设为投影）"
+            vision_ok, vision_reason = False, "没有与模型匹配的投影文件（新建卡时会自动配对）"
         elif not mmproj_ok:
             vision_ok, vision_reason = False, "投影文件不存在：" + mmproj_rel
+        elif not mmproj_matches(rel, mmproj_rel):
+            # 交叉配置一律禁用：投影的隐层维度对不上，启动必失败
+            vision_ok, vision_reason = False, ("投影与模型名不匹配，已禁用："
+                                               + os.path.basename(mmproj_rel))
         else:
             vision_ok = True
             vision_reason = "视觉可用（" + os.path.basename(mmproj_rel) + "）"
-            if family != "qwen":
-                vision_reason += " · 该模型非 Qwen 家族，投影可能对不上"
-            stem = Path(rel).stem.split("-")[0].split("_")[0].lower()
-            mm_stem = os.path.basename(mmproj_rel).lower()
-            if stem and stem not in mm_stem:
-                vision_reason += " · 投影名与模型名不匹配，加载可能失败"
         models[role] = {
             "role": role,
+            "builtin": bool(_info.get("builtin", True)),
+            "base_family": base_family_of(rel),
+            "family": family,
             "system_prompt": prompts.get(role, ""),
             "display_name": names.get(role, ""),
             "vision_wanted": bool(vision_wanted.get(role, False)),
@@ -1622,6 +1718,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(target)})
             if path == "/api/models/scan":
                 return self._json(scan_models(parse_conf()))
+            if path == "/api/models/remove":
+                key = str(payload.get("key") or "").strip().lower()
+                values = parse_conf()
+                roles = all_roles(values)
+                if key not in roles:
+                    return self._error(f"没有这个槽位：{key}", 400)
+                if roles[key].get("builtin"):
+                    return self._error("内置槽位不能删除（可以把模型文件换掉）", 400)
+                try:
+                    conf_delete({"model": [key], "server": ["alias_" + key]}, [key])
+                except Exception as exc:  # noqa: BLE001
+                    return self._error(f"删除失败：{exc}", 500)
+                if cfg_get(parse_conf(), "models", "active", "base").lower() == key:
+                    conf_set_active("base")
+                log(f"model card removed: {key}")
+                return self._json({"ok": True, "removed": key,
+                                   "roles": list(all_roles(parse_conf()).keys())})
             if path == "/api/models/new":
                 key = str(payload.get("key") or "").strip().lower()
                 rel = str(payload.get("file") or "").strip()
@@ -1636,6 +1749,7 @@ class Handler(BaseHTTPRequestHandler):
                 values = parse_conf()
                 if key in all_roles(values):
                     return self._error(f"槽位已存在：{key}", 400)
+                mm_rel_in = str(payload.get("mmproj") or "").strip()
                 if not rel:
                     return self._error("请选择模型文件", 400)
                 target = resolve_path(rel)
@@ -1656,6 +1770,14 @@ class Handler(BaseHTTPRequestHandler):
                         "flash_attn": "on",
                     },
                 }
+                if mm_rel_in:
+                    mm_target = resolve_path(mm_rel_in)
+                    if not mm_target.is_file():
+                        return self._error("投影文件不存在：" + mm_rel_in, 400)
+                    mm_norm = str(mm_rel_in).replace("/", os.sep).replace("\\", os.sep)
+                    updates[key]["mmproj"] = mm_norm
+                    if not mmproj_matches(str(rel), mm_rel_in):
+                        log(f"WARN mmproj mismatch for {key}: {mm_rel_in}")
                 backup_conf()
                 update_conf(updates)
                 log(f"model card created: {key} <- {norm}")
