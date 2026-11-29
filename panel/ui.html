@@ -328,6 +328,7 @@
     <div class="models" id="modelList"></div>
     <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
       <button class="btn ghost" id="btnScan" type="button">扫描 models\ 目录</button>
+      <button class="btn" id="btnNewModel" type="button">＋ 新建模型卡</button>
       <span class="hint" id="scanHint">找出目录里还没配置的 gguf，可一键填到槽位</span>
     </div>
     <div id="scanBox" style="display:none;margin-top:10px"></div>
@@ -1202,6 +1203,85 @@
   }
 
   $("#btnScan").addEventListener("click", doScan);
+
+  // ---------------- 新建模型卡 ----------------
+  async function newModelCard() {
+    let files = [];
+    try {
+      const r = await fetch("/api/models/scan", { cache: "no-store" });
+      const j = await r.json();
+      if (r.ok) files = (j.files || []).filter((f) => !f.mmproj);
+    } catch (e) {}
+
+    const mask = document.createElement("div");
+    mask.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;display:flex;align-items:center;justify-content:center";
+    const opts = files.map((f) => `<option value="${esc(f.rel)}">${esc(f.name)} · ${(f.size/1024**3).toFixed(2)} GB</option>`).join("");
+    mask.innerHTML = `
+      <div style="background:#161d27;border:1px solid #2a3644;border-radius:12px;padding:18px;width:520px;max-width:92vw;color:#dbe4ef">
+        <div style="font-size:14px;font-weight:600;margin-bottom:12px">新建模型卡</div>
+        <div style="display:grid;gap:9px;font-size:12px">
+          <label>槽位名（小写字母/数字/下划线，2-24 字符）
+            <input id="nmKey" placeholder="例如 qwen3_8b" style="width:100%;margin-top:3px">
+          </label>
+          <label>显示名（可留空，默认同槽位名）
+            <input id="nmLabel" placeholder="例如 千问3.8" style="width:100%;margin-top:3px">
+          </label>
+          <label>模型文件
+            <select id="nmFile" style="width:100%;margin-top:3px">
+              ${opts || '<option value="">（没扫描到 gguf，请先用「扫描」或手填路径）</option>'}
+            </select>
+          </label>
+          <label>或手动填路径（相对仓库根，或绝对路径）
+            <input id="nmPath" placeholder="models\MyModel-Q4_K_M.gguf" style="width:100%;margin-top:3px">
+          </label>
+          <div style="display:flex;gap:10px">
+            <label style="flex:1">上下文
+              <input id="nmCtx" type="number" value="32768" min="1024" step="1024" style="width:100%;margin-top:3px">
+            </label>
+            <label style="flex:1">GPU 层数
+              <input id="nmNgl" type="number" value="99" min="0" max="256" style="width:100%;margin-top:3px">
+            </label>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
+          <button class="btn ghost" id="nmCancel" type="button">取消</button>
+          <button class="btn" id="nmOk" type="button">创建</button>
+        </div>
+        <div class="hint" id="nmHint" style="margin-top:8px"></div>
+      </div>`;
+    document.body.appendChild(mask);
+    const close = () => mask.remove();
+    mask.querySelector("#nmCancel").onclick = close;
+    mask.addEventListener("mousedown", (e) => { if (e.target === mask) close(); });
+    mask.querySelector("#nmOk").onclick = async () => {
+      const key = mask.querySelector("#nmKey").value.trim().toLowerCase();
+      const label = mask.querySelector("#nmLabel").value.trim();
+      const manual = mask.querySelector("#nmPath").value.trim();
+      const file = manual || mask.querySelector("#nmFile").value;
+      const hint = mask.querySelector("#nmHint");
+      if (!/^[a-z0-9_]{2,24}$/.test(key)) { hint.style.color = "var(--red)"; hint.textContent = "槽位名不合法"; return; }
+      if (!file) { hint.style.color = "var(--red)"; hint.textContent = "请选择或填写模型文件"; return; }
+      hint.style.color = "var(--dim)"; hint.textContent = "创建中…";
+      try {
+        const r = await fetch("/api/models/new", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key, label, file,
+            ctx: Number(mask.querySelector("#nmCtx").value) || 32768,
+            ngl: Number(mask.querySelector("#nmNgl").value) || 99 }),
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        close();
+        refresh();
+        setTimeout(() => location.reload(), 600);
+      } catch (e) {
+        hint.style.color = "var(--red)";
+        hint.textContent = "失败：" + e.message;
+      }
+    };
+  }
+
+  $("#btnNewModel").addEventListener("click", newModelCard);
 
   function fmtUptime(sec) {
     if (sec < 60) return sec + " 秒";

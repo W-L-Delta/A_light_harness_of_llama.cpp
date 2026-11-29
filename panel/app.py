@@ -261,6 +261,34 @@ ROLE_ALIAS_KEY = {
     "qwen36": "alias_qwen36",
     "deepseek": "alias_deepseek",
 }
+ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,24}$")
+
+
+def all_roles(values: dict) -> dict:
+    """全部模型槽位：内置三个 + 配置里额外的 [model] 键（用户自建的模型卡）。
+
+    返回 {role: {label, switch, file_key, alias_key, builtin}}
+    """
+    roles = {}
+    for r, label, sw in ROLES:
+        roles[r] = {"label": label, "switch": sw, "file_key": ROLE_FILE_KEY[r],
+                    "alias_key": ROLE_ALIAS_KEY[r], "builtin": True}
+    model_sec = values.get("model") or {}
+    # [model] 段里既有 base 的 model=...，也有 qwen36/deepseek/自建卡的条目，
+    # 所以要把「内置键名」和「内置值名」都排除，否则会多出一个叫 model 的假槽位
+    builtin_keys = set(ROLE_FILE_KEY) | set(ROLE_FILE_KEY.values())
+    for key, rel in model_sec.items():
+        k = str(key).strip().lower()
+        if not rel or k in builtin_keys or k == "mmproj" or k in roles:
+            continue
+        if not ROLE_KEY_RE.match(k):
+            continue
+        label = cfg_get(values, "server", "alias_" + k, "") or k
+        roles[k] = {"label": label, "switch": k, "file_key": k,
+                    "alias_key": "alias_" + k, "builtin": False}
+    return roles
+
+
 CACHE_TYPES = {"f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"}
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -373,7 +401,8 @@ def control_cmd(action: str, role: str = "") -> list:
     """
     if IS_WIN:
         if action == "switch" and role:
-            return launcher_cmd([ROLE_SWITCH[role]])
+            sw = (all_roles(parse_conf()).get(role) or {}).get("switch") or role
+        return launcher_cmd([sw])
         if action == "restart":
             return launcher_cmd([])
         if action == "stop":
@@ -807,8 +836,8 @@ def scan_models(values: dict) -> dict:
     scan_dirs = []
     if models_dir.is_dir():
         scan_dirs.append(models_dir)
-    for _role in ROLE_FILE_KEY:
-        _rel = cfg_get(values, "model", ROLE_FILE_KEY[_role], "")
+    for _role, _info in all_roles(values).items():
+        _rel = cfg_get(values, "model", _info["file_key"], "")
         if not _rel:
             continue
         try:
@@ -840,12 +869,12 @@ def scan_models(values: dict) -> dict:
                 "quant": quant_of(item.name),
                 "family": "deepseek" if "deepseek" in low else ("qwen" if "qwen" in low else "other"),
                 "configured_as": configured.get(str(item.resolve()).lower(), ""),
-                "role_label": ROLE_LABEL.get(configured.get(str(item.resolve()).lower(), "").split(":")[0], ""),
+                "role_label": (all_roles(values).get(configured.get(str(item.resolve()).lower(), "").split(":")[0], {}) or {}).get("label", ""),
             })
     return {
         "root": str(models_dir),
         "files": files,
-        "slots": [{"role": r, "label": l} for r, l, _ in ROLES],
+        "slots": [{"role": r, "label": i["label"]} for r, i in all_roles(values).items()],
     }
 
 
@@ -863,9 +892,10 @@ def build_models(values: dict) -> dict:
     # 视觉投影（mmproj）只对支持多模态的模型有意义，且必须真的存在投影文件
 
     models = {}
-    for role, label, _switch in ROLES:
+    for role, _info in all_roles(values).items():
+        label = _info["label"]
         section = "gpu" if role == "base" else role
-        rel = cfg_get(values, "model", ROLE_FILE_KEY[role], "")
+        rel = cfg_get(values, "model", _info["file_key"], "")
         path = resolve_path(rel) if rel else None
         low = rel.lower()
         # 注意顺序：DeepSeek-R1 的权重是 Qwen3 蒸馏，文件名里同时含 qwen，必须先判 deepseek
@@ -889,7 +919,7 @@ def build_models(values: dict) -> dict:
             "path": str(path) if path else "",
             "exists": bool(path and path.exists()),
             "size": image_size(path) if path else 0,
-            "alias": cfg_get(values, "server", ROLE_ALIAS_KEY[role], ""),
+            "alias": cfg_get(values, "server", _info["alias_key"], "") or role,
             "section": section,
             "ngl": as_int(cfg_get(values, section, "n_gpu_layers", gpu_defaults["ngl"]), gpu_defaults["ngl"]),
             "ctx": as_int(cfg_get(values, section, "ctx_size", gpu_defaults["ctx"]), gpu_defaults["ctx"]),
@@ -934,7 +964,7 @@ def load_vision() -> dict:
 
 
 def save_vision(role: str, on: bool) -> dict:
-    roles = {r[0] for r in ROLES}
+    roles = set(all_roles(parse_conf()))
     if role not in roles:
         raise ValueError(f"未知模型：{role}")
     data = load_vision()
@@ -947,7 +977,7 @@ def save_vision(role: str, on: bool) -> dict:
 
 
 def save_name(role: str, name: str) -> dict:
-    roles = {r[0] for r in ROLES}
+    roles = set(all_roles(parse_conf()))
     if role not in roles:
         raise ValueError(f"未知模型：{role}")
     data = load_names()
@@ -966,7 +996,7 @@ def save_name(role: str, name: str) -> dict:
 
 
 def save_prompt(role: str, text: str) -> dict:
-    roles = {r[0] for r in ROLES}
+    roles = set(all_roles(parse_conf()))
     if role not in roles:
         raise ValueError(f"未知模型：{role}")
     data = load_prompts()
@@ -1005,7 +1035,7 @@ def web_cfg(values: dict) -> dict:
 def router_cfg(values: dict) -> dict:
     sel = cfg_get(values, "router", "roles", "base,deepseek")
     roles = [r.strip().lower() for r in sel.split(",") if r.strip()]
-    roles = [r for r in roles if r in ROLE_FILE_KEY]
+    roles = [r for r in roles if r in all_roles(values)]
     return {
         "enabled": cfg_get(values, "router", "enabled", "false").strip().lower() in ("true", "1", "yes", "on"),
         "models_max": max(1, min(8, as_int(cfg_get(values, "router", "models_max", "2"), 2))),
@@ -1025,8 +1055,9 @@ def write_models_ini(values: dict, roles: list) -> str:
     out.append("")
     for role in roles:
         section = "gpu" if role == "base" else role
-        key = ROLE_FILE_KEY.get(role, "model")
-        alias = cfg_get(values, "server", ROLE_ALIAS_KEY.get(role, "alias"), role)
+        _ri = all_roles(values).get(role) or {}
+        key = _ri.get("file_key", "model")
+        alias = cfg_get(values, "server", _ri.get("alias_key", "alias"), role)
         rel = cfg_get(values, "model", key, "")
         if not rel:
             continue
@@ -1572,11 +1603,47 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "path": str(target)})
             if path == "/api/models/scan":
                 return self._json(scan_models(parse_conf()))
+            if path == "/api/models/new":
+                key = str(payload.get("key") or "").strip().lower()
+                rel = str(payload.get("file") or "").strip()
+                label = str(payload.get("label") or "").strip()[:40]
+                ctx = as_int(payload.get("ctx"), 32768)
+                ngl = as_int(payload.get("ngl"), 99)
+                if not ROLE_KEY_RE.match(key):
+                    return self._error("槽位名只能是小写字母/数字/下划线，2-24 字符", 400)
+                values = parse_conf()
+                if key in all_roles(values):
+                    return self._error(f"槽位已存在：{key}", 400)
+                if not rel:
+                    return self._error("请选择模型文件", 400)
+                target = resolve_path(rel)
+                if not target.is_file() or target.suffix.lower() != ".gguf":
+                    return self._error("模型文件不存在或不是 .gguf：" + rel, 400)
+                low = target.name.lower()
+                if "mmproj" in low or "projector" in low:
+                    return self._error("这是视觉投影文件，不能当主模型", 400)
+                norm = str(rel).replace("/", os.sep).replace("\\", os.sep)
+                updates = {
+                    "model": {key: norm},
+                    "server": {"alias_" + key: label or key},
+                    key: {
+                        "ctx_size": str(max(1024, min(ctx, 1048576))),
+                        "n_gpu_layers": str(max(0, min(ngl, 256))),
+                        "cache_type_k": "q4_0",
+                        "cache_type_v": "q4_0",
+                        "flash_attn": "on",
+                    },
+                }
+                backup_conf()
+                update_conf(updates)
+                log(f"model card created: {key} <- {norm}")
+                return self._json({"ok": True, "key": key,
+                                   "roles": list(all_roles(parse_conf()).keys())})
             if path == "/api/models/assign":
                 role = str(payload.get("role") or "").strip().lower()
                 rel = str(payload.get("rel") or "").strip()
                 mm_rel = str(payload.get("mmproj") or "").strip()
-                if role not in ROLE_FILE_KEY:
+                if role not in all_roles(parse_conf()):
                     return self._error(f"未知模型槽位：{role}", 400)
                 if not rel and not mm_rel:
                     return self._error("缺少文件", 400)
@@ -1587,7 +1654,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._error("文件不存在或不是 .gguf：" + rel, 400)
                     if "mmproj" in target.name.lower() or "projector" in target.name.lower():
                         return self._error("这是视觉投影文件，不能当主模型", 400)
-                    updates["model"] = {ROLE_FILE_KEY[role]: rel.replace("/", "\\")}
+                    _ri = all_roles(parse_conf()).get(role) or {}
+                updates["model"] = {_ri.get("file_key", role): rel.replace("/", "\\")}
                 if mm_rel:
                     mm_target = resolve_path(mm_rel)
                     if not mm_target.exists():
@@ -1622,7 +1690,8 @@ class Handler(BaseHTTPRequestHandler):
                 if "models_max" in payload:
                     updates["router"]["models_max"] = str(max(1, min(8, as_int(payload.get("models_max"), 2))))
                 if isinstance(roles, list):
-                    clean = [str(r).strip().lower() for r in roles if str(r).strip().lower() in ROLE_FILE_KEY]
+                    _allowed = set(all_roles(parse_conf()))
+                    clean = [str(r).strip().lower() for r in roles if str(r).strip().lower() in _allowed]
                     updates["router"]["roles"] = ",".join(clean) or "base"
                 if updates["router"]:
                     update_conf(updates)
@@ -1733,7 +1802,7 @@ class Handler(BaseHTTPRequestHandler):
 
         values = parse_conf()
         role = str(payload.get("model") or cfg_get(values, "models", "active", "base")).lower()
-        if role not in ROLE_SWITCH:
+        if role not in all_roles(values):
             return self._error(f"未知模型: {role}")
 
         section = "gpu" if role == "base" else role
@@ -1772,7 +1841,8 @@ class Handler(BaseHTTPRequestHandler):
             save_vision(role, vision)
         except ValueError:
             pass
-        model_rel = cfg_get(values, "model", ROLE_FILE_KEY.get(role, ""), "").lower()
+        _ri = all_roles(values).get(role) or {}
+        model_rel = cfg_get(values, "model", _ri.get("file_key", ""), "").lower()
         if not ("qwen" in model_rel and "deepseek" not in model_rel):
             # 非 Qwen 家族没有对应的视觉投影，强制关闭
             updates["vision"]["enabled"] = "false"
@@ -1814,7 +1884,7 @@ class Handler(BaseHTTPRequestHandler):
                 write_models_ini(parse_conf(), router_cfg(parse_conf())["roles"])
         except Exception:  # noqa: BLE001
             pass
-        if not JOB.start("apply", [ROLE_SWITCH[role]]):
+        if not JOB.start("apply", [_ri.get("switch") or role]):
             return self._error("启动任务失败", 409)
         return self._json({"ok": True, "written": updates, "job": JOB.snapshot()}, 202)
 

@@ -112,12 +112,16 @@ resolve_model() {
 build_args() {
   local role section model alias
   role="$(gv models active base)"
-  case "$role" in
-    base)     section="gpu";      model="$(gv model model '')";    alias="$(gv server alias '')" ;;
-    qwen36)   section="qwen36";   model="$(gv model qwen36 '')";   alias="$(gv server alias_qwen36 '')" ;;
-    deepseek) section="deepseek"; model="$(gv model deepseek '')"; alias="$(gv server alias_deepseek '')" ;;
-    *)        section="gpu";      model="$(gv model model '')";    alias="$(gv server alias '')" ;;
-  esac
+  if [ "$role" = "base" ]; then
+    section="gpu"
+    model="$(gv model model '')"
+    alias="$(gv server alias '')"
+  else
+    # 内置的 qwen36/deepseek 与自建卡都按「同名段 + [model] 同名键」取
+    section="$role"
+    model="$(gv model "$role" '')"
+    alias="$(gv server "alias_${role}" '')"
+  fi
 
   [ -n "$model" ] || die "配置里 [model] 没写模型文件（当前角色 $role）"
   local raw_model="$model"
@@ -310,6 +314,13 @@ for a in "$@"; do
     --base|-Base)                  ACTION="switch"; ROLE_ARG="base" ;;
     --qwen36|-Qwen36)              ACTION="switch"; ROLE_ARG="qwen36" ;;
     --deepseek|-DeepSeek)          ACTION="switch"; ROLE_ARG="deepseek" ;;
+    --[a-z0-9_]*|-*)               # 自建模型卡：--<槽位名>
+      _r="$(printf '%s' "$a" | sed -E 's/^-+//' | tr '[:upper:]' '[:lower:]')"
+      if printf '%s' "$_r" | grep -qE '^[a-z0-9_]{2,24}$'; then
+        ACTION="switch"; ROLE_ARG="$_r"
+      else
+        warn "忽略未知参数：$a"
+      fi ;;
     -h|--help|help)                sed -n '2,20p' "$0"; exit 0 ;;
     *) warn "忽略未知参数：$a" ;;
   esac
