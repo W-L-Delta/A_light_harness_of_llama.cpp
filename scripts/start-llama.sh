@@ -82,13 +82,19 @@ running_pid() {
   local pid; pid="$(cat "$PID_FILE" 2>/dev/null)"
   [ -n "$pid" ] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
+  # 身份校验：PID 会被复用，只有确实是 llama-server 才算
+  if [ -r "/proc/$pid/comm" ]; then
+    case "$(cat "/proc/$pid/comm" 2>/dev/null)" in
+      llama-server*) : ;;
+      *) return 1 ;;
+    esac
+  fi
   printf '%s' "$pid"
 }
 
 find_server() {
   local c
-  for c in "$ROOT/bin/cuda/llama-server" "$ROOT/bin/vulkan/llama-server" \
-           "$ROOT/bin/llama-server" "$ROOT/bin/build/bin/llama-server"; do
+  for c in "$ROOT"/bin/*/llama-server "$ROOT/bin/llama-server" "$ROOT/bin/build/bin/llama-server"; do
     [ -x "$c" ] && { printf '%s' "$c"; return 0; }
   done
   command -v llama-server 2>/dev/null && return 0
@@ -111,6 +117,11 @@ resolve_model() {
 # ------------------------------------------------------------ 参数拼装
 build_args() {
   local role section model alias
+  case "$(gv router enabled false)" in
+    true|1|yes|on)
+      warn "Linux 启动器暂不支持 [router] 多模型模式：只启动 [models] active 指定的模型"
+      ;;
+  esac
   role="$(gv models active base)"
   if [ "$role" = "base" ]; then
     section="gpu"
@@ -152,6 +163,9 @@ build_args() {
   [ -n "$ctv" ] && ARGS+=(--cache-type-v "$ctv")
   case "$fa" in on|off|auto) ARGS+=(-fa "$fa") ;; esac
   [ -n "$reason" ] && ARGS+=(--reasoning-format "$reason")
+  # 工具调用依赖 chat template：默认开启 --jinja（可在 [server] jinja = false 关掉）
+  local jinja; jinja="$(gv server jinja true)"
+  case "$jinja" in true|1|yes|on) ARGS+=(--jinja) ;; esac
 
   # KV 量化必须配 flash-attn
   if [ -n "$ctk$ctv" ] && [ "$fa" = "off" ]; then
@@ -228,7 +242,13 @@ do_start() {
   say "启动：$ROLE_NAME → $(basename "$MODEL_PATH")  (ctx=$CTX_SIZE, 端口 $PORT)"
 
   # shellcheck disable=SC2086
-  nohup "$server" "${ARGS[@]}" >"$OUT_LOG" 2>"$ERR_LOG" &
+  # 日志轮转：超过 8MB 先挪一份，避免每次重启都清空历史
+  for f in "$OUT_LOG" "$ERR_LOG"; do
+    if [ -f "$f" ] && [ "$(stat -c%s "$f" 2>/dev/null || echo 0)" -gt 8388608 ]; then
+      mv -f "$f" "$f.1" 2>/dev/null || true
+    fi
+  done
+  nohup "$server" "${ARGS[@]}" >>"$OUT_LOG" 2>>"$ERR_LOG" &
   local pid=$!
   printf '%s\n' "$pid" > "$PID_FILE"
   guard "start pid=$pid role=$ROLE_NAME"

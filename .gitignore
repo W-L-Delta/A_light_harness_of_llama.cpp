@@ -1,31 +1,26 @@
-# 模型权重（体积大，自己放�?models/*.gguf
-models/*.webp
-models/**/*.gguf
+# 模型权重（体积大，自己放）
+models/
+*.gguf
+*.ggml
 
-# llama.cpp 二进制与运行�?bin/*
-!bin/README.md
-
-# 运行期数据（聊天记录、备份、日志、缓存）
-panel/data/
-panel/backups/
-panel/__pycache__/
-panel/*.log
+# llama.cpp 二进制与运行产物
+bin/
 logs/
+*.pid
 *.log
 
-# 构建产物（外�?exe / 依赖 DLL / 皮肤大图�?chat-app/*.exe
+# 构建产物（exe / 依赖 DLL / 皮肤大图）
+chat-app/*.exe
 chat-app/*.dll
-chat-app/screenshot*.png
-
-# 其它
-.vs/
-.idea/
-*.user
-*.tmp
-Thumbs.db
-
-# Release �������
 dist/
 
+# Python 缓存
+__pycache__/
 **/__pycache__/
-**/*.pyc
+*.pyc
+
+# 本机配置与会话数据（含绝对路径）
+scripts/llama.conf.ini
+panel/data/
+panel/sessions/
+*.tmp

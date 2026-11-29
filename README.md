@@ -35,7 +35,7 @@ Windows 上的本地大模型**一体化客户端**：原生窗口（WinForms + 
 - **提示词**：每个模型独立的模型提示词，与对话程序里的系统提示词叠加
 - **采样**：temperature / top_p / top_k / min_p / presence / frequency / repeat / dry
 
-每个模型（`[gpu]` / `[qwen36]` / `[deepseek]`）各存一份，切换模型不用重新调。
+每个模型一个段（`[gpu]` 给 base，其它模型用 `[<槽位名>]`）各存一份，切换模型不用重新调。
 
 ## 功能
 
@@ -177,7 +177,8 @@ cd ~/llama-local
 ./scripts/start-llama.sh --status
 ./scripts/start-llama.sh --stop
 ./scripts/start-llama.sh --ensure      # 挂了才拉起
-./scripts/start-llama.sh --base|--qwen36|--deepseek   # 切模型槽位
+./scripts/start-llama.sh --base             # 切到 base
+./scripts/start-llama.sh --<槽位名>          # 切到任意模型卡
 systemctl --user status llama-server   # 用 systemd 时的状态
 ```
 
@@ -349,7 +350,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
 - 勾选要挂的模型 + 设上限（`models_max`），点「保存并重启为多模型」
 - 面板会把 `scripts/models.ini` 按勾选**自动生成**（段名 = 模型别名，保证和请求里的 id 一致）
 - 未载入的模型会在**首次被请求时自动加载**，超出上限时按最近使用淘汰
-- 多模型下每个模型的 ctx 会被压到 `[router] ctx_cap`（默认 16384），否则显存放不下
+- 多模型下每个模型的 ctx 会被压到 `[router] ctx_cap`（默认 16384；Linux 启动器暂不支持 router），否则显存放不下
 
 **8 GB 显存的实测**（Qwen3.5-9B + DeepSeek-R1-8B，ctx 8192 / ngl 20）：
 
@@ -366,6 +367,21 @@ powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
 
 **皮肤**：进入「AI 间对话」模式的会话会自动回落到默认皮肤（纯黑、无背景图），
 因为那时没有单一主角；退出该模式即恢复按模型家族取皮肤。手选皮肤仍然优先。
+
+## 工具调用与 `--jinja`
+
+模型要通过 OpenAI 兼容接口输出 `tool_calls`，需要用它的 chat template 渲染对话，
+因此两个启动脚本默认都会追加 **`--jinja`**。如果你的 llama.cpp 构建或模型模板不兼容，
+可以在配置里关掉：
+
+```ini
+[server]
+jinja = false
+```
+
+> **从旧版本升级**：固定槽位只剩 `base`（它同时是兜底，不能删）。配置里若还留着
+> `[model] qwen36` / `[model] deepseek`，它们会自动变成普通模型卡——照常用、能改名或删除，
+> 不需要手动迁移。
 
 ## 联网功能（web_search / web_fetch）
 
@@ -470,7 +486,7 @@ http://127.0.0.1:8090/?privacy=1
 
 - **一个 llama-server，多个客户端**：控制台和对话页都通过 HTTP 访问 8080，模型只加载一份
 - **配置即真相**：`llama.conf.ini` 是唯一配置源，控制台写它，启动脚本读它
-- **参数按模型独立**：每个模型有自己的段（`[gpu]` / `[qwen36]` / `[deepseek]`），采样、上下文、KV 类型互不影响
+- **参数按模型独立**：base 用 `[gpu]`，自建卡用 `[<槽位名>]`，采样、上下文、KV 类型互不影响
 - **安全默认**：面板与 llama-server 只监听 `127.0.0.1`；工具按会话授权；联网工具可整体关闭
 
 更多细节见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 与 [`docs/CONFIG.md`](docs/CONFIG.md)。

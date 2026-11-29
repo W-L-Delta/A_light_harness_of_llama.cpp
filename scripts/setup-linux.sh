@@ -188,7 +188,7 @@ if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
 
   DESK_DIR="$HOME/.local/share/applications"
   mkdir -p "$DESK_DIR"
-  sed -e "s#\$HOME/llama-local#$ROOT#g" \
+  sed -e "s#@ROOT@#$ROOT#g" \
       "$ROOT/scripts/llama-local.desktop" > "$DESK_DIR/llama-local.desktop"
   ok "已写入 $DESK_DIR/llama-local.desktop"
 fi

@@ -31,11 +31,17 @@ if ($Remove) {
 if (-not (Test-Path $Runner)) { throw "缺少 $Runner，先按 README 编译 windowless-runner.cs" }
 if (-not (Test-Path $Script)) { throw "缺少 $Script" }
 
-# 路径没有空格，不必给 schtasks 的 /TR 再加内层引号
-$action = "$Runner powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $Script -EnsureRunning"
+# 用计划任务 API 而不是 schtasks /TR：由它负责引号，安装路径含空格也不会坏
+$action = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Script`" -EnsureRunning"
 
-schtasks.exe /Create /TN $TaskName /F /SC MINUTE /MO $Interval /RL LIMITED /TR $action | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "schtasks /Create 失败，退出码 $LASTEXITCODE" }
+try {
+    $taskAction = New-ScheduledTaskAction -Execute $Runner -Argument $action
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $Interval)
+    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $TaskName -Action $taskAction -Trigger $trigger -Principal $principal -Force | Out-Null
+} catch {
+    throw "注册计划任务失败：$($_.Exception.Message)"
+}
 
 # 电池策略保持 Windows 默认：DisallowStartIfOnBatteries = True、
 # StopIfGoingOnBatteries = True。这是机主明确要求的行为（不插电就不保活），

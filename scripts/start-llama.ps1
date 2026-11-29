@@ -118,6 +118,13 @@ function Stop-Server {
         $raw = if ($raw) { $raw.Trim() } else { '' }
         if ($raw -match '^\d+$') {
             $proc = Get-Process -Id ([int]$raw) -ErrorAction SilentlyContinue
+            # PID 会被复用：只有确实是 llama-server 才动手
+            if ($proc) {
+                try {
+                    $pname = [System.IO.Path]::GetFileNameWithoutExtension($proc.Path)
+                    if ($pname -notlike 'llama-server*') { $proc = $null }
+                } catch { $proc = $null }
+            }
             if ($proc) {
                 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
                 $stopped++
@@ -326,6 +333,9 @@ try {
         $argList.Add('--cache-type-k');  $argList.Add($ctk)
         $argList.Add('--cache-type-v');  $argList.Add($ctv)
         if ($reason) { $argList.Add('--reasoning-format'); $argList.Add($reason) }
+    # 工具调用依赖 chat template，默认开启 --jinja（[server] jinja = false 可关）
+    $jinja = (Get-Val $conf 'server' 'jinja' 'true').ToLowerInvariant()
+    if ($jinja -in @('true', '1', 'yes', 'on')) { $argList.Add('--jinja') }
         if ($vision) { $argList.Add('--mmproj'); $argList.Add($mmproj) }
     }
     # ---- 采样参数：[sampling] 段，值为空则跳过（保持 llama.cpp 默认）----
@@ -354,6 +364,15 @@ try {
         foreach ($token in ($blob -split '\s+')) {
             if ($token) { $argList.Add($token) }
         }
+    }
+
+    # ---- 日志轮转（超过 8MB 挪一份，避免重启即清空）----
+    foreach ($f in @($OutLog, $ErrLog)) {
+        try {
+            if ((Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f).Length -gt 8MB)) {
+                Move-Item -LiteralPath $f -Destination ($f + '.1') -Force
+            }
+        } catch { }
     }
 
     # ---- 停旧的 ----
