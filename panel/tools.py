@@ -189,7 +189,36 @@ WEB = {
     "render_max_kb": 4096,
     "site_api": True,          # 优先走站点接口（B 站 / GitHub / 知乎）
     "search_fallback": True,   # 抓不到时退回搜索摘要
+    "use_system_proxy": False, # 走系统代理（Clash/加速器）；默认直连
+    "engine_fail_limit": 2,    # 连续失败几次就熔断该引擎
+    "engine_cooldown": 300,    # 熔断冷却秒数
+    "jina": True,              # 直连失败时用 Jina Reader 兜底（JS 重页面 / PDF）
+    "jina_base": "https://r.jina.ai/",
 }
+
+
+_OPENER_CACHE: dict = {}
+
+
+def _opener(no_redirect: bool = False):
+    """按 [web] use_system_proxy 选择 opener。
+
+    False（默认）：ProxyHandler({}) 强制直连，避免系统里配了半死的代理导致全部超时。
+    True：跟随系统代理（Clash / Watt Toolkit 等），需要在代理里访问外网时打开。
+    """
+    use_proxy = bool(WEB.get("use_system_proxy"))
+    key = (use_proxy, no_redirect)
+    cached = _OPENER_CACHE.get(key)
+    if cached is not None:
+        return cached
+    handlers = []
+    if not use_proxy:
+        handlers.append(urllib.request.ProxyHandler({}))
+    if no_redirect:
+        handlers.append(_NoRedirect())
+    opener = urllib.request.build_opener(*handlers) if handlers else urllib.request.build_opener()
+    _OPENER_CACHE[key] = opener
+    return opener
 
 
 def set_web_config(cfg: dict) -> None:
@@ -601,7 +630,7 @@ def _http_get(url: str) -> tuple[str, str, str]:
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
             "Accept-Encoding": "identity",
         })
-        opener = urllib.request.build_opener(_NoRedirect())
+        opener = _opener(no_redirect=True)
         try:
             resp = opener.open(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
@@ -622,6 +651,12 @@ def _http_get(url: str) -> tuple[str, str, str]:
         raw = resp.read(MAX_BYTES)
         ctype = resp.headers.get("Content-Type", "")
         final = resp.geturl() or cur
+        if "application/pdf" in (ctype or "").lower() or raw[:5] == b"%PDF-":
+            # PDF 交给上层决定：先试 Jina Reader，否则给出明确说明
+            err = ValueError(f"这是 PDF 文件（约 {len(raw) // 1024} KB），直连无法解析文本")
+            err.pdf = True
+            err.raw = raw
+            raise err
         charset = resp.headers.get_content_charset()
         text = _decode(raw, charset)
         return final, ctype, text
@@ -832,30 +867,108 @@ def _fetch_360_pool(query: str, pages: int) -> tuple[list[tuple[str, str, str]],
     return pool, final
 
 
+_ENGINE_STATE: dict = {}   # 引擎健康度：fails / until(冷却到什么时候) / ok
+
+
+def engine_pool() -> list[str]:
+    """主引擎 + 兜底，去重后组成引擎池。"""
+    main = str(WEB.get("engine") or "bing").strip().lower()
+    fb = str(WEB.get("fallback") or "").strip().lower()
+    pool = [main] if main else []
+    if fb and fb not in ("none", "off", "") and fb not in pool:
+        pool.append(fb)
+    return pool
+
+
+def engine_ready(name: str) -> bool:
+    st = _ENGINE_STATE.get(name) or {}
+    return float(st.get("until", 0)) <= time.time()
+
+
+def engine_note(name: str, ok: bool) -> None:
+    """记录一次成败；连续失败达到阈值就冷却一段时间（熔断）。"""
+    st = _ENGINE_STATE.setdefault(name, {"fails": 0, "until": 0.0, "ok": 0})
+    if ok:
+        st["fails"] = 0
+        st["until"] = 0.0          # 恢复正常就解除熔断
+        st["ok"] = int(st.get("ok", 0)) + 1
+        return
+    st["fails"] = int(st.get("fails", 0)) + 1
+    limit = max(1, int(WEB.get("engine_fail_limit", 2)))
+    if st["fails"] >= limit:
+        st["until"] = time.time() + float(WEB.get("engine_cooldown", 300))
+        st["fails"] = 0
+
+
+def engine_status() -> dict:
+    now = time.time()
+    out = {}
+    for name in engine_pool():
+        st = _ENGINE_STATE.get(name) or {}
+        left = float(st.get("until", 0)) - now
+        out[name] = {"ok": int(st.get("ok", 0)), "fails": int(st.get("fails", 0)),
+                     "cooling": left > 0, "left": int(left) if left > 0 else 0}
+    return out
+
+
 def _fetch_pool(query: str, pages: int, engine: str | None = None) -> tuple[list[tuple[str, str, str]], str]:
     """按引擎翻多页抓候选（每页 10 条），按 URL 去重。"""
-    eng = (engine or WEB.get("engine") or "bing").lower()
-    if eng == "360":
-        return _fetch_360_pool(query, pages)
-    q = urllib.parse.quote(query)
-    seen: set[str] = set()
-    pool: list[tuple[str, str, str]] = []
-    final = ""
-    for idx in range(max(1, int(pages))):
-        url = f"https://cn.bing.com/search?format=rss&q={q}&first={1 + idx * 10}"
-        try:
-            final_url, _ctype, body = _http_get(url)
-        except Exception:  # noqa: BLE001
-            continue
-        if not final:
-            final = final_url
-        for row in _parse_rss(body, 10):
-            key = row[1].split("#")[0]
-            if key in seen:
+    def _one(eng: str) -> tuple[list[tuple[str, str, str]], str]:
+        if eng == "360":
+            return _fetch_360_pool(query, pages)
+        q = urllib.parse.quote(query)
+        seen: set[str] = set()
+        rows: list[tuple[str, str, str]] = []
+        final = ""
+        got = False
+        for idx in range(max(1, int(pages))):
+            url = f"https://cn.bing.com/search?format=rss&q={q}&first={1 + idx * 10}"
+            try:
+                final_url, _ctype, body = _http_get(url)
+            except Exception:  # noqa: BLE001
                 continue
-            seen.add(key)
-            pool.append(row)
-    return pool, final
+            got = True
+            if not final:
+                final = final_url
+            for row in _parse_rss(body, 10):
+                key = row[1].split("#")[0]
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(row)
+        if not got and not rows:
+            raise RuntimeError(f"{eng} 请求失败")
+        return rows, final
+
+    if engine:
+        # 显式指定引擎：按池里的一员看待，同样记健康
+        name = str(engine).lower()
+        try:
+            rows, final = _one(name)
+        except Exception:  # noqa: BLE001
+            engine_note(name, False)
+            raise
+        engine_note(name, bool(rows))
+        return rows, final
+
+    names = engine_pool() or ["bing"]
+    last_exc = None
+    for name in names:
+        if not engine_ready(name):
+            continue                      # 熔断中，直接跳过
+        try:
+            rows, final = _one(name)
+        except Exception as exc:  # noqa: BLE001
+            engine_note(name, False)
+            last_exc = exc
+            continue
+        if rows:
+            engine_note(name, True)
+            return rows, final
+        engine_note(name, False)          # 有响应但没结果，也算不健康
+    if last_exc is not None:
+        raise last_exc
+    return [], ""
 
 
 def _fetch_rows(query: str, n: int) -> tuple[list[tuple[str, str, str]], str]:
@@ -927,10 +1040,12 @@ def web_search(query: str, count: int = 5) -> str:
     if cached and time.time() - cached[0] < SEARCH_CACHE_TTL:
         return cached[1]
 
-    engines = [WEB.get("engine", "bing").lower()]
-    fb = (WEB.get("fallback") or "").lower()
-    if fb and fb not in ("none", "off") and fb not in engines:
-        engines.append(fb)
+    engines = engine_pool() or ["bing"]
+    cooled = [e for e in engines if not engine_ready(e)]
+    engines = [e for e in engines if engine_ready(e)]
+    if not engines:                     # 全都在熔断：这次照旧试一遍
+        engines = engine_pool() or ["bing"]
+        cooled = []
 
     best = {"rows": [], "final": "", "score": 0.0, "engine": "", "query": q, "pool": 0}
     tried_queries: list[str] = []
@@ -970,6 +1085,8 @@ def web_search(query: str, count: int = 5) -> str:
         lines.append(f"（原查询「{q}」相关性不足，已自动改用「{best['query']}」重试）")
     if best["engine"] != engines[0]:
         lines.append(f"（{engines[0]} 无可用结果，已自动切到 {engine_label}）")
+    if cooled:
+        lines.append(f"（{'、'.join(cooled)} 连续失败已临时停用，稍后自动恢复）")
     lines.append(f"搜索：{best['query']}（{engine_label}，扫描 {best['pool']} 条，采用 {len(picked)} 条）")
     lines.append(f"来源：{best['final']}")
     lines.append("")
@@ -1071,6 +1188,50 @@ _BLOCK_PATTERNS = (
     "存在异常", "访问受限", "限制本次访问", "请输入验证码", "安全验证",
     "请登录后", "登录后查看", "captcha", "Access Denied", "403 Forbidden",
 )
+
+
+def pdf_to_text(raw: bytes) -> str:
+    """用 poppler 的 pdftotext 抽前 30 页文本；没装就返回空串。"""
+    if not raw:
+        return ""
+    import shutil as _shutil
+    import subprocess
+    import tempfile
+    exe = _shutil.which("pdftotext")
+    if not exe:
+        return ""
+    path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as fh:
+            fh.write(raw)
+            path = fh.name
+        out = subprocess.run([exe, "-l", "30", "-layout", path, "-"],
+                             capture_output=True, timeout=45)
+        return (out.stdout or b"").decode("utf-8", "replace").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def jina_fetch(url: str) -> str:
+    """用 r.jina.ai 把页面/PDF 转成 Markdown 文本（需要外网可达）。"""
+    base = str(WEB.get("jina_base") or "https://r.jina.ai/").rstrip("/") + "/"
+    target = base + url
+    old_timeout = WEB.get("timeout")
+    try:
+        WEB["timeout"] = max(float(old_timeout or 15), 30)
+        final, ctype, body = _http_get(target)
+    finally:
+        WEB["timeout"] = old_timeout
+    low = (ctype or "").lower()
+    if "html" in low:
+        return html_to_text(body)
+    return (body or "").strip()
 
 
 def looks_blocked(text: str) -> bool:
@@ -1203,6 +1364,8 @@ def web_fetch(url: str) -> str:
     # 1) 直连（成功且正文够长才用）
     direct_ok = False
     title_hint = ""
+    is_pdf = False
+    pdf_raw = b""
     try:
         final, ctype, body = _http_get(url)
         if looks_binary(body):
@@ -1221,6 +1384,48 @@ def web_fetch(url: str) -> str:
         tried.append(f"直连：{exc}")
         body = getattr(exc, "body", "") or ""
         title_hint = _title_of(body)
+        is_pdf = bool(getattr(exc, "pdf", False))
+        pdf_raw = getattr(exc, "raw", b"") or b""
+
+    # 1.5) PDF：本地 pdftotext → Jina Reader → 明确说明
+    if is_pdf:
+        local = pdf_to_text(pdf_raw)
+        if len(local) >= 40:
+            return finish(url, "application/pdf", local, "PDF 本地解析（pdftotext）")
+        if local:
+            tried.append(f"PDF 本地解析：只得到 {len(local)} 字")
+        else:
+            tried.append("PDF 本地解析：没有 pdftotext（装 poppler-utils 即可）")
+        if WEB.get("jina", True):
+            try:
+                jtext = jina_fetch(url)
+                if len(jtext.strip()) >= 40:
+                    return finish(url, "text/markdown", jtext, "PDF → Jina Reader")
+                tried.append(f"Jina：只返回 {len(jtext.strip())} 字")
+            except Exception as exc:  # noqa: BLE001
+                tried.append(f"Jina：{exc}")
+        note = ("\n".join([
+            "这是一个 PDF，本机没能解析出文本。",
+            "",
+            "可以这样处理：",
+            "  1) 换该文档的 HTML 版本（很多站点有 /html/ 或摘要页）再抓一次；",
+            "  2) 装 poppler-utils（提供 pdftotext）后重试，本机会自动抽取前 30 页；",
+            "  3) 打开控制台「联网 → Jina 兜底」，用 r.jina.ai 转成文本"
+            "（需要能访问外网，必要时同时打开「系统代理」）。",
+            "",
+            "本次尝试：" + "；".join(tried),
+        ]))
+        return finish(url, "application/pdf", note, "PDF（未解析）")
+
+    # 1.6) Jina Reader：JS 重页面 / 风控页兜底
+    if WEB.get("jina", True) and mode != "off":
+        try:
+            jtext = jina_fetch(url)
+            if len(jtext.strip()) >= 60:
+                return finish(url, "text/markdown", jtext, "Jina Reader")
+            tried.append(f"Jina：只返回 {len(jtext.strip())} 字")
+        except Exception as exc:  # noqa: BLE001
+            tried.append(f"Jina：{exc}")
 
     # 2) 浏览器渲染
     if mode != "off":
