@@ -13,6 +13,7 @@ from __future__ import annotations
 import fnmatch
 import html as html_mod
 import ipaddress
+import concurrent.futures
 import json
 import os
 import re
@@ -615,6 +616,48 @@ def safe_url(url: str) -> str:
     return parsed.geturl()
 
 
+def _blocked_ip_of(url: str) -> str:
+    """返回 URL 主机解析到的第一个内网 IP；没有则空串（供重启绑定校验复用）。"""
+    if not WEB.get("block_private", True):
+        return ""
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return ""
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
+                                   proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        return ""
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr.split("%")[0])
+        except ValueError:
+            continue
+        if _ip_blocked(ip):
+            return addr
+    return ""
+
+
+def _peer_ip(resp) -> str:
+    """取这次连接真正的对端 IP（HTTP / HTTPS 都能拿到）。"""
+    sock = None
+    try:
+        sock = resp.fp.raw._sock          # HTTPResponse -> BufferedReader -> SocketIO -> socket
+    except AttributeError:
+        try:
+            sock = resp.fp.raw            # 某些情况下 fp 直接是原始 socket 包装
+        except AttributeError:
+            sock = None
+    if sock is None:
+        return ""
+    try:
+        return str(sock.getpeername()[0])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _http_get(url: str) -> tuple[str, str, str]:
     """带逐跳校验的 GET（手动跟随重定向）。返回 (final_url, content_type, body_text)。"""
     cur = safe_url(url)
@@ -644,6 +687,23 @@ def _http_get(url: str) -> tuple[str, str, str]:
             err = ValueError(f"HTTP {exc.code}：{cur}")
             err.body = err_body
             raise err
+        # DNS 重绑定防护：连接建立后校验「真正连上的 IP」，
+        # 防止 DNS 先返回公网 IP 骗过前置检查、真正连接时换成内网地址
+        peer = _peer_ip(resp)
+        if peer and WEB.get("block_private", True):
+            try:
+                peer_ip = ipaddress.ip_address(peer)
+            except ValueError:
+                peer_ip = None
+            if peer_ip is not None and _ip_blocked(peer_ip):
+                try:
+                    resp.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                err = ValueError(f"连接到的地址被拦截（疑似 DNS 重绑定）：{peer}")
+                err.blocked = True
+                raise err
+
         raw = resp.read(MAX_BYTES)
         ctype = resp.headers.get("Content-Type", "")
         final = resp.geturl() or cur
@@ -839,6 +899,23 @@ def _parse_360(body: str, n: int) -> list[tuple[str, str, str]]:
         if len(rows) >= n:
             break
     return rows
+
+
+def _rrf_merge(rankings: list[list[tuple[str, str, str]]], k: int = 60) -> list[tuple[str, str, str]]:
+    """Reciprocal Rank Fusion：score = Σ 1/(k + 排名)。
+
+    多个引擎的排序各自有效但不可比，RRF 只用「名次」就能稳定融合，
+    比直接拼接或按各自分数相加更鲁棒。
+    """
+    scores: dict[str, float] = {}
+    keep: dict[str, tuple[str, str, str]] = {}
+    for rows in rankings:
+        for rank, row in enumerate(rows, 1):
+            key = row[1].split("#")[0]
+            keep.setdefault(key, row)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank)
+    order = sorted(scores, key=lambda u: scores[u], reverse=True)
+    return [keep[u] for u in order]
 
 
 def _fetch_360_pool(query: str, pages: int) -> tuple[list[tuple[str, str, str]], str]:
@@ -1043,33 +1120,68 @@ def web_search(query: str, count: int = 5) -> str:
         engines = engine_pool() or ["bing"]
         cooled = []
 
-    best = {"rows": [], "final": "", "score": 0.0, "engine": "", "query": q, "pool": 0}
-    tried_queries: list[str] = []
-
-    for engine in engines:
-        if best["score"] >= RELEVANCE_FLOOR:
-            break
-        # 每个引擎：主查询 + 若干关键词变体
+    def scan(engine: str) -> dict:
+        """单个引擎：主查询 + 若干关键词变体，返回该引擎最好的一批结果。"""
+        best = {"rows": [], "final": "", "score": 0.0, "query": q, "pool": 0}
+        tried: list[str] = []
         for k, alt in enumerate([q] + _variants(q)):
             if best["score"] >= RELEVANCE_FLOOR:
                 break
             if k:
-                time.sleep(0.6)
-            tried_queries.append(alt)
+                time.sleep(0.4)
+            tried.append(alt)
             try:
-                pool, final = _fetch_pool(alt, pages if not k else max(1, pages - 1), engine)
+                pool_rows, final = _fetch_pool(alt, pages if not k else max(1, pages - 1), engine)
             except Exception:  # noqa: BLE001
                 continue
-            kept = _filter_rows(alt, pool)
+            kept = _filter_rows(alt, pool_rows)
             sc = _relevance(alt, kept) if kept else 0.0
             if kept and sc > best["score"]:
-                best = {"rows": kept, "final": final, "score": sc, "engine": engine,
-                        "query": alt, "pool": len(pool)}
+                best = {"rows": kept, "final": final, "score": sc, "query": alt, "pool": len(pool_rows)}
+        return {"engine": engine, **best, "tried": tried}
+
+    # 引擎并行：谁慢都不拖累其它引擎
+    results: list[dict] = []
+    if len(engines) == 1:
+        results = [scan(engines[0])]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(engines))) as pool:
+            for item in pool.map(scan, engines):
+                results.append(item)
+
+    for item in results:
+        engine_note(item["engine"], bool(item["rows"]))
+    tried_queries: list[str] = [tq for item in results for tq in item["tried"]]
+
+    # RRF 融合：score = Σ 1/(k + 排名)，k 取 60（业界常用）
+    rankings = [item["rows"] for item in results if item["rows"]]
+    fused = _rrf_merge(rankings) if rankings else []
+    fused_score = _relevance(q, fused) if fused else 0.0
+
+    best = {"rows": [], "final": "", "score": 0.0, "engine": "", "query": q, "pool": 0}
+    if fused and fused_score >= RELEVANCE_FLOOR:
+        # 用融合结果；引擎归属取贡献最大的那个
+        top_url = fused[0][1].split("#")[0]
+        owner = ""
+        for item in results:
+            if any(r[1].split("#")[0] == top_url for r in item["rows"][:(n * 2)]):
+                owner = item["engine"]
+                break
+        best = {"rows": fused, "final": (results[0]["final"] if results else ""),
+                "score": fused_score, "engine": owner or (results[0]["engine"] if results else ""),
+                "query": q, "pool": sum(item["pool"] for item in results)}
+    else:
+        # 融合后仍不够相关：退回「单引擎最好成绩」，保持旧行为
+        for item in sorted(results, key=lambda x: x["score"], reverse=True):
+            if item["rows"]:
+                best = {"rows": item["rows"], "final": item["final"], "score": item["score"],
+                        "engine": item["engine"], "query": item["query"], "pool": item["pool"]}
+                break
 
     if not best["rows"] or best["score"] < RELEVANCE_FLOOR:
         tried = "、".join(dict.fromkeys(tried_queries))
         text = (f"搜索：{q}\n"
-                f"（已尝试「{tried}」，两个引擎都没有足够相关的内容；结果已丢弃，不是网络故障。"
+                f"（已尝试「{tried}」，引擎池里没有足够相关的内容；结果已丢弃，不是网络故障。"
                 f"建议换「主体 事件」两个词再试，或直接说明无法核实）")
         _SEARCH_CACHE[cache_key] = (time.time(), text)
         return text
@@ -1083,7 +1195,9 @@ def web_search(query: str, count: int = 5) -> str:
         lines.append(f"（{engines[0]} 无可用结果，已自动切到 {engine_label}）")
     if cooled:
         lines.append(f"（{'、'.join(cooled)} 连续失败已临时停用，稍后自动恢复）")
-    lines.append(f"搜索：{best['query']}（{engine_label}，扫描 {best['pool']} 条，采用 {len(picked)} 条）")
+    used = "、".join(dict.fromkeys([x["engine"] for x in results if x["rows"]]))
+    fused_note = f"{used} 融合" if len([x for x in results if x["rows"]]) > 1 else engine_label
+    lines.append(f"搜索：{best['query']}（{fused_note}，候选 {best['pool']} 条，采用 {len(picked)} 条）")
     lines.append(f"来源：{best['final']}")
     lines.append("")
     for i, (title, link, desc) in enumerate(picked, 1):
@@ -1146,6 +1260,11 @@ def find_edge() -> str:
 
 def render_html(url: str) -> str:
     """用 Edge 无头模式渲染页面，返回渲染后的 DOM。失败返回空串。"""
+    try:
+        # 无头浏览器是真正的网络客户端，内网地址必须在这里再挡一次
+        url = safe_url(url)
+    except ValueError:
+        return ""
     edge = find_edge()
     if not edge:
         return ""
@@ -1208,6 +1327,7 @@ def pdf_to_text(raw: bytes) -> str:
 
 def jina_fetch(url: str) -> str:
     """用 r.jina.ai 把页面/PDF 转成 Markdown 文本（需要外网可达）。"""
+    url = safe_url(url)          # 内网地址不交给第三方
     base = str(WEB.get("jina_base") or "https://r.jina.ai/").rstrip("/") + "/"
     target = base + url
     old_timeout = WEB.get("timeout")
@@ -1302,6 +1422,10 @@ def _title_of(markup: str) -> str:
 def search_snippets(url: str, want: int = 3, hint: str = "") -> str:
     """抓不到页面时，用搜索摘要兜底。"""
     if not WEB.get("enabled"):
+        return ""
+    try:
+        safe_url(url)            # 内网/回环一律不搜
+    except ValueError:
         return ""
     try:
         parsed = urllib.parse.urlparse(url)
