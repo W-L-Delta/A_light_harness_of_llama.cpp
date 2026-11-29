@@ -301,8 +301,11 @@ llama.cpp      完全不参与，它只做"文本进、文本出"
 
 ### 开箱状态
 
-模板 `scripts/llama.conf.example.ini` 里 **`[web] enabled = true`**，装好就能用，不需要任何 API Key。
-想彻底断网就改成 `false` —— 关掉后模型连「有联网工具」都不知道。
+模板 `scripts/llama.conf.example.ini` 里 **`[web] enabled = false`（默认关闭）**。
+
+> **想要联网请打开**：把 `[web] enabled` 改成 `true`（或在控制台拨开「联网」开关），无需任何 API Key。
+
+关掉时模型连「有联网工具」都不知道，不会自己发请求；打开后模型才会主动搜索/抓页面。
 
 ### 依赖什么
 
