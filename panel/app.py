@@ -654,6 +654,25 @@ def estimate_vram_mb(values: dict, role: str, info: dict) -> int:
     return int(weights_mb + kv_mb)
 
 
+def estimate_ram_mb(values: dict, role: str, info: dict) -> int:
+    """粗估某个实例占多少系统内存。
+
+    - ``--cpu-moe``：专家权重整块放在内存里，约占文件 90%
+    - 普通模型：权重走 mmap（页面缓存，可回收），只按 10% 计工作集
+    - 两层 KV：cpu-moe 时没上显存的那部分层 KV 也在内存里（按 48 层估）
+    """
+    size_mb = (info.get("size") or 0) / (1024 * 1024)
+    ctx = float(info.get("ctx") or 0)
+    ngl = float(info.get("ngl") or 0)
+    if _cpu_moe(values, role):
+        weights = size_mb * 0.9
+        kv = (ctx / 1024.0) * max(0.0, 48.0 - ngl) * 0.45
+    else:
+        weights = size_mb * 0.1
+        kv = 0.0
+    return int(weights + kv)
+
+
 def load_vram_cache() -> dict:
     try:
         return json.loads(VRAM_CACHE.read_text(encoding="utf-8"))
@@ -710,7 +729,9 @@ def pool_instance_info(values: dict) -> dict:
             "pid": pid,
             "vram_mb": mem.get(pid, 0),
             "vram_est_mb": estimate_vram_mb(values, role, info),
-            "vram_measured_mb": int(load_vram_cache().get(str(port)) or 0),
+            "vram_measured_mb": int((load_vram_cache().get(str(port)) or {}).get("vram") or 0),
+            "ram_est_mb": estimate_ram_mb(values, role, info),
+            "ram_measured_mb": int((load_vram_cache().get(str(port)) or {}).get("ram") or 0),
             "port_busy": (not alive) and port_in_use(port),
             "port_owner": "" if alive else (port_owner_hint(port) if port_in_use(port) else ""),
             "label": info.get("label") or role,
@@ -2012,6 +2033,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self._error(
                             f"端口 {port} 已被占用：{owner}。请先停掉它，或在配置里给 [pool] 换一个 port_base。", 409)
                 before_gpu = (gpu_info() or {}).get("used_mb") or 0
+                before_ram = (memory_info(0) or {}).get("used_gb") or 0
                 log(f"pool instance {action}: {role} -> {' '.join(command[-3:])}")
                 # 输出重定向到文件而不是管道：llama-server 是被 Start-Process 拉起的孙进程，
                 # 会继承 stdout 句柄，用 PIPE 时父进程退出后 read() 等不到 EOF（实测卡 170s 且实例被拖死）
@@ -2041,14 +2063,22 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     text = ""
                 if ok and action == "start":
-                    # 用「启动前后总显存增量」作为该实例的实测占用（WDDM 下拿不到每进程值）
-                    after = (gpu_info() or {}).get("used_mb") or 0
-                    delta = after - before_gpu
-                    if delta > 0:
-                        cache = load_vram_cache()
-                        cache[str(port)] = int(delta)
-                        save_vram_cache(cache)
-                        log(f"pool vram measured: {role} -> {delta} MiB")
+                    # 用「启动前后总量差值」作为实测占用（WDDM 下拿不到每进程显存）
+                    after_v = (gpu_info() or {}).get("used_mb") or 0
+                    after_r = (memory_info(0) or {}).get("used_gb") or 0
+                    dv = after_v - before_gpu
+                    dr = int(round((after_r - before_ram) * 1024))
+                    cache = load_vram_cache()
+                    entry = cache.get(str(port))
+                    if not isinstance(entry, dict):
+                        entry = {"vram": int(entry or 0)}
+                    if dv > 0:
+                        entry["vram"] = int(dv)
+                    if dr > 0:
+                        entry["ram"] = int(dr)
+                    cache[str(port)] = entry
+                    save_vram_cache(cache)
+                    log(f"pool usage measured: {role} vram+{dv} MiB ram+{dr} MiB")
                 ok = done.returncode == 0
                 return self._json({"ok": ok, "role": role, "action": action,
                                    "output": text[-2000:],
