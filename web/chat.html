@@ -410,7 +410,10 @@ function syncSkinCfg() {
     t.textContent = text; t.classList.add("on");
     clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2200);
   }
-  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
   // ---- 数学公式：$...$ 行内，$$...$$ 块级 ----
   const MATH_ENTITIES = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&#39;": "'" };
   function unescMath(t) {
@@ -437,6 +440,7 @@ function syncSkinCfg() {
     h = h.replace(/(^|[^\\$])\$(?![\s])([^$\n]+?)(?<!\s)\$(?!\d)/g,
       (all, pre, tex) => {
         if (/^\d[\d.,]*\s*$/.test(tex)) return all;   // $5 / $1,200 当金额，不渲染
+        if (/^[A-Za-z_][A-Za-z0-9_]*:?$/.test(tex)) return all;   // $PATH: 这类环境变量
         const html = renderMath(tex, false);
         return html ? pre + stash(html) : all;
       });
@@ -450,22 +454,39 @@ function syncSkinCfg() {
   }
 
   // 模型经常直接输出裸 LaTeX（没有 $ 包裹），这里按"片段像不像公式"自动补 $
+  // 规则收紧：只认白名单宏，且排除路径 / URL / $VAR / snake_case，避免把
+  // C:\Users\a_b\model.gguf、q4_K_M、export PATH=$PATH:$HOME/bin 当成公式
+  const LATEX_CMD = /\\\\?(frac|sum|int|iint|oint|sqrt|cdot|cdots|ldots|infty|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|omega|phi|partial|nabla|times|div|leq|geq|neq|approx|equiv|rightarrow|leftarrow|Rightarrow|left|right|begin|end|lim|log|ln|sin|cos|tan|exp|quad|qquad|mathbb|mathbf|mathrm|text|overline|underline|hat|vec|prod|binom)\b/;
+
+  function looksLikePath(seg) {
+    if (/^[A-Za-z]:[\\/]/.test(seg)) return true;              // C:\ 或 C:/
+    if (/[\\/][A-Za-z0-9_.-]+[\\/]/.test(seg)) return true;    // a\b\c 或 /a/b
+    if (/\\\\[A-Za-z]+\\\\/.test(seg)) return true;            // \Users\
+    if (/^(https?|ftp|file):/i.test(seg)) return true;
+    if (/\$[A-Za-z_{]/.test(seg)) return true;                 // $HOME / ${x}
+    if (/=[A-Za-z]:[\\/]/.test(seg)) return true;              // PATH=C:\...
+    return false;
+  }
+
   function autoWrapBareMath(h, stash) {
     if (!window.katex) return h;
     const CJK = /[\u3400-\u9fff\u3000-\u303f\uff01-\uff60]/;
-    const hasCmd = /\\[a-zA-Z]{2,}/;
     const tryWrap = (seg) => {
       if (!seg || seg.indexOf("\u0000") >= 0) return seg;
       if (/\*\*|__|\]\s*\(|<|&|`/.test(seg)) return seg;
-      const cmd = hasCmd.test(seg);
-      const opsOnly = !cmd && /[\^_]/.test(seg) && seg.length <= 28 && !/\s{2,}/.test(seg);
-      if (!cmd && !opsOnly) return seg;
+      if (looksLikePath(seg)) return seg;
+      const cmd = LATEX_CMD.test(seg);
+      const snake = /[A-Za-z0-9]_[A-Za-z0-9]/.test(seg);       // q4_K_M / n_ctx
+      const caret = /\^/.test(seg) && !snake && seg.length <= 24;
+      if (!cmd && !caret) return seg;
       const html = renderMath(seg, false);
       return html ? stash(html) : seg;
     };
     return h.split("\n").map((line) => {
       if (!line.trim() || line.indexOf("\u0000") >= 0) return line;
-      if (!CJK.test(line) && hasCmd.test(line)) {
+      // 整行都是公式：没有中文、不像路径、含强力命令或等号
+      const strong = /\\\\(frac|sum|int|sqrt|lim|begin)\b/.test(line);
+      if (!CJK.test(line) && !looksLikePath(line) && (strong || (LATEX_CMD.test(line) && /=/.test(line)))) {
         const html = renderMath(line.trim(), true);
         if (html) return stash(html);
       }
@@ -504,6 +525,13 @@ function syncSkinCfg() {
 
     const isBlock = (l) => /^\s*(#{1,6}\s|>|&gt;|[-*+]\s|\d+\.\s)/.test(l) || /^\s*(---+|\*\*\*+|___+)\s*$/.test(l);
     const lines = h.split("\n");
+    const isTableStart = (k) => {
+      const head = lines[k] || "";
+      const sep = lines[k + 1] || "";
+      return /^\s*\|.*\|\s*$/.test(head)
+        && /^\s*\|?[\s:\-|]+\|?\s*$/.test(sep)
+        && sep.indexOf("-") >= 0;
+    };
     const out = [];
     let i = 0;
     while (i < lines.length) {
@@ -542,10 +570,7 @@ function syncSkinCfg() {
         continue;
       }
       // 表格：| a | b | 且下一行是 |---|---|
-      if (/^\s*\|.*\|\s*$/.test(line) &&
-          i + 1 < lines.length &&
-          /^\s*\|?[\s:\-|]+\|\s*$/.test(lines[i + 1]) &&
-          lines[i + 1].indexOf("-") >= 0) {
+      if (isTableStart(i)) {
         const splitRow = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "")
           .split("|").map((c) => inline(c.trim()));
         const head = splitRow(line);
@@ -560,7 +585,9 @@ function syncSkinCfg() {
         continue;
       }
       const buf = [];
-      while (i < lines.length && lines[i].trim() && !isBlock(lines[i]) && !/^\u0000\d+\u0000$/.test(lines[i].trim())) {
+      while (i < lines.length && lines[i].trim() && !isBlock(lines[i])
+             && !isTableStart(i)
+             && !/^\u0000\d+\u0000$/.test(lines[i].trim())) {
         buf.push(lines[i]); i++;
       }
       if (!buf.length) {
@@ -1237,6 +1264,8 @@ function syncSkinCfg() {
   async function loadPanelDefaults() {
     try {
       const j = await apiGet("/api/state");
+      // 服务端口可能被改过：以面板返回的 server.base 为准，别写死 8080
+      if (j && j.server && j.server.base) state.settings.base = j.server.base;
       const map = {}, vis = {}, prompts = {}, names = {};
       Object.keys(j.models || {}).forEach((k) => {
         const m = j.models[k];
@@ -2038,6 +2067,12 @@ function syncSkinCfg() {
     if (busy) return;
     if (!aiTurn && !text && !atts.length) return;
     if (!modelId) { await connect(); if (!modelId) return; }
+    // 先上锁再做任何 await：否则 buildSystem/maybeSummarize 期间用户能再发一条，
+    // 两个流会互相覆盖 ctrl / streamingConv
+    setBusy(true);
+    streamingConv = conv().id;
+    const myCtrl = new AbortController();
+    ctrl = myCtrl;
     if (imgs.length && !visionOk()) {
       toast("当前模型不支持图片：先在控制台打开「视觉投影」并重启该模型");
       return;
@@ -2068,12 +2103,14 @@ function syncSkinCfg() {
       await loadPanelDefaults();
       sys = await buildSystem();
       summaryText = await maybeSummarize(convRef);
-    } catch (e) {}
+    } catch (e) {
+      toast("准备请求失败：" + (e && e.message ? e.message : e));
+      if (ctrl === myCtrl) { setBusy(false); ctrl = null; }
+      return;
+    }
     const tools = permTools();
 
-    setBusy(true);
     streamingConv = convRef.id;
-    ctrl = new AbortController();
     const t0 = performance.now();
     let usage = null, aborted = false;
 
@@ -2207,8 +2244,11 @@ function syncSkinCfg() {
         }
       }
     } finally {
-      streamingConv = null;
-      setBusy(false); ctrl = null;
+      if (ctrl === myCtrl) {
+        streamingConv = null;
+        setBusy(false);
+        ctrl = null;
+      }
       if (!aborted) renderConvs();
     }
   }

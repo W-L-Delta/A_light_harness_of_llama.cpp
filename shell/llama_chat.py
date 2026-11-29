@@ -22,6 +22,7 @@ CHAT_URL = "http://127.0.0.1:8090/chat"
 CONSOLE_URL = "http://127.0.0.1:8090/"
 TITLE = "llama.cpp 本地对话"
 WMCLASS = "llama-chat"
+_WINDOWS = []   # create 信号打开的额外窗口，保持引用防止被回收
 
 os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1")
 os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
@@ -77,7 +78,7 @@ def main():
     try:
         import gi
         gi.require_version("Gtk", "3.0")
-        from gi.repository import Gtk, GLib
+        from gi.repository import Gtk, GLib, Gdk
 
         WebKit = None
         for ver in ("4.1", "4.0"):
@@ -119,13 +120,33 @@ def main():
             v = WebKit.WebView()
 
             def on_create(_view, action):
+                """页面里 window.open / target=_blank：开一个独立窗口，不要顶掉聊天页。"""
                 try:
                     req = action.get_request()
                     uri = req.get_uri() if req else ""
                 except Exception:
                     uri = ""
-                if uri:
-                    log("窗口内跳转: " + uri)
+                if not uri:
+                    return None
+                log("新窗口打开: " + uri)
+                try:
+                    new_view = WebKit.WebView()
+                    new_view.load_uri(uri)
+                    win = Gtk.Window(title=TITLE)
+                    win.set_default_size(1000, 800)
+                    win.add(new_view)
+                    win.show_all()
+                    _WINDOWS.append(win)
+
+                    def on_destroy(w):
+                        try:
+                            _WINDOWS.remove(w)
+                        except ValueError:
+                            pass
+
+                    win.connect("destroy", on_destroy)
+                except Exception as exc:
+                    log("新窗口失败，改为原地加载: %r" % (exc,))
                     _view.load_uri(uri)
                 return None
 
@@ -133,16 +154,34 @@ def main():
                 log("加载失败 %s: %s" % (uri, getattr(error, "message", error)))
 
             def on_decide(view, decision, decision_type):
-                """兜底：页面里任何 file:// 导航一律拒绝，避免拖入图片把窗口带跑"""
+                """主框架导航只允许本地面板与 data:/about:，其余交给新窗口。
+
+                聊天页是单页应用：任何外部导航都会把界面顶掉且无法返回。
+                """
                 try:
                     if decision_type != WebKit.PolicyDecisionType.NAVIGATION_ACTION:
                         return False
                     action = decision.get_navigation_action()
-                    uri = action.get_request().get_uri() if action else ""
-                    if uri.startswith("file://") or uri.startswith("file:"):
-                        log("拦截 file:// 导航: " + uri)
-                        decision.ignore()
-                        return True
+                    req = action.get_request() if action else None
+                    uri = (req.get_uri() if req else "") or ""
+                    if not uri:
+                        return False
+                    low = uri.lower()
+                    if low.startswith(("file:", "data:", "about:", "blob:")):
+                        if low.startswith("file:"):
+                            log("拦截 file:// 导航: " + uri)
+                            decision.ignore()
+                            return True
+                        return False
+                    if low.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+                        return False
+                    log("拦截外部导航（请用新窗口）: " + uri)
+                    decision.ignore()
+                    try:
+                        Gtk.show_uri(None, uri, Gdk.CURRENT_TIME)
+                    except Exception:
+                        pass
+                    return True
                 except Exception as exc:
                     log("decide-policy 异常: %r" % (exc,))
                 return False
