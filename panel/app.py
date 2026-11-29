@@ -1030,7 +1030,8 @@ def build_models(values: dict) -> dict:
             "file": rel,
             "path": str(path) if path else "",
             "exists": bool(path and path.exists()),
-            "size": image_size(path) if path else 0,
+            "empty": not str(rel or "").strip(),
+            "size": image_size(path) if (path and path.exists()) else 0,
             "alias": cfg_get(values, "server", _info["alias_key"], "") or role,
             "section": section,
             "ngl": as_int(cfg_get(values, section, "n_gpu_layers", gpu_defaults["ngl"]), gpu_defaults["ngl"]),
@@ -1322,9 +1323,9 @@ def build_state() -> dict:
         pass
 
     models_all = build_models(values)
-    # 只把磁盘上真实存在的模型给前端。配置里保留的槽位（比如还没下载的
-    # Uncensored / DeepSeek）不会在控制台出现空卡片，文件放下后自动回来。
-    models = {role: info for role, info in models_all.items() if info["exists"]}
+    # 所有槽位都给前端：没有模型文件的槽位由前端显示成「空卡槽」，
+    # 这样新用户/没下载模型时页面不会空着，也看得出该往哪配。
+    models = models_all
     active = cfg_get(values, "models", "active", "base").lower()
     if models and active not in models:
         active = next(iter(models))
