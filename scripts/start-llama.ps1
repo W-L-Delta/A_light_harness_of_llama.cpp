@@ -7,8 +7,8 @@
     用法:
       start-llama.ps1                 重启为 [models] active 指定的模型
       start-llama.ps1 -Base           切到 base 槽位          (默认)
-      start-llama.ps1 -Qwen36         切到 qwen36 槽位        (MoE)
-      start-llama.ps1 -DeepSeek       切到 DeepSeek-R1-0528-8B (推理, 8B 稠密)
+      start-llama.ps1 -Base           切到 base（唯一固定槽位）
+      自建模型卡：在控制台「＋ 新建模型卡」创建，之后用 [models] active 指定
       start-llama.ps1 -Stop           停止服务
       start-llama.ps1 -Status         查看状态
       start-llama.ps1 -Foreground     前台运行(调试用, Ctrl+C 退出)
@@ -168,11 +168,6 @@ function Show-Tail([string]$Path, [int]$Lines = 12) {
     }
 }
 
-$ROLE_SWITCH = @{
-    'base'   = '-Base'
-    'qwen36' = '-Qwen36'
-    'deepseek' = '-DeepSeek'
-}
 $ROLE_MODEL_KEY = @{
     'base'   = 'model'
 }
