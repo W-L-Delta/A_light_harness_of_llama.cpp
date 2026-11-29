@@ -145,6 +145,7 @@ build_args() {
   local host port threads parallel ngl ctx ctk ctv fa reason mmproj
   host="$(gv server host 127.0.0.1)"
   port="$(gv server port 8080)"
+  if [ -n "$INSTANCE_PORT" ]; then port="$INSTANCE_PORT"; fi
   threads="$(gv server threads 0)"
   parallel="$(gv server parallel 1)"
   ngl="$(gvr "$section" gpu n_gpu_layers 99)"
@@ -326,6 +327,8 @@ PY
 
 # ------------------------------------------------------------ 入口
 CTX_SIZE=""
+INSTANCE_ROLE=""
+INSTANCE_PORT=""
 ACTION="start"
 for a in "$@"; do
   case "$a" in
@@ -334,6 +337,9 @@ for a in "$@"; do
     --ensure|-EnsureRunning|ensure)ACTION="ensure" ;;
     --foreground|-Foreground)      ACTION="foreground" ;;
     --base|-Base)                  ACTION="switch"; ROLE_ARG="base" ;;
+    --instance-role)               ACTION="instance"; INSTANCE_ROLE="${2:-}"; shift 2 ;;
+    --instance-port)               ACTION="instance"; INSTANCE_PORT="${2:-}"; shift 2 ;;
+    --stop-instance)               ACTION="instance-stop"; INSTANCE_PORT="${2:-}"; shift 2 ;;
     --[a-z0-9_]*|-*)               # 自建模型卡：--<槽位名>
       _r="$(printf '%s' "$a" | sed -E 's/^-+//' | tr '[:upper:]' '[:lower:]')"
       if printf '%s' "$_r" | grep -qE '^[a-z0-9_]{2,24}$'; then
@@ -350,7 +356,29 @@ if [ -f "$CONF" ] || [ "$ACTION" = "status" ]; then :; else
   die "找不到配置 $CONF（先复制 scripts/llama.conf.example.ini）"
 fi
 
+# 多模型常驻：每个实例一套 pid/日志，避免互相覆盖
+if [ -n "$INSTANCE_PORT" ]; then
+  PID_FILE="$LOGS/llama-server-$INSTANCE_PORT.pid"
+  OUT_LOG="$LOGS/llama-server-$INSTANCE_PORT.log"
+  ERR_LOG="$LOGS/llama-server-$INSTANCE_PORT.err.log"
+fi
+
 case "$ACTION" in
+  instance-stop)
+    if pid="$(running_pid)"; then
+      kill "$pid" 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.3
+      done
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE"
+    ok "已停止实例 port=$INSTANCE_PORT"
+    exit 0 ;;
+  instance)
+    ROLE_ARG="$INSTANCE_ROLE"
+    do_start ;;
   stop)       do_stop ;;
   status)     do_status ;;
   foreground) do_foreground ;;

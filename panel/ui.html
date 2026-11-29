@@ -284,6 +284,9 @@
   .scan-tag{font-size:10.5px;border-radius:999px;padding:1px 7px;border:1px solid var(--line);color:var(--dim)}
   .scan-tag.ok{color:var(--green);border-color:rgba(63,185,80,.4)}
   .scan-tag.mm{color:#8ab4ff;border-color:rgba(76,141,255,.4)}
+  .model .m-pool{position:absolute;right:31px;top:6px;display:flex;gap:4px;align-items:center;
+    font-size:10.5px;color:var(--dim);cursor:pointer}
+  .model .m-pool input{width:auto;margin:0}
   .model .m-del{position:absolute;top:5px;right:6px;font-size:13px;line-height:1;
     color:var(--dim2);padding:2px 4px;border-radius:4px;z-index:2}
   .model .m-badge{margin-right:14px}
@@ -328,6 +331,10 @@
     <div class="card-head">
       <h2>加载的模型</h2>
       <span class="hint" id="cardHint">同一时刻只能常驻一个模型</span>
+      <label class="switch" style="margin-left:auto" title="让多个模型同时占着显存，切模型就不用重启">
+        <input type="checkbox" id="poolOn"><span class="track"></span>
+        <span class="lbl" id="poolLbl">多模型常驻</span>
+      </label>
     </div>
     <div class="models" id="modelList"></div>
     <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
@@ -684,15 +691,28 @@
             ? "未配置模型 · 在下方「扫描」列表里选一个 gguf"
             : "原文件不在磁盘上：" + esc(String(m.file || "").split(/[\\/]/).pop()) + " · 重新选一个")
         : fmtGB(m.size) + " · ctx " + fmtNum(m.ctx) + " · ngl " + m.ngl;
-      return `<button class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}">
+      const pool = d.pool || {};
+      const inst = (pool.instances || {})[m.role] || null;
+      const resident = !!(inst && inst.running);
+      const poolOn = !!pool.enabled && !isEmpty;
+      const box = poolOn && !isEmpty
+        ? `<label class="m-pool" title="勾选后这个模型会一直占着显存"><input type="checkbox" data-pool="${esc(m.role)}"${(pool.models || []).includes(m.role) ? " checked" : ""}><span>常驻</span></label>`
+        : "";
+      const instMeta = poolOn && inst
+        ? (inst.running
+            ? ` · 端口 ${inst.port}`
+            : ((pool.models || []).includes(m.role) ? " · 未启动" : ""))
+        : "";
+      return `<div class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}" role="button" tabindex="0">
         ${m.builtin === false ? `<span class="m-del" data-del="${esc(m.role)}" title="删除这张模型卡">×</span>` : ""}
+        ${box}
         <div class="m-top">
-          <span class="m-name">${running ? '<i class="run-dot"></i>' : ""}${esc(name)}</span>
+          <span class="m-name">${(running || resident) ? '<i class="run-dot"></i>' : ""}${esc(name)}</span>
           ${isEmpty ? `<span class="m-slot">${esc(m.role)}</span>` : `<span class="m-badge">${esc(quantOf(m.file))}</span>`}
         </div>
-        <div class="m-meta">${running ? '<span class="m-run-txt">运行中</span> · ' : ""}${meta}</div>
+        <div class="m-meta">${running ? '<span class="m-run-txt">运行中</span> · ' : (resident ? '<span class="m-run-txt">常驻中</span> · ' : "")}${meta}${instMeta}</div>
         ${isEmpty ? "" : `<div class="m-alias"><code>${esc(m.alias)}</code><span class="m-copy" data-copy="${esc(m.alias)}">复制</span></div>`}
-      </button>`;
+      </div>`;
     }).join("");
   }
 
@@ -730,6 +750,19 @@
     $("#sRepN").value = s.repeat_last_n ?? "";
     $("#sDry").value = s.dry_multiplier ?? "";
     $("#sMaxTok").value = m.max_tokens != null ? m.max_tokens : "";
+    const pool = d.pool || {};
+    const poolOn = $("#poolOn");
+    if (poolOn) {
+      poolOn.checked = !!pool.enabled;
+      $("#poolLbl").textContent = pool.enabled ? "多模型常驻" : "多模型常驻";
+      const ch = $("#cardHint");
+      if (ch) {
+        ch.textContent = pool.enabled
+          ? ("常驻集合：" + ((pool.models || []).join("、") || "（未选）") +
+             " · 端口 " + (pool.port_base || 8081) + " 起")
+          : "同一时刻只能常驻一个模型";
+      }
+    }
     const chat = d.chat || {};
     $("#sumOn").checked = !!chat.summarize;
     $("#sumOnLbl").textContent = chat.summarize ? "开启" : "关闭";
@@ -1427,7 +1460,89 @@
   }
 
   // ---------------- 绑定 ----------------
-  $("#modelList").addEventListener("click", (ev) => {
+  // ---- 多模型常驻：估显存、开关、单实例启停 ----
+  function estimateVramGB(m) {
+    const weights = (m.size || 0) / (1024 ** 3);
+    const kv = ((m.ctx || 0) * (m.ngl || 0) * 2 * 0.5) / (1024 ** 3);   // q4_0 粗估
+    return weights + kv;
+  }
+  function poolBudget(models, pool) {
+    let total = 0;
+    (pool.models || []).forEach((role) => { if (models[role]) total += estimateVramGB(models[role]); });
+    return total;
+  }
+  async function poolSetConfig(patch) {
+    const r = await fetch("/api/pool", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  }
+  async function poolInstance(role, action) {
+    toast((action === "start" ? "正在加载 " : "正在停止 ") + role + "…");
+    const r = await fetch("/api/pool/instance", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role, action }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    if (!j.ok) throw new Error((j.output || "启动失败").split("\n").slice(-3).join(" "));
+    return j;
+  }
+
+  $("#poolOn").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    const d = state.data || {};
+    const models = d.models || {};
+    const pool = d.pool || {};
+    if (on) {
+      const need = poolBudget(models, { models: Object.keys(models).filter((k) => models[k].exists) });
+      const have = ((d.gpu && d.gpu.total) || 0) / 1024;
+      if (have && need > have) {
+        const go = await confirm(
+          "开启「多模型常驻」可能跑不动\n\n" +
+          "当前常驻集合预计需要 " + need.toFixed(1) + " GB 显存，" +
+          "你的显卡可用约 " + have.toFixed(1) + " GB。\n\n" +
+          "显存不够时后加载的模型会直接失败（但不会影响已经跑起来的）。\n" +
+          "可以先把用不到的取消勾选，或调低上下文 / GPU 层数再试。",
+        );
+        if (!go) { e.target.checked = false; return; }
+      }
+      if (!(pool.models || []).length) {
+        const first = Object.keys(models).find((k) => models[k].exists);
+        try { await poolSetConfig({ enabled: true, models: first ? [first] : [] }); }
+        catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
+      } else {
+        try { await poolSetConfig({ enabled: true }); }
+        catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
+      }
+    } else {
+      try { await poolSetConfig({ enabled: false }); }
+      catch (err) { toast("关闭失败：" + err.message, true); e.target.checked = true; return; }
+    }
+    refresh();
+  });
+
+  $("#modelList").addEventListener("click", async (ev) => {
+    const poolBox = ev.target.closest("[data-pool]");
+    if (poolBox) {
+      ev.stopPropagation();
+      const role = poolBox.dataset.pool;
+      const d = state.data || {};
+      const cur = (d.pool && d.pool.models) || [];
+      const next = poolBox.checked ? Array.from(new Set(cur.concat([role]))) : cur.filter((x) => x !== role);
+      try {
+        await poolSetConfig({ models: next });
+        if (poolBox.checked) await poolInstance(role, "start");
+        else await poolInstance(role, "stop");
+      } catch (err) {
+        toast(err.message, true);
+        poolBox.checked = !poolBox.checked;
+      }
+      refresh();
+      return;
+    }
     const copy = ev.target.closest(".m-copy");
     if (copy) {
       ev.stopPropagation();

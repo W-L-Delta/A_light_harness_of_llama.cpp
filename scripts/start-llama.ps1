@@ -19,6 +19,9 @@
 [CmdletBinding()]
 param(
     [switch]$Base,
+    [string]$InstanceRole = '',
+    [int]$InstancePort = 0,
+    [int]$StopInstance = 0,
     [switch]$Stop,
     [switch]$Status,
     [switch]$Foreground,
@@ -186,6 +189,14 @@ try {
 
     $host_      = Get-Val $conf 'server' 'host' '127.0.0.1'
     $port       = To-Int (Get-Val $conf 'server' 'port' '8080') 8080
+    if ($InstancePort -gt 0) { $port = $InstancePort }
+    if ($InstancePort -gt 0 -or $StopInstance -gt 0) {
+        # 多模型常驻：每个实例有自己的 pid / 日志，避免互相覆盖
+        $instPort = if ($StopInstance -gt 0) { $StopInstance } else { $InstancePort }
+        $PidFile  = Join-Path $Logs ("llama-server-{0}.pid" -f $instPort)
+        $OutLog   = Join-Path $Logs ("llama-server-{0}.log" -f $instPort)
+        $ErrLog   = Join-Path $Logs ("llama-server-{0}.err.log" -f $instPort)
+    }
     $threads    = To-Int (Get-Val $conf 'server' 'threads' '8') 8
     $parallel   = To-Int (Get-Val $conf 'server' 'parallel' '1') 1
 
@@ -216,7 +227,8 @@ try {
     $role = $null
     if ($Base) { $role = 'base' }
 
-    $switchRole = $role
+    if ($InstanceRole) { $role = $InstanceRole }
+    $switchRole = if ($InstanceRole) { $null } else { $role }
     if ($role) {
         Say ("切换模型: " + $role)
     } else {
@@ -231,6 +243,13 @@ try {
     # 自建模型卡：段名 = 槽位名，[model] 键同名，alias 键为 alias_<槽位>
     $modelKey = if ($ROLE_MODEL_KEY.ContainsKey($role)) { $ROLE_MODEL_KEY[$role] } else { $role }
     $aliasKey = if ($ROLE_ALIAS_KEY.ContainsKey($role)) { $ROLE_ALIAS_KEY[$role] } else { 'alias_' + $role }
+
+    if ($StopInstance -gt 0) {
+        $stopped = Stop-Server
+        Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
+        Say ("已停止实例 port=" + $StopInstance + "（停止进程数 " + $stopped + "）")
+        exit 0
+    }
 
     # ---- 保活: 已在跑就直接返回 ----
     if ($EnsureRunning) {

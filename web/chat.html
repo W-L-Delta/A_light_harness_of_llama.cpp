@@ -1134,9 +1134,13 @@ function syncSkinCfg() {
         const o = document.createElement("option");
         o.value = c.id;
         const loaded = loadedIds.has(c.id);
-        o.textContent = (cfgNames[c.id] || c.id) + (loaded ? "" : "（未载入）");
-        o.title = loaded ? ("已载入：" + c.id)
-          : ("未载入：" + c.id + " —— 需要先在控制台切换");
+        const inst = (poolCfg.instances || {})[c.role] || null;
+        const resident = !!(inst && inst.running);
+        const poolTag = poolCfg.enabled ? (resident ? "（常驻）" : "（未常驻）") : "";
+        o.textContent = (cfgNames[c.id] || c.id) + poolTag + (loaded && !poolCfg.enabled ? "" : (resident ? "" : (poolCfg.enabled ? "" : "（未载入）")));
+        o.title = resident ? ("常驻实例：端口 " + inst.port + "（切换不用重启）")
+          : (poolCfg.enabled ? ("未常驻：" + c.id + " —— 去控制台「加载的模型」勾选常驻")
+             : (loaded ? ("已载入：" + c.id) : ("未载入：" + c.id + " —— 需要先在控制台切换")));
         o.dataset.loaded = loaded ? "1" : "0";
         seen.add(c.id);
         sel.appendChild(o);
@@ -1184,6 +1188,7 @@ function syncSkinCfg() {
   let cfgMaxTok = {};
   let cfgVision = {};
   let cfgPrompt = {};
+  let poolCfg = { enabled: false, models: [], instances: {} };
   let cfgNames = {};      // 模型 id → 控制台里设置的显示名
   let modelCatalog = [];  // 所有配置过的模型：[{id, label}]，不区分是否已载入
   let loadedIds = new Set(); // 服务端当前真的载入了哪些
@@ -1193,6 +1198,12 @@ function syncSkinCfg() {
       const j = await apiGet("/api/state");
       // 服务端口可能被改过：以面板返回的 server.base 为准，别写死 8080
       if (j && j.server && j.server.base) state.settings.base = j.server.base;
+      // 多模型常驻：当前模型如果有运行中的实例，就直接连它（不用重启服务）
+      poolCfg = (j && j.pool) || { enabled: false, models: [], instances: {} };
+      if (poolCfg.enabled && state.settings.model) {
+        const inst = (poolCfg.instances || {})[state.settings.model];
+        if (inst && inst.running && inst.base) state.settings.base = inst.base;
+      }
       const map = {}, vis = {}, prompts = {}, names = {};
       Object.keys(j.models || {}).forEach((k) => {
         const m = j.models[k];
@@ -2438,13 +2449,27 @@ function syncSkinCfg() {
   // 切换模型后的统一处理：可载入性检查 → 询问「单纯切换 / AI 间对话」→ 生效
   async function handleModelChange(next) {
     const c = conv();
-    const opt = $("model").options[$("model").selectedIndex];
+    const inst = (poolCfg.instances || {})[roleOfAlias(next)] || null;
+    const resident = !!(inst && inst.running);
+    if (resident) {
+      // 常驻实例：直接换 base，不重启、不等待
+      state.settings.base = inst.base;
+      modelId = next;
+      c.model = next;
+      save(); renderHeader();
+      toast("已切到常驻实例：" + nameFor(next) + "（端口 " + inst.port + "）");
+      return true;
+    }
     const loadable = loadedIds.has(next);
     if (!loadable) {
       const go = await dialog({
         title: "这个模型还没载入",
         body: `<div class="dlg-tip">「${esc(nameFor(next))}」目前不在显存里，只有已载入的模型能直接切换。</div>
-               <div class="hintx">要使用它，需要打开控制台把当前模型切到它并重启服务（大约 20–40 秒，视模型大小而定）。</div>`,
+               <div class="hintx">` +
+               (poolCfg.enabled
+                 ? "想让它随时可用：去控制台「加载的模型」里给它勾上「常驻」。否则需要把当前模型切成它并重启服务（20~40 秒）。"
+                 : "需要打开控制台把当前模型切到它并重启服务（大约 20–40 秒，视模型大小而定）。") +
+               `</div>`,
         ok: "打开控制台",
         cancel: "取消",
         danger: false,
@@ -2461,6 +2486,11 @@ function syncSkinCfg() {
   }
 
   // ---------------- 切换模型后的聊天方式 ----------------
+  function roleOfAlias(alias) {
+    const hit = (modelCatalog || []).find((m) => m.id === alias);
+    return hit ? hit.role : "";
+  }
+
   function lastAssistantModel(c) {
     const msgs = (c && c.messages) || [];
     for (let i = msgs.length - 1; i >= 0; i--) {
