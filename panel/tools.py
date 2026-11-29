@@ -342,7 +342,14 @@ def run(name: str, args: dict, level: str, workspace: str) -> dict:
             for path in root.rglob("*"):
                 if not path.is_file():
                     continue
+                if not _inside(root, path):      # is_file() 会跟随符号链接
+                    continue
                 if not fnmatch.fnmatch(path.name, include):
+                    continue
+                try:
+                    if path.stat().st_size > MAX_READ_BYTES:
+                        continue
+                except OSError:
                     continue
                 scanned += 1
                 if scanned > 3000:
@@ -576,11 +583,29 @@ def html_to_text(markup: str) -> str:
     return text.strip()
 
 
-def _ip_blocked(ip: ipaddress._BaseAddress) -> bool:
-    return (
-        ip.is_private or ip.is_loopback or ip.is_link_local
-        or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+# 显式拒绝网段（is_global 对它们不可靠，见 CVE-2024-4032 的语义变更）
+_DENY_NETS = [
+    ipaddress.ip_network(n) for n in (
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+        "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
+        "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
+        "240.0.0.0/4", "::/128", "::1/128", "fc00::/7", "fe80::/10", "fec0::/10",
+        "ff00::/8", "2001:db8::/32",
     )
+]
+
+
+def _ip_blocked(ip: ipaddress._BaseAddress) -> bool:
+    """非公网地址一律拒绝：is_global 为 False 或命中显式 deny 表都算。
+
+    100.64.0.0/10 是运营商 CGNAT + 阿里云元数据 100.100.100.200 所在网段，
+    fec0::/10 是 IPv6 site-local，这两种 is_global 的判定在不同 Python 版本里不一致。
+    """
+    if not ip.is_global:
+        return True
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        return _ip_blocked(ip.ipv4_mapped)
+    return any(ip in net for net in _DENY_NETS if net.version == ip.version)
 
 
 def safe_url(url: str) -> str:
@@ -658,10 +683,11 @@ def _peer_ip(resp) -> str:
         return ""
 
 
-def _http_get(url: str) -> tuple[str, str, str]:
+def _http_get(url: str, timeout: float | None = None) -> tuple[str, str, str]:
     """带逐跳校验的 GET（手动跟随重定向）。返回 (final_url, content_type, body_text)。"""
     cur = safe_url(url)
-    timeout = float(WEB.get("timeout", 15))
+    if timeout is None:
+        timeout = float(WEB.get("timeout", 15))
     for _ in range(MAX_REDIRECTS + 1):
         req = urllib.request.Request(cur, headers={
             "User-Agent": UA,
@@ -690,7 +716,8 @@ def _http_get(url: str) -> tuple[str, str, str]:
         # DNS 重绑定防护：连接建立后校验「真正连上的 IP」，
         # 防止 DNS 先返回公网 IP 骗过前置检查、真正连接时换成内网地址
         peer = _peer_ip(resp)
-        if peer and WEB.get("block_private", True):
+        # 走系统代理时 peer 是代理地址（常见 127.0.0.1:7890），不能当作目标 IP 判定
+        if peer and WEB.get("block_private", True) and not WEB.get("use_system_proxy"):
             try:
                 peer_ip = ipaddress.ip_address(peer)
             except ValueError:
@@ -705,6 +732,12 @@ def _http_get(url: str) -> tuple[str, str, str]:
                 raise err
 
         raw = resp.read(MAX_BYTES)
+        truncated = False
+        try:
+            total = int(resp.headers.get("Content-Length") or 0)
+            truncated = total > len(raw)
+        except (TypeError, ValueError):
+            truncated = len(raw) >= MAX_BYTES
         ctype = resp.headers.get("Content-Type", "")
         final = resp.geturl() or cur
         if "application/pdf" in (ctype or "").lower() or raw[:5] == b"%PDF-":
@@ -715,6 +748,8 @@ def _http_get(url: str) -> tuple[str, str, str]:
             raise err
         charset = resp.headers.get_content_charset()
         text = _decode(raw, charset)
+        if truncated:
+            text += f"\n…（响应超过 {MAX_BYTES // 1024 // 1024} MB，已截断）"
         return final, ctype, text
     raise ValueError("重定向次数过多")
 
@@ -753,10 +788,12 @@ RELEVANCE_FLOOR = 0.34          # 低于此值认为结果不可信
 
 def _query_tokens(query: str) -> set[str]:
     tokens = {w.lower() for w in re.findall(r"[a-z0-9_.+#-]{2,}", query.lower())}
+    # 中文按标点/空格切成词块，只在块内做 bigram，避免生成跨词伪 token
     for run in re.findall(r"[\u4e00-\u9fff]+", query):
         if len(run) == 1:
             tokens.add(run)
-        for i in range(max(1, len(run) - 1)):
+            continue
+        for i in range(len(run) - 1):
             tokens.add(run[i:i + 2])
     return tokens
 
@@ -772,9 +809,13 @@ def _row_score(query: str, row: tuple[str, str, str]) -> float:
 def _filter_rows(query: str, rows: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
     """丢掉与该行内容无关的条目，同一域名最多留 2 条。"""
     scored = [(_row_score(query, r), i, r) for i, r in enumerate(rows)]
-    keep = [x for x in scored if x[0] >= 0.25]
-    if not keep:                      # 一条都不达标，宁可全丢
-        return []
+    keep = [x for x in scored if x[0] >= 0.20]
+    if not keep:
+        # 一条都不达标时保留得分最高的几条，让上层按 _relevance 决定要不要用，
+        # 而不是直接丢掉（同义改写常被判低分但其实是正确答案）
+        keep = sorted(scored, key=lambda x: -x[0])[:3]
+        if keep and keep[0][0] <= 0:
+            return []
     keep.sort(key=lambda x: (-x[0], x[1]))
     seen: dict[str, int] = {}
     out = []
@@ -984,7 +1025,8 @@ def engine_status() -> dict:
     return out
 
 
-def _fetch_pool(query: str, pages: int, engine: str | None = None) -> tuple[list[tuple[str, str, str]], str]:
+def _fetch_pool(query: str, pages: int, engine: str | None = None,
+                note: bool = True) -> tuple[list[tuple[str, str, str]], str]:
     """按引擎翻多页抓候选（每页 10 条），按 URL 去重。"""
     def _one(eng: str) -> tuple[list[tuple[str, str, str]], str]:
         if eng == "360":
@@ -998,7 +1040,8 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None) -> tuple[list
             url = f"https://cn.bing.com/search?format=rss&q={q}&first={1 + idx * 10}"
             try:
                 final_url, _ctype, body = _http_get(url)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                last_error[0] = str(exc)[:120]
                 continue
             got = True
             if not final:
@@ -1019,9 +1062,11 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None) -> tuple[list
         try:
             rows, final = _one(name)
         except Exception:  # noqa: BLE001
-            engine_note(name, False)
+            if note:
+                engine_note(name, False)
             raise
-        engine_note(name, bool(rows))
+        if note:
+            engine_note(name, bool(rows))
         return rows, final
 
     names = engine_pool() or ["bing"]
@@ -1032,13 +1077,16 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None) -> tuple[list
         try:
             rows, final = _one(name)
         except Exception as exc:  # noqa: BLE001
-            engine_note(name, False)
+            if note:
+                engine_note(name, False)
             last_exc = exc
             continue
         if rows:
-            engine_note(name, True)
+            if note:
+                engine_note(name, True)
             return rows, final
-        engine_note(name, False)          # 有响应但没结果，也算不健康
+        if note:
+            engine_note(name, False)      # 有响应但没结果，也算不健康
     if last_exc is not None:
         raise last_exc
     return [], ""
@@ -1108,10 +1156,22 @@ def web_search(query: str, count: int = 5) -> str:
     n = max(1, min(int(count or 5), int(WEB.get("max_results", 5))))
     pages = max(1, int(WEB.get("scan_pages", 3)))
 
-    cache_key = f"{WEB.get('engine', 'bing')}|{q}"
+    # 缓存 key 必须包含影响结果的参数，否则改 count / 引擎池后会命中旧结果
+    cache_key = "|".join([
+        q, str(n), str(pages), ",".join(engine_pool()),
+        "1" if WEB.get("jina", True) else "0",
+        "1" if WEB.get("site_api", True) else "0",
+    ])
     cached = _SEARCH_CACHE.get(cache_key)
     if cached and time.time() - cached[0] < SEARCH_CACHE_TTL:
         return cached[1]
+    # 顺手清理过期条目与超量条目，避免长跑进程内存只涨不降
+    if len(_SEARCH_CACHE) > 64:
+        now = time.time()
+        for k in [k for k, v in list(_SEARCH_CACHE.items()) if now - v[0] > SEARCH_CACHE_TTL]:
+            _SEARCH_CACHE.pop(k, None)
+        while len(_SEARCH_CACHE) > 64:
+            _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
 
     engines = engine_pool() or ["bing"]
     cooled = [e for e in engines if not engine_ready(e)]
@@ -1120,25 +1180,32 @@ def web_search(query: str, count: int = 5) -> str:
         engines = engine_pool() or ["bing"]
         cooled = []
 
+    budget = float(WEB.get("search_budget", 90) or 90)
+    deadline = time.time() + budget
+
     def scan(engine: str) -> dict:
         """单个引擎：主查询 + 若干关键词变体，返回该引擎最好的一批结果。"""
         best = {"rows": [], "final": "", "score": 0.0, "query": q, "pool": 0}
         tried: list[str] = []
+        last_error = [""]
         for k, alt in enumerate([q] + _variants(q)):
             if best["score"] >= RELEVANCE_FLOOR:
+                break
+            if time.time() > deadline:
                 break
             if k:
                 time.sleep(0.4)
             tried.append(alt)
             try:
-                pool_rows, final = _fetch_pool(alt, pages if not k else max(1, pages - 1), engine)
+                pool_rows, final = _fetch_pool(alt, pages if not k else max(1, pages - 1),
+                                               engine, note=False)
             except Exception:  # noqa: BLE001
                 continue
             kept = _filter_rows(alt, pool_rows)
             sc = _relevance(alt, kept) if kept else 0.0
             if kept and sc > best["score"]:
                 best = {"rows": kept, "final": final, "score": sc, "query": alt, "pool": len(pool_rows)}
-        return {"engine": engine, **best, "tried": tried}
+        return {"engine": engine, **best, "tried": tried, "error": last_error[0]}
 
     # 引擎并行：谁慢都不拖累其它引擎
     results: list[dict] = []
@@ -1180,8 +1247,12 @@ def web_search(query: str, count: int = 5) -> str:
 
     if not best["rows"] or best["score"] < RELEVANCE_FLOOR:
         tried = "、".join(dict.fromkeys(tried_queries))
+        errs = [e for e in (item.get("error") for item in results) if e]
+        if len(errs) == len(results) and errs:
+            # 所有引擎都失败：这是网络/反爬故障，不能告诉模型"网上没有"
+            raise ValueError("搜索引擎全部失败：" + "；".join(str(e)[:80] for e in errs[:2]))
         text = (f"搜索：{q}\n"
-                f"（已尝试「{tried}」，引擎池里没有足够相关的内容；结果已丢弃，不是网络故障。"
+                f"（已尝试「{tried}」，引擎有响应但没有足够相关的内容；结果已丢弃。"
                 f"建议换「主体 事件」两个词再试，或直接说明无法核实）")
         _SEARCH_CACHE[cache_key] = (time.time(), text)
         return text
@@ -1272,8 +1343,27 @@ def render_html(url: str) -> str:
     timeout = float(WEB.get("render_timeout", 45))
     tmp = tempfile.mkdtemp(prefix="llama-render-")
     try:
+        extra = [] if IS_WIN else ["--no-sandbox", "--disable-dev-shm-usage"]
+        # block_private 打开时（默认）禁用脚本与图片：页面 JS 和内嵌资源是
+        # 无头浏览器绕过 IP 校验去访问内网的主要途径
+        harden = []
+        if WEB.get("block_private", True):
+            harden = ["--disable-javascript", "--blink-settings=imagesEnabled=false"]
+        # 把目标主机钉在已校验的 IP 上，降低 DNS 重绑定在浏览器侧的窗口
+        pin = []
+        try:
+            parsed = urllib.parse.urlsplit(url)
+            host = parsed.hostname or ""
+            if host:
+                infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+                addrs = [i[4][0] for i in infos]
+                if addrs:
+                    pin = [f"--host-resolver-rules=MAP {host} {addrs[0]}"]
+        except Exception:  # noqa: BLE001
+            pin = []
         proc = subprocess.run(
-            [edge, "--headless=new", "--disable-gpu", "--no-first-run",
+            [edge, "--headless=new", "--disable-gpu", "--no-first-run", *extra,
+             *harden, *pin,
              f"--user-data-dir={tmp}", "--virtual-time-budget=8000",
              "--dump-dom", url],
             capture_output=True, timeout=timeout,
@@ -1325,17 +1415,27 @@ def pdf_to_text(raw: bytes) -> str:
                 pass
 
 
+_SECRET_QUERY = ("token", "sig", "sign", "key", "auth", "password", "passwd", "secret",
+                 "access_key", "session", "code=")
+
+
+def _strip_secrets(url: str) -> str:
+    """去掉 userinfo；query 里带敏感键时整段丢弃，避免把凭据发给第三方。"""
+    parts = urllib.parse.urlsplit(url)
+    netloc = parts.netloc.split("@")[-1]
+    query = ""
+    low = (parts.query or "").lower()
+    if parts.query and not any(k in low for k in _SECRET_QUERY):
+        query = parts.query
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, query, ""))
+
+
 def jina_fetch(url: str) -> str:
     """用 r.jina.ai 把页面/PDF 转成 Markdown 文本（需要外网可达）。"""
-    url = safe_url(url)          # 内网地址不交给第三方
+    url = _strip_secrets(safe_url(url))   # 内网地址不给第三方，凭据也剥掉
     base = str(WEB.get("jina_base") or "https://r.jina.ai/").rstrip("/") + "/"
     target = base + url
-    old_timeout = WEB.get("timeout")
-    try:
-        WEB["timeout"] = max(float(old_timeout or 15), 30)
-        final, ctype, body = _http_get(target)
-    finally:
-        WEB["timeout"] = old_timeout
+    final, ctype, body = _http_get(target, timeout=max(float(WEB.get("timeout") or 15), 30))
     low = (ctype or "").lower()
     if "html" in low:
         return html_to_text(body)
