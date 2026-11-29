@@ -31,7 +31,10 @@ sleep 2
 pgrep -af 'llama-server' || echo "  当前无实例"
 
 say "3. 复制到 $DEST"
-rm -rf "$DEST"
+if [ -d "$DEST" ]; then
+  BAK="$DEST.bak.$(date +%Y%m%d-%H%M%S)"
+  mv "$DEST" "$BAK" && echo "  已备份旧目录到 $BAK"
+fi
 mkdir -p "$DEST"
 cp -a "$PKG/." "$DEST/"
 chmod +x "$DEST"/scripts/*.sh 2>/dev/null

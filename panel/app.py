@@ -112,20 +112,27 @@ def backup_sessions() -> None:
         log(f"备份会话失败：{exc}")
 
 
+_SESS_LOCK = threading.Lock()
+
+
 def save_sessions(payload) -> int:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    backup_sessions()
-    tmp = SESS_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, SESS_FILE)
+    body = json.dumps(payload, ensure_ascii=False, indent=1)
+    with _SESS_LOCK:                      # 多标签页并发保存会互相截断临时文件
+        backup_sessions()
+        tmp = SESS_FILE.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, SESS_FILE)
     return SESS_FILE.stat().st_size
 
 def vendor_file(rel: str) -> Path:
     """静态第三方资源（KaTeX 等）只允许落在 web/vendor 下。"""
     base = VENDOR_DIR.resolve()
     target = (base / rel.replace("/", os.sep)).resolve()
-    if not str(target).lower().startswith(str(base).lower()):
-        raise PermissionError("静态资源路径越界")
+    try:
+        target.relative_to(base)
+    except ValueError:
+        raise PermissionError("静态资源路径越界") from None
     return target
 
 
@@ -133,8 +140,10 @@ def skin_file(rel: str) -> Path:
     """皮肤资源只允许落在 web/skins 下。"""
     base = SKIN_DIR.resolve()
     target = (base / rel.replace("/", os.sep)).resolve()
-    if not str(target).lower().startswith(str(base).lower()):
-        raise PermissionError("皮肤路径越界")
+    try:
+        target.relative_to(base)
+    except ValueError:
+        raise PermissionError("皮肤路径越界") from None
     return target
 
 
@@ -171,7 +180,14 @@ def fs_attach(path_value: str) -> dict:
     except Exception:  # noqa: BLE001
         pass
     rp = p.resolve()
-    if not any(str(rp).startswith(str(a)) for a in allowed):
+    def _within(p: Path, root: Path) -> bool:
+        try:
+            p.relative_to(root)
+            return True
+        except ValueError:
+            return False
+
+    if not any(_within(rp, a) for a in allowed):
         raise PermissionError(f"只允许读取家目录或工作区内的图片: {rp}")
     data = base64.b64encode(rp.read_bytes()).decode("ascii")
     return {"name": rp.name, "mime": mime, "size": rp.stat().st_size,
@@ -347,6 +363,8 @@ def conf_delete(section_keys: dict, drop_sections=()) -> None:
         h = HEADER_RE.match(line)
         if h:
             cur = h.group(1).strip().lower()
+            if cur in drops:
+                continue          # 整段删除：段头也一起删掉，别留空段
             out.append(line)
             continue
         if cur in drops:
@@ -638,6 +656,11 @@ def update_conf(updates: dict[str, dict[str, str]]) -> None:
     text = raw.decode("utf-8-sig")
     newline = "\r\n" if "\r\n" in text else "\n"
 
+    for section, items in updates.items():
+        for key, value in items.items():
+            text_v = str(value)
+            if any(ch in text_v for ch in ("\n", "\r")):
+                raise ValueError(f"配置值不能包含换行：{section}.{key}")
     pending = {section: dict(items) for section, items in updates.items()}
     out: list[str] = []
     section = "global"
@@ -1866,7 +1889,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not mmproj_matches(str(rel), mm_rel_in):
                         log(f"WARN mmproj mismatch for {key}: {mm_rel_in}")
                 backup_conf()
-                update_conf(updates)
+                try:
+                    update_conf(updates)
+                except ValueError as exc:
+                    return self._error(str(exc), 400)
                 log(f"model card created: {key} <- {norm}")
                 return self._json({"ok": True, "key": key,
                                    "roles": list(all_roles(parse_conf()).keys())})

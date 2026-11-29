@@ -35,7 +35,7 @@ Windows 上的本地大模型**一体化客户端**：原生窗口（WinForms + 
 - **提示词**：每个模型独立的模型提示词，与对话程序里的系统提示词叠加
 - **采样**：temperature / top_p / top_k / min_p / presence / frequency / repeat / dry
 
-每个模型（`[gpu]` / `[qwen36]` / `[deepseek]`）各存一份，切换模型不用重新调。
+每个模型一个段（`[gpu]` 给 base，其它模型用 `[<槽位名>]`）各存一份，切换模型不用重新调。
 
 ## 功能
 
@@ -108,6 +108,85 @@ llama-local/
 ├── bin/                 llama.cpp 二进制（自行下载，见 bin/README.md）
 └── models/              GGUF 模型（自行放置，见 models/README.md）
 ```
+
+## Linux 支持（`linux` 分支）
+
+Windows 原生外壳（WinForms + WebView2）在 Linux 上不存在，所以这个分支换成**浏览器界面 + systemd 服务**：
+
+| 组件 | Windows | Linux |
+|---|---|---|
+| 对话界面 | 原生窗口 | 浏览器打开 `127.0.0.1:8090/chat`（同样的页面） |
+| 控制台 | 原生窗口内的第二个 WebView2 | 浏览器标签页 |
+| 起服务 | `start-llama.ps1` | `start-llama.sh` |
+| 保活 | 计划任务（3 分钟一次） | systemd `Restart=on-failure`（秒级） |
+| 打开方式 | 双击 exe | 应用菜单里的 `.desktop` |
+
+### 一条命令安装（推荐，不走 raw.githubusercontent）
+
+```bash
+git clone -b linux --depth 1 https://github.com/W-L-Delta/an_ui_of_llama.cpp.git ~/llama-local \
+  && bash ~/llama-local/scripts/setup-linux.sh
+```
+
+> 国内网络下 `raw.githubusercontent.com` 常常不通，所以主推 `git clone`（github.com 本身能连）。
+
+如果 git 也慢，用镜像前缀：
+
+```bash
+git clone -b linux --depth 1 https://gh-proxy.com/https://github.com/W-L-Delta/an_ui_of_llama.cpp.git ~/llama-local \
+  && bash ~/llama-local/scripts/setup-linux.sh
+```
+
+也可以用现成的安装器（需要能访问 raw）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/W-L-Delta/an_ui_of_llama.cpp/linux/scripts/install-linux.sh | bash
+```
+
+`setup-linux.sh` 会：检测显卡（NVIDIA/AMD/Vulkan/CPU）→ 下载对应的 llama.cpp 预编译包
+→ 生成 `llama.conf.ini`（路径自动转成 Linux 风格）→ 安装 systemd 用户服务与桌面入口。
+
+常用参数：
+
+```bash
+# 指定后端（cuda / vulkan / rocm / cpu）
+bash scripts/setup-linux.sh --backend vulkan
+# 只装环境，不动 systemd
+bash scripts/setup-linux.sh --no-service
+# 先看它会做什么
+bash scripts/setup-linux.sh --dry-run
+```
+
+下载 llama.cpp 时如果 GitHub 慢，可以给个镜像前缀：
+
+```bash
+LLAMA_MIRROR=https://gh-proxy.com/ bash scripts/setup-linux.sh
+```
+
+### 装完之后
+
+```bash
+cd ~/llama-local
+# 1) 把 .gguf 放进 models/，改 scripts/llama.conf.ini 的 [model]
+# 2) 起推理服务
+./scripts/start-llama.sh
+# 3) 打开界面（会顺便确保面板和服务在跑）
+./scripts/open-panel.sh
+
+# 常用
+./scripts/start-llama.sh --status
+./scripts/start-llama.sh --stop
+./scripts/start-llama.sh --ensure      # 挂了才拉起
+./scripts/start-llama.sh --base             # 切到 base
+./scripts/start-llama.sh --<槽位名>          # 切到任意模型卡
+systemctl --user status llama-server   # 用 systemd 时的状态
+```
+
+### Linux 上不可用的功能
+
+- **原生窗口外观**（DWM 暗色标题栏、窗口尺寸记忆）：没有原生壳，这些随窗口一起消失了
+- **「打开对话程序」按钮**：改成用默认浏览器打开同一个地址
+- **图片粘贴**照常可用（浏览器能力），工具审批、皮肤、Markdown 全部保留
 
 ## 快速开始
 
@@ -271,7 +350,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
 - 勾选要挂的模型 + 设上限（`models_max`），点「保存并重启为多模型」
 - 面板会把 `scripts/models.ini` 按勾选**自动生成**（段名 = 模型别名，保证和请求里的 id 一致）
 - 未载入的模型会在**首次被请求时自动加载**，超出上限时按最近使用淘汰
-- 多模型下每个模型的 ctx 会被压到 `[router] ctx_cap`（默认 16384），否则显存放不下
+- 多模型下每个模型的 ctx 会被压到 `[router] ctx_cap`（默认 16384；Linux 启动器暂不支持 router），否则显存放不下
 
 **8 GB 显存的实测**（Qwen3.5-9B + DeepSeek-R1-8B，ctx 8192 / ngl 20）：
 
@@ -288,6 +367,21 @@ powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
 
 **皮肤**：进入「AI 间对话」模式的会话会自动回落到默认皮肤（纯黑、无背景图），
 因为那时没有单一主角；退出该模式即恢复按模型家族取皮肤。手选皮肤仍然优先。
+
+## 工具调用与 `--jinja`
+
+模型要通过 OpenAI 兼容接口输出 `tool_calls`，需要用它的 chat template 渲染对话，
+因此两个启动脚本默认都会追加 **`--jinja`**。如果你的 llama.cpp 构建或模型模板不兼容，
+可以在配置里关掉：
+
+```ini
+[server]
+jinja = false
+```
+
+> **从旧版本升级**：固定槽位只剩 `base`（它同时是兜底，不能删）。配置里若还留着
+> `[model] qwen36` / `[model] deepseek`，它们会自动变成普通模型卡——照常用、能改名或删除，
+> 不需要手动迁移。
 
 ## 联网功能（web_search / web_fetch）
 
@@ -392,7 +486,7 @@ http://127.0.0.1:8090/?privacy=1
 
 - **一个 llama-server，多个客户端**：控制台和对话页都通过 HTTP 访问 8080，模型只加载一份
 - **配置即真相**：`llama.conf.ini` 是唯一配置源，控制台写它，启动脚本读它
-- **参数按模型独立**：每个模型有自己的段（`[gpu]` / `[qwen36]` / `[deepseek]`），采样、上下文、KV 类型互不影响
+- **参数按模型独立**：base 用 `[gpu]`，自建卡用 `[<槽位名>]`，采样、上下文、KV 类型互不影响
 - **安全默认**：面板与 llama-server 只监听 `127.0.0.1`；工具按会话授权；联网工具可整体关闭
 
 更多细节见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 与 [`docs/CONFIG.md`](docs/CONFIG.md)。
