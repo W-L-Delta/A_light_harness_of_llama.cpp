@@ -709,7 +709,7 @@
         : "";
       const instMeta = poolOn && inst
         ? (inst.running
-            ? ` · 端口 ${inst.port} · ${Math.round(inst.vram_measured_mb || inst.vram_mb || inst.vram_est_mb || 0)} MiB`
+            ? ` · 端口 ${inst.port} · 显存 ${Math.round(inst.vram_measured_mb || inst.vram_mb || inst.vram_est_mb || 0)} MiB · 内存 ${Math.round(inst.ram_measured_mb || inst.ram_est_mb || 0)} MiB`
             : (inst.port_busy
                 ? ` · 端口 ${inst.port} 被占用${inst.port_owner ? "（" + inst.port_owner + "）" : ""}`
                 : ((pool.models || []).includes(m.role) ? ` · 未启动（端口 ${inst.port}）` : "")))
@@ -1056,6 +1056,36 @@
       const m = d.memory;
       const pct = Math.min(100, m.percent || Math.round((m.used_gb / m.total_gb) * 100));
       $("#ramVal").textContent = PRIVACY ? "已隐藏" : `${m.used_gb} / ${m.total_gb} GB (${pct}%)`;
+      const ramSegPool = (d.pool && d.pool.enabled) ? Object.values(d.pool.instances || {}) : [];
+      const rseg = $("#ramSeg");
+      const rlegend = $("#ramLegend");
+      if (ramSegPool.length && rseg && rlegend) {
+        const colors = ["#4f9dff", "#2fbf8f", "#e0a33a", "#c76bff", "#ff7b72", "#6bd5e0"];
+        let racc = 0;
+        const totalMb = (m.total_gb || 0) * 1024;
+        rseg.innerHTML = ""; rlegend.innerHTML = ""; rlegend.style.display = "flex";
+        ramSegPool.forEach((inst, i) => {
+          const mb = inst.ram_measured_mb || inst.ram_est_mb || 0;
+          const w = totalMb > 0 ? Math.min(100 - racc, (mb / totalMb) * 100) : 0;
+          if (w > 0) {
+            const el = document.createElement("i");
+            el.style.width = w + "%";
+            el.style.background = colors[i % colors.length];
+            rseg.appendChild(el);
+            racc += w;
+          }
+          rlegend.insertAdjacentHTML("beforeend",
+            '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
+            esc(inst.label) + " · " + Math.round(mb) + " MiB" +
+            ((inst.ram_measured_mb || inst.ram_mb) ? "" : "（估算）") + " · :" + inst.port + "</span>");
+        });
+        rlegend.insertAdjacentHTML("beforeend",
+          '<span><b style="background:#2a3644"></b>其余/空闲 ' + Math.max(0, 100 - racc).toFixed(0) + '%</span>');
+        if (rb) rb.style.width = "0%";
+      } else {
+        if (rseg) rseg.innerHTML = "";
+        if (rlegend) { rlegend.innerHTML = ""; rlegend.style.display = "none"; }
+      }
       const rb = $("#ramBar");
       rb.style.width = pct + "%";
       rb.className = pct >= 93 ? "crit" : pct >= 85 ? "hot" : "";
@@ -1530,6 +1560,24 @@
     const kv = ((m.ctx || 0) * (m.ngl || 0) * 2 * 0.5) / (1024 ** 3);   // q4_0 粗估
     return weights + kv;
   }
+  function poolRamBudget(models, pool) {
+    let total = 0;
+    (pool.models || []).forEach((role) => {
+      const m = models[role];
+      if (m) total += estimateRamGB(m, role);
+    });
+    return total;
+  }
+  function estimateRamGB(m, role) {
+    const size = (m.size || 0) / (1024 ** 3);
+    const isMoe = /moe|a3b|a2b|a22b|a3b/i.test(String(m.file || "")) || (m.ngl || 99) < 20;
+    if (isMoe) {
+      const kv = ((m.ctx || 0) / 1024) * Math.max(0, 48 - (m.ngl || 0)) * 0.45 / 1024;
+      return size * 0.9 + kv;
+    }
+    return size * 0.1;
+  }
+
   function poolBudget(models, pool) {
     let total = 0;
     (pool.models || []).forEach((role) => { if (models[role]) total += estimateVramGB(models[role]); });
@@ -1561,16 +1609,25 @@
     const models = d.models || {};
     const pool = d.pool || {};
     if (on) {
-      const need = poolBudget(models, { models: Object.keys(models).filter((k) => models[k].exists) });
-      const have = ((d.gpu && d.gpu.total) || 0) / 1024;
-      if (have && need > have) {
-        const go = await confirm(
-          "开启「多模型常驻」可能跑不动\n\n" +
-          "当前常驻集合预计需要 " + need.toFixed(1) + " GB 显存，" +
-          "你的显卡可用约 " + have.toFixed(1) + " GB。\n\n" +
-          "显存不够时后加载的模型会直接失败（但不会影响已经跑起来的）。\n" +
-          "可以先把用不到的取消勾选，或调低上下文 / GPU 层数再试。",
-        );
+      const roles = Object.keys(models).filter((k) => models[k].exists);
+      const needV = poolBudget(models, { models: roles });
+      const needR = poolRamBudget(models, { models: roles });
+      const haveV = ((d.gpu && (d.gpu.total_mb || d.gpu.total)) || 0) / (d.gpu && d.gpu.total_mb ? 1024 : 1024);
+      const haveR = (d.memory && d.memory.total_gb) || 0;
+      const shortV = haveV > 0 && needV > haveV;
+      const shortR = haveR > 0 && needR > haveR;
+      if (shortV || shortR) {
+        const lines = ["开启「多模型常驻」可能跑不动", ""];
+        if (shortV) {
+          lines.push("· 显存：需要约 " + needV.toFixed(1) + " GB，可用约 " + haveV.toFixed(1) + " GB");
+        }
+        if (shortR) {
+          lines.push("· 内存：需要约 " + needR.toFixed(1) + " GB，本机共 " + haveR.toFixed(1) + " GB");
+        }
+        lines.push("");
+        lines.push("不够时后加载的模型会直接失败（不影响已经跑起来的），");
+        lines.push("也可能把系统拖慢。建议先取消用不到的勾选，或调低上下文 / GPU 层数。");
+        const go = await confirm(lines.join("\n"));
         if (!go) { e.target.checked = false; return; }
       }
       if (!(pool.models || []).length) {
