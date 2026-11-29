@@ -135,7 +135,10 @@ function Stop-Server {
         }
     }
     # 兜底: 任何从本目录启动的 llama-server
-    foreach ($proc in @(Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue)) {
+    # 实例模式下不能扫全表，否则会把其它常驻实例一起杀掉
+    $instanceMode = ($InstancePort -gt 0 -or $StopInstance -gt 0)
+    $procs = if ($instanceMode) { @() } else { @(Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue) }
+    foreach ($proc in $procs) {
         try {
             if ($proc.Path -and $proc.Path.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
                 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
