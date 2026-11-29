@@ -367,6 +367,81 @@ powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
 **皮肤**：进入「AI 间对话」模式的会话会自动回落到默认皮肤（纯黑、无背景图），
 因为那时没有单一主角；退出该模式即恢复按模型家族取皮肤。手选皮肤仍然优先。
 
+## 联网功能（web_search / web_fetch）
+
+**不是 llama.cpp 的能力，也不是系统自带**——是这个控制台面板用 Python 实现的：
+
+```
+chat.html      只负责把工具说明交给模型、显示"联网搜索"这一步
+panel/tools.py 真正干活：搜 Bing、抓网页、必要时拉起无头浏览器渲染
+llama.cpp      完全不参与，它只做"文本进、文本出"
+```
+
+### 开箱状态
+
+模板 `scripts/llama.conf.example.ini` 里 **`[web] enabled = true`**，装好就能用，不需要任何 API Key。
+想彻底断网就改成 `false` —— 关掉后模型连「有联网工具」都不知道。
+
+### 依赖什么
+
+| 项 | 说明 |
+|---|---|
+| 网络 | 能访问外网即可；GitHub / 部分站点可能被网络环境拦截 |
+| 模型 | 要会调用工具，7B 以下经常调不对 |
+| 浏览器（可选） | `web_fetch` 第 2 层降级：Windows 用 Edge，Linux 用 `chromium` / `google-chrome`。**没装也能用**，只是 JS 重的页面抓不到正文，会退回搜索摘要 |
+
+### 抓取是四层降级
+
+```
+0) 站点接口    B站 / GitHub / 知乎 有公开接口的直接拿 JSON（最稳）
+1) 直接 HTTP   urllib 拿 HTML 转纯文本；太短或疑似风控页就放弃
+2) 浏览器渲染  无头 Edge / chromium 渲染 JS 页面
+3) 搜索摘要    全失败时用搜索结果摘要兜底，并标注"内容可能不完整"
+```
+
+### 怎么验证它通不通
+
+**① 看面板有没有把工具交给模型**
+
+```bash
+curl -s http://127.0.0.1:8090/api/tools | python3 -c "import json,sys; d=json.load(sys.stdin); print('level=',d['level']); print([t['name'] for t in d['tools'] if t['name'].startswith('web_') and t['enabled']])"
+```
+
+期望输出类似（`level` 至少是 `read`）：
+
+```
+level= read
+['web_search', 'web_fetch']
+```
+
+如果这里是空列表，八成是 `[web] enabled = false`，或者工具等级是 `off`（等级 `off` 时连文件工具都不会下发）。
+
+**② 让模型真搜一次**
+
+在聊天里问：「搜索一下今天的科技新闻，给我三条」。
+成功时会看到一行「🔍 web_search 科技新闻」，随后基于结果回答。
+
+**③ 直接测抓取（绕过模型）**
+
+```bash
+curl -s "http://127.0.0.1:8090/api/tools/exec" -H "Content-Type: application/json"   -d '{"name":"web_fetch","args":{"url":"https://example.com"},"level":"read"}'
+```
+
+能返回正文就说明抓取链路正常，问题只会出在模型会不会调用工具上。
+
+### 抓不到时怎么排查
+
+| 现象 | 原因 |
+|---|---|
+| 模型从不提联网 | `[web] enabled = false`，或工具等级 `off` |
+| 搜索返回空 | Bing 反爬；把 `fallback` 保留为 `360`，或换 `engine` |
+| 某站正文是"搜索摘要" | 该站需要渲染，而本机没装 Edge/chromium，或渲染超时（调大 `render_timeout`） |
+| 全部失败 | 网络本身不通；面板只做 HTTP，不会自己找代理 |
+
+### 关闭方式
+
+控制台「联网」开关，或把 `[web] enabled` 改成 `false` 后重启面板。
+
 ### 反爬站点怎么处理
 
 | 类型 | 例子 | 现在的表现 |
