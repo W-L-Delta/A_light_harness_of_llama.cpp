@@ -32,7 +32,18 @@ for f in "$MAIN" "$CUDART"; do
 done
 
 say "解压到 $DEST"
-rm -rf "$DEST"
+# 只清理我们自己的解压产物，保留用户在 ~/llama.cpp 下的其它内容
+if [ -d "$DEST" ]; then
+  BAK="$DEST.bak.$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$BAK"
+  for item in "$DEST"/*; do
+    [ -e "$item" ] || continue
+    case "$(basename "$item")" in
+      llama-*|cudart-*) mv "$item" "$BAK/" ;;
+    esac
+  done
+  echo "  旧版本已移到 $BAK"
+fi
 mkdir -p "$DEST"
 tar -xzf "$PKG/$MAIN"   -C "$DEST" || { echo "主包解压失败"; exit 1; }
 tar -xzf "$PKG/$CUDART" -C "$DEST" || { echo "CUDA 运行时解压失败"; exit 1; }

@@ -394,6 +394,9 @@ bash scripts/setup-linux.sh          # 装 llama.cpp + 面板 + 用户级 system
 
 - 服务由 **用户级** systemd 单元托管（`systemctl --user`），面板的启停/切换会自动优先用
   `systemctl --user`，只有找不到用户单元时才回落到 `sudo -n systemctl`（需要 sudoers）。
+- 二进制包下载后**强制校验 SHA-256**：优先用 GitHub API 返回的 `assets[].digest`，
+  再与仓库里的 `scripts/llama-bin-hashes.txt` 交叉核对；不匹配直接中止。
+  升级到新版本时若白名单里没有该文件，脚本会打印实际哈希并提示粘贴进去。
 - 多模型 `[router]` 模式**尚未在 Linux 启动器实现**：配置里写了也不会生效，启动时只会加载
   `[models] active` 指定的那一个模型（控制台会给出提示）。
 - `scripts/linux/*.sh` 是一批一次性排障/安装步骤脚本，**不是**安装流程的一部分。

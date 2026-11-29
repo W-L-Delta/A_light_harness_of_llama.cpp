@@ -1,0 +1,11 @@
+# llama.cpp 官方 nightly 包的 SHA-256 白名单
+#
+# 用途：setup-linux.sh / setup.ps1 下载完二进制包后校验，防止镜像（gh-proxy 等）
+#       或中间链路被篡改。格式：<文件名> <sha256>，以 # 开头为注释。
+#
+# 这些值同时与 GitHub API 返回的 assets[].digest 一致（可交叉验证）：
+#   https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b12681
+#
+# 升级到新版本时：跑一次安装脚本，若表里没有该文件会打印实际哈希并提示粘贴到这里。
+llama-b12681-bin-ubuntu-cuda-13.5-x64.tar.gz   7b7d43b4e31806a97b15a6981268c7b8f6c7898bf628fcac12cfc1e4304748dc
+cudart-llama-b12681-bin-ubuntu-cuda-13.5-x64.tar.gz   05b6aa1b8fb70437c5b32c5b24f3b2ea4a488781be0821e64290b1e71d0b4c17
