@@ -154,6 +154,13 @@
   .bub li{margin:2px 0}
   .bub blockquote{margin:8px 0;padding:2px 0 2px 10px;border-left:2px solid var(--line2);color:var(--dim)}
   .bub hr{border:none;border-top:1px solid var(--line);margin:10px 0}
+  .bub table{border-collapse:collapse;margin:8px 0;font-size:12.5px;max-width:100%;
+             display:block;overflow-x:auto}
+  .bub table th,.bub table td{border:1px solid var(--line2);padding:5px 9px;text-align:left;
+                              vertical-align:top;white-space:normal}
+  .bub table th{background:#16202c;font-weight:600}
+  .bub table tr:nth-child(even) td{background:rgba(255,255,255,.02)}
+  .bub .katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0}
   details.think{margin:0 0 9px;border-left:2px solid #2b3a4f;padding-left:10px;color:var(--dim)}
   details.think summary{cursor:pointer;font-size:11.5px;color:var(--dim2);outline:none}
   details.think .body{white-space:pre-wrap;font-size:12.5px;margin-top:6px}
@@ -424,8 +431,12 @@ function syncSkinCfg() {
       return html ? stash(html) : all;
     });
     // 行内：开头 $ 后不是数字/空白，结尾 $ 前不是空白，结尾后不跟数字（避开 $5 这种金额）
-    h = h.replace(/(^|[^\\$])\$(?!\d)(?![\s])([^$\n]+?)(?<!\s)\$(?!\d)/g,
+    // 行内：$ 后不能是空白、$ 前不能是空白；结尾后不跟数字（避开 $5 这种金额）。
+    // 注意：不能要求开头不是数字，否则 "$1 + x + \frac{...}$" 这种公式会被漏掉，
+    // 所以改成在回调里排除「纯金额」的情况。
+    h = h.replace(/(^|[^\\$])\$(?![\s])([^$\n]+?)(?<!\s)\$(?!\d)/g,
       (all, pre, tex) => {
+        if (/^\d[\d.,]*\s*$/.test(tex)) return all;   // $5 / $1,200 当金额，不渲染
         const html = renderMath(tex, false);
         return html ? pre + stash(html) : all;
       });
@@ -436,6 +447,31 @@ function syncSkinCfg() {
   function buildThink(text) {
     return '<details class="think"><summary>思考过程（' + text.length + ' 字）</summary><div class="body">'
       + md(text) + '</div></details>';
+  }
+
+  // 模型经常直接输出裸 LaTeX（没有 $ 包裹），这里按"片段像不像公式"自动补 $
+  function autoWrapBareMath(h, stash) {
+    if (!window.katex) return h;
+    const CJK = /[\u3400-\u9fff\u3000-\u303f\uff01-\uff60]/;
+    const hasCmd = /\\[a-zA-Z]{2,}/;
+    const tryWrap = (seg) => {
+      if (!seg || seg.indexOf("\u0000") >= 0) return seg;
+      if (/\*\*|__|\]\s*\(|<|&|`/.test(seg)) return seg;
+      const cmd = hasCmd.test(seg);
+      const opsOnly = !cmd && /[\^_]/.test(seg) && seg.length <= 28 && !/\s{2,}/.test(seg);
+      if (!cmd && !opsOnly) return seg;
+      const html = renderMath(seg, false);
+      return html ? stash(html) : seg;
+    };
+    return h.split("\n").map((line) => {
+      if (!line.trim() || line.indexOf("\u0000") >= 0) return line;
+      if (!CJK.test(line) && hasCmd.test(line)) {
+        const html = renderMath(line.trim(), true);
+        if (html) return stash(html);
+      }
+      const parts = line.split(/([\u3400-\u9fff\u3000-\u303f\uff01-\uff60]+)/);
+      return parts.map((seg, idx) => (idx % 2 === 1 ? seg : tryWrap(seg))).join("");
+    }).join("\n");
   }
 
   function md(s, opts) {
@@ -453,7 +489,10 @@ function syncSkinCfg() {
     // 行内代码
     h = h.replace(/`([^`\n]+)`/g, (_, c) => stash("<code>" + c + "</code>"));
     // 数学公式（代码块与行内代码已抽走，所以 $HOME / $1 不会被误伤）
-    if (!(opts && opts.noMath)) h = stashMath(h, stash);
+    if (!(opts && opts.noMath)) {
+      h = stashMath(h, stash);
+      h = autoWrapBareMath(h, stash);   // 兜底：模型输出的裸 LaTeX
+    }
 
     const inline = (t) => t
       .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
@@ -498,6 +537,24 @@ function syncSkinCfg() {
           items.push(inline(lines[i].replace(/^\s*\d+\.\s+/, ""))); i++;
         }
         out.push("<ol>" + items.map((x) => "<li>" + x + "</li>").join("") + "</ol>");
+        continue;
+      }
+      // 表格：| a | b | 且下一行是 |---|---|
+      if (/^\s*\|.*\|\s*$/.test(line) &&
+          i + 1 < lines.length &&
+          /^\s*\|?[\s:\-|]+\|\s*$/.test(lines[i + 1]) &&
+          lines[i + 1].indexOf("-") >= 0) {
+        const splitRow = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "")
+          .split("|").map((c) => inline(c.trim()));
+        const head = splitRow(line);
+        i += 2;
+        const body = [];
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+          body.push(splitRow(lines[i])); i++;
+        }
+        out.push("<table><thead><tr>" + head.map((c) => "<th>" + c + "</th>").join("") + "</tr></thead><tbody>"
+          + body.map((r) => "<tr>" + r.map((c) => "<td>" + c + "</td>").join("") + "</tr>").join("")
+          + "</tbody></table>");
         continue;
       }
       const buf = [];
