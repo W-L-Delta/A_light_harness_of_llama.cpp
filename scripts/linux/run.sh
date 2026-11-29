@@ -47,5 +47,9 @@ echo ">>> 执行: $STEP"
 bash "$HERE/$STEP" 2>&1 | tee "$OUT"
 rc=${PIPESTATUS[0]}
 
+# 再按步骤名存一份：以后跑别的步骤不会把这次的结果覆盖掉
+cp -f "$OUT" "$SHARE/step-report-${STEP%.sh}.txt" 2>/dev/null \
+  && echo "  另存: $SHARE/step-report-${STEP%.sh}.txt"
+
 echo
 echo "报告已写入: $OUT   （Windows 里就是 D:\\step-report.txt）"
