@@ -77,7 +77,22 @@ if [ -n "${DESKTOP_DIR:-}" ] && [ -d "${DESKTOP_DIR}" ]; then
 fi
 echo "  已更新桌面条目"
 
-say "4. 重启面板"
+say "4. 重启服务与面板"
+sudo systemctl restart llama-server
+echo "  等待模型加载…"
+python3 - <<'PY'
+import time, urllib.request
+for i in range(180):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2) as r:
+            if r.status == 200:
+                print(f"  llama-server 就绪（{i} 秒）"); break
+    except Exception:
+        pass
+    time.sleep(1)
+else:
+    print("  180 秒未就绪（后面第 5 节会打印 llama-server 日志）")
+PY
 sudo systemctl restart llama-panel
 sleep 4
 

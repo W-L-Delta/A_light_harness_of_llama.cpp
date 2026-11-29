@@ -384,6 +384,9 @@
 
   const uid = () => Math.random().toString(36).slice(2, 10);
   let state = null, modelId = "", busy = false, ctrl = null;
+  // 服务地址在运行期算：单实例＝面板报告的 server.base，常驻＝本会话模型所在实例的端口。
+  // 以前把 base 存进 settings 并落盘，换个端口/关掉常驻后就成了死地址。
+  let panelBase = DEF_SETTINGS.base;
 let accentCustom = false;   // 用户是否手选了强调色（否则跟随皮肤）
 
 function currentAccent() {
@@ -712,6 +715,8 @@ function syncSkinCfg() {
   }
   function normalize(raw) {
     const s = Object.assign({}, DEF_SETTINGS, raw.settings || {});
+    // base 是运行期算出来的（面板地址 / 常驻实例端口），旧版本存进会话文件的值直接丢掉
+    delete s.base;
     if (!s.maxtokFor || typeof s.maxtokFor !== "object") s.maxtokFor = {};
     const list = Array.isArray(raw.workspaces) ? raw.workspaces : [];
     const workspaces = list.map((w) => ({
@@ -780,10 +785,11 @@ function syncSkinCfg() {
   async function flush(immediate) {
     if (!dirty && !immediate) return;
     dirty = false;
-    try { localStorage.setItem(CACHE_KEY, JSON.stringify(state)); } catch (e) {}
+    const snapshot = stateSnapshot();
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(snapshot)); } catch (e) {}
     try {
       const r = await fetch("/api/sessions", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snapshot),
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
       setSync("已保存 · " + new Date().toLocaleTimeString());
@@ -792,11 +798,31 @@ function syncSkinCfg() {
     }
   }
   window.addEventListener("beforeunload", () => {
-    if (dirty) { try { navigator.sendBeacon("/api/sessions", new Blob([JSON.stringify(state)], { type: "application/json" })); } catch (e) {} }
+    if (!dirty) return;
+    try { navigator.sendBeacon("/api/sessions", new Blob([JSON.stringify(stateSnapshot())], { type: "application/json" })); } catch (e) {}
   });
 
   const ws = () => state.workspaces.find((w) => w.id === state.activeWs);
   const conv = () => ws().convs.find((c) => c.id === state.activeConv);
+
+  // 会话模型 → 常驻实例地址；没开常驻或实例没跑就返回空
+  function baseForModel(alias) {
+    if (!poolCfg.enabled || !alias) return "";
+    const inst = (poolCfg.instances || {})[roleOfAlias(alias)] || null;
+    return inst && inst.running && inst.base ? inst.base : "";
+  }
+  function currentBase() {
+    let model = modelId;
+    try { const c = conv(); if (c && c.model) model = c.model; } catch (e) {}
+    return baseForModel(model) || panelBase;
+  }
+  // 落盘前把 base 摘掉：它是派生值，写进会话文件只会在下次打开时误导 boot
+  function stateSnapshot() {
+    if (!state || !state.settings) return state;
+    const copy = Object.assign({}, state, { settings: Object.assign({}, state.settings) });
+    delete copy.settings.base;
+    return copy;
+  }
 
   // ---------------- 渲染 ----------------
   function renderWs() {
@@ -1119,7 +1145,7 @@ function syncSkinCfg() {
   let modelMisses = 0;
   async function connect() {
     try {
-      const j = await apiGet(state.settings.base + "/v1/models");
+      const j = await apiGet(currentBase() + "/v1/models");
       const list = j.data || [];
       const sel = $("model");
       // 单模型模式：status 只用来判断是否已载入
@@ -1156,8 +1182,10 @@ function syncSkinCfg() {
       // 优先用「这个会话选中的模型」（右上角下拉的值），其次当前值，最后列表第一个
       const want = (c0 && c0.model) || modelId;
       const cur = list.find((m) => m.id === want) || list[0] || {};
-      const adopted = !!(c0 && c0.model && cur.id && cur.id !== c0.model);
-      modelId = cur.id || "";
+      // 常驻模式下当前 base 只暴露它自己那一个模型，不能因为「列表里没有」
+      // 就把会话模型静默改写成别的（那是单实例重启换模型时才需要的跟随）
+      const adopted = !!(!poolCfg.enabled && c0 && c0.model && cur.id && cur.id !== c0.model);
+      modelId = (poolCfg.enabled && want) ? want : (cur.id || "");
       if (adopted) {
         // 服务端已经不忍这个模型（重启换了），静默跟随，不当成用户切换
         c0.model = modelId;
@@ -1166,7 +1194,9 @@ function syncSkinCfg() {
       }
       window.__modelHints = list.map((m) => m.id).concat([modelId]).filter(Boolean);
       if (modelId) sel.value = modelId;
-      const ctx = (cur.meta || {}).n_ctx;
+      // 常驻实例知道自己真实的 ctx，比从 /v1/models 猜更准
+      const instCtx = ((poolCfg.instances || {})[roleOfAlias(modelId)] || {}).ctx;
+      const ctx = instCtx || (cur.meta || {}).n_ctx;
       ctxLimit = ctx ? Number(ctx) : 0;
       refreshCtx();
       $("dot").classList.add("on"); $("stat").textContent = "已连接";
@@ -1175,11 +1205,27 @@ function syncSkinCfg() {
       $("dot").classList.remove("on"); $("stat").textContent = "未连接";
       modelMisses++;
       // 连续两次拿不到模型（服务停了 / 没加载模型）→ 清空下拉，皮肤回落成全黑
-      if (modelMisses >= 2) {
+      if (modelMisses >= 2 && !poolCfg.enabled) {
         const sel = $("model");
         if (sel) sel.innerHTML = "";
         modelId = "";
         ctxLimit = 0; refreshCtx();
+      } else if (poolCfg.enabled) {
+        // 常驻模式：8080 通常是停的，当前会话的模型也可能没常驻 —— 下拉框照样
+        // 用配置里的模型目录填满，不然页面一打开就没有任何可选项
+        const sel = $("model");
+        if (sel && !sel.options.length && modelCatalog.length) {
+          const wanted = (conv() && conv().model) || modelId;
+          modelCatalog.forEach((c) => {
+            const o = document.createElement("option");
+            o.value = c.id;
+            const inst = (poolCfg.instances || {})[c.role] || null;
+            o.textContent = (cfgNames[c.id] || c.id) + (inst && inst.running ? "（常驻）" : "（未常驻）");
+            o.dataset.loaded = "0";
+            sel.appendChild(o);
+          });
+          if (wanted) { sel.value = wanted; modelId = wanted; }
+        }
       }
     }
   }
@@ -1197,13 +1243,9 @@ function syncSkinCfg() {
     try {
       const j = await apiGet("/api/state");
       // 服务端口可能被改过：以面板返回的 server.base 为准，别写死 8080
-      if (j && j.server && j.server.base) state.settings.base = j.server.base;
-      // 多模型常驻：当前模型如果有运行中的实例，就直接连它（不用重启服务）
+      if (j && j.server && j.server.base) panelBase = j.server.base;
+      // 多模型常驻：base 由 currentBase() 按当前会话的模型现算，这里只刷新实例信息
       poolCfg = (j && j.pool) || { enabled: false, models: [], instances: {} };
-      if (poolCfg.enabled && state.settings.model) {
-        const inst = (poolCfg.instances || {})[state.settings.model];
-        if (inst && inst.running && inst.base) state.settings.base = inst.base;
-      }
       const map = {}, vis = {}, prompts = {}, names = {};
       Object.keys(j.models || {}).forEach((k) => {
         const m = j.models[k];
@@ -1336,7 +1378,7 @@ function syncSkinCfg() {
       temperature: 0.3,
       stream: false,
     };
-    const r = await fetch(state.settings.base + "/v1/chat/completions", {
+    const r = await fetch(currentBase() + "/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -1915,7 +1957,7 @@ function syncSkinCfg() {
     let think = null, thinkBody = null;
     const calls = [];
 
-    const resp = await fetch(state.settings.base + "/v1/chat/completions", {
+    const resp = await fetch(currentBase() + "/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload), signal: ctrl.signal,
     });
@@ -2452,12 +2494,12 @@ function syncSkinCfg() {
     const inst = (poolCfg.instances || {})[roleOfAlias(next)] || null;
     const resident = !!(inst && inst.running);
     if (resident) {
-      // 常驻实例：直接换 base，不重启、不等待
-      state.settings.base = inst.base;
+      // 常驻实例：base 由 currentBase() 按会话模型现算，这里只换模型
       modelId = next;
       c.model = next;
       save(); renderHeader();
       toast("已切到常驻实例：" + nameFor(next) + "（端口 " + inst.port + "）");
+      connect();          // 立刻连到新实例，不用等 8 秒轮询
       return true;
     }
     const loadable = loadedIds.has(next);

@@ -548,27 +548,87 @@ POOL_PORT_MAX = 8087
 
 
 def pool_cfg(values: dict) -> dict:
-    """[pool] 段：多模型常驻的开关、常驻集合与端口起点。"""
+    """[pool] 段：多模型常驻的开关、常驻集合、端口起点与固定端口映射。"""
     models = [x.strip().lower() for x in
               cfg_get(values, "pool", "models", "").split(",") if x.strip()]
     known = all_roles(values)
-    models = [m for m in models if m in known]
+    clean = []
+    for role in models:
+        if role in known and role not in clean:   # 去重保序：重复项会让端口错位
+            clean.append(role)
     base = as_int(cfg_get(values, "pool", "port_base", str(POOL_PORT_BASE)), POOL_PORT_BASE)
     base = max(1024, min(base, 65000))
+    ports = {}
+    for item in cfg_get(values, "pool", "ports", "").split(","):
+        role, _, port = item.partition(":")
+        role = role.strip().lower()
+        port = port.strip()
+        if role and port.isdigit():
+            ports[role] = int(port)
+    # 只保留还在集合里的角色：删掉的槽位不能继续占端口
+    ports = {r: p for r, p in ports.items() if r in clean}
     return {
         "enabled": cfg_get(values, "pool", "enabled", "false").strip().lower() in ("true", "1", "yes", "on"),
-        "models": models,
+        "models": clean,
         "port_base": base,
+        "ports": ports,
     }
 
 
 def pool_port_map(values: dict) -> dict:
-    """按常驻集合的顺序分配端口（第一个用 port_base）。"""
+    """常驻实例的端口：优先用 [pool] ports 里记下的固定映射。
+
+    没有映射的角色（老配置 / 刚开常驻）按 port_base 顺序补，跳过已映射的、
+    单实例的、以及比上限还大的端口。分配只在改配置时落盘（plan_pool_ports），
+    这里的兜底保证「配置没写 ports」也能跑，且不会因为集合增删就漂移。
+    """
     cfg = pool_cfg(values)
-    out = {}
-    for i, role in enumerate(cfg["models"]):
-        out[role] = min(cfg["port_base"] + i, POOL_PORT_MAX + 64)
+    out = dict(cfg["ports"])
+    used = set(out.values()) | {server_port(values)}
+    next_port = cfg["port_base"]
+    for role in cfg["models"]:
+        if role in out:
+            continue
+        while next_port in used and next_port < 65000:
+            next_port += 1
+        out[role] = next_port
+        used.add(next_port)
+        next_port += 1
     return out
+
+
+def plan_pool_ports(values: dict, models: list[str], port_base: int | None = None,
+                    reassign: bool = False) -> dict:
+    """算出新集合的端口映射（只在改 [pool] 配置时调用）。
+
+    默认保住幸存角色的老端口，只给新角色找空位；``reassign=True``（改了
+    port_base）时全部按新起点重排。会 bind 探测排除被别的程序占着的端口。
+    """
+    cfg = pool_cfg(values)
+    base = cfg["port_base"] if port_base is None else max(1024, min(int(port_base), 65000))
+    keep = {} if reassign else pool_port_map(values)
+    out: dict[str, int] = {}
+    used = {server_port(values)}
+    for role in models:
+        port = keep.get(role)
+        if port and port not in used:
+            out[role] = port
+            used.add(port)
+    next_port = base
+    for role in models:
+        if role in out:
+            continue
+        while next_port in used or port_in_use(next_port):
+            next_port += 1
+        out[role] = next_port
+        used.add(next_port)
+        next_port += 1
+    return {role: out[role] for role in models}
+
+
+def pool_ports_text(ports: dict) -> str:
+    """端口映射写回 [pool] ports 的格式：role:port,role:port"""
+    return ",".join(f"{role}:{port}" for role, port in ports.items())
 
 
 def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
@@ -705,22 +765,19 @@ def gpu_process_mem() -> dict:
 
 
 def pool_instance_info(values: dict) -> dict:
-    cfg = pool_cfg(values)
     ports = pool_port_map(values)
     models = build_models(values)
+    mem = gpu_process_mem()      # 只查一次：以前放在循环里，每个角色跑一遍 nvidia-smi
     out = {}
     for role, port in ports.items():
         info = models.get(role) or {}
         alive = health(port)
         pid = 0
         try:
-            import re as _re
             raw = (PANEL_DIR.parent / "logs" / f"llama-server-{port}.pid")
             pid = int(raw.read_text(encoding="utf-8-sig").strip())
         except (OSError, ValueError):
             pid = 0
-        mem = gpu_process_mem()
-        ours = bool(alive) and pid in mem
         out[role] = {
             "role": role,
             "port": port,
@@ -743,6 +800,35 @@ def pool_instance_info(values: dict) -> dict:
     return out
 
 
+def stop_instance_cmd(port: int) -> list:
+    """按端口停一个常驻实例。
+
+    角色被从常驻集合里删掉之后，pool_port_map 里已经没有它了，但进程还在
+    （旧端口上的孤儿），所以删除流程必须先按旧端口停掉，而不是靠角色名找。
+    """
+    if IS_WIN:
+        return launcher_cmd(["-StopInstance", str(port)])
+    return ["bash", str(LAUNCHER), "--stop-instance", str(port)]
+
+
+def stop_pool_instance(port: int, timeout: int = 90) -> bool:
+    """按端口停实例，失败不抛异常（调用方只关心停掉没）。"""
+    try:
+        done = subprocess.run(stop_instance_cmd(port), cwd=str(SCRIPTS),
+                              capture_output=True, timeout=timeout,
+                              creationflags=CREATE_NO_WINDOW)
+        return done.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def pool_running(values: dict) -> list:
+    """当前活着的常驻实例（按集合顺序）。"""
+    ports = pool_port_map(values)
+    return [role for role in pool_cfg(values)["models"]
+            if ports.get(role) and health(ports[role])]
+
+
 def pool_instance_cmd(role: str, action: str) -> list:
     """返回启动/停止某个常驻实例的命令。"""
     values = parse_conf()
@@ -754,9 +840,7 @@ def pool_instance_cmd(role: str, action: str) -> list:
         if IS_WIN:
             return launcher_cmd(["-InstanceRole", role, "-InstancePort", str(port)])
         return ["bash", str(LAUNCHER), "--instance-role", role, "--instance-port", str(port)]
-    if IS_WIN:
-        return launcher_cmd(["-StopInstance", str(port)])
-    return ["bash", str(LAUNCHER), "--stop-instance", str(port)]
+    return stop_instance_cmd(port)
 
 
 def control_cmd(action: str, role: str = "") -> list:
@@ -1599,16 +1683,24 @@ class JobRunner:
         self.output: list[str] = []
         self.ok = None
         self.code = None
+        self.steps: list[list[str]] = []
 
-    def start(self, kind: str, args: list[str]) -> bool:
+    def start(self, kind: str, args: list[str] | None = None,
+              steps: list[list[str]] | None = None) -> bool:
+        """起一个后台任务。
+
+        ``steps`` 给了就按顺序跑（常驻模式要「停 A 起 A 停 B 起 B」），
+        否则按 ``kind`` 走原来的单命令逻辑。
+        """
         with self._lock:
             if self.running:
                 return False
             self._reset()
             self.running = True
             self.kind = kind
+            self.steps = [list(x) for x in (steps or [])]
             self.started = time.time()
-        threading.Thread(target=self._run, args=(args,), daemon=True).start()
+        threading.Thread(target=self._run, args=(list(args or []),), daemon=True).start()
         return True
 
     def _append(self, line: str) -> None:
@@ -1617,7 +1709,7 @@ class JobRunner:
             if len(self.output) > 400:
                 del self.output[:100]
 
-    def _run(self, args: list[str]) -> None:
+    def _plan(self, args: list[str]) -> list[list[str]]:
         role = ""
         if args:
             # 切换时传进来的是「槽位名」（可能带 - 前缀），不再只认三个固定值
@@ -1627,15 +1719,34 @@ class JobRunner:
             if cand == "base" or cand in ("qwen36", "deepseek") or ROLE_KEY_RE.match(cand):
                 role = cand
         if self.kind == "apply":
-            command = control_cmd("switch", role)
             self._append(f"[panel] 切换模型 -> {role or '(未指定)'}")
-        elif self.kind == "restart":
-            command = control_cmd("restart")
-        elif self.kind == "stop":
-            command = control_cmd("stop")
-        else:
-            command = control_cmd("start")
-        self._append("[panel] 执行: " + " ".join(command))
+            return [control_cmd("switch", role)]
+        if self.kind == "restart":
+            return [control_cmd("restart")]
+        if self.kind == "stop":
+            return [control_cmd("stop")]
+        return [control_cmd("start")]
+
+    def _run(self, args: list[str]) -> None:
+        steps = self.steps or self._plan(args)
+        code = 0
+        for index, command in enumerate(steps):
+            if len(steps) > 1:
+                self._append(f"[panel] ({index + 1}/{len(steps)}) 执行: " + " ".join(command))
+            else:
+                self._append("[panel] 执行: " + " ".join(command))
+            code = self._exec(command)
+            if code != 0:
+                if len(steps) > 1:
+                    self._append(f"[panel] 第 {index + 1} 步失败（退出码 {code}），后面的步骤跳过")
+                break
+        with self._lock:
+            self.running = False
+            self.code = code
+            self.ok = code == 0
+            self.finished = time.time()
+
+    def _exec(self, command: list[str]) -> int:
         # 输出重定向到文件而不是管道：llama-server 是 Start-Process 拉起的
         # 孙进程，会继承 stdout 句柄，用 PIPE 时父进程退出后 read() 永远等不到
         # EOF（实测任务卡死 3 分钟以上）。文件轮询没有这个继承问题。
@@ -1654,11 +1765,7 @@ class JobRunner:
                 )
         except Exception as exc:  # noqa: BLE001
             self._append(f"[panel] 启动失败: {exc}")
-            with self._lock:
-                self.running = False
-                self.ok = False
-                self.finished = time.time()
-            return
+            return -1
 
         pos = 0
         buffer = ""
@@ -1703,11 +1810,7 @@ class JobRunner:
             out_file.unlink(missing_ok=True)
         except OSError:
             pass
-        with self._lock:
-            self.running = False
-            self.code = code
-            self.ok = code == 0
-            self.finished = time.time()
+        return code
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -1970,28 +2073,60 @@ class Handler(BaseHTTPRequestHandler):
                                    "roles": list(all_roles(parse_conf()).keys())})
             if path == "/api/pool":
                 values = parse_conf()
+                old = pool_cfg(values)
+                old_map = pool_port_map(values)      # 旧集合的端口：删角色时要按它停实例
+                models = list(old["models"])
+                port_base = old["port_base"]
+                reassign = False
                 updates = {"pool": {}}
+                changed = False
                 if "enabled" in payload:
                     updates["pool"]["enabled"] = "true" if payload.get("enabled") else "false"
+                    changed = True
                 if "models" in payload and isinstance(payload.get("models"), list):
                     known = all_roles(values)
-                    clean = [str(m).strip().lower() for m in payload["models"]
-                             if str(m).strip().lower() in known]
-                    updates["pool"]["models"] = ",".join(clean)
+                    clean = []
+                    for item in payload["models"]:
+                        role = str(item).strip().lower()
+                        if role in known and role not in clean:
+                            clean.append(role)
+                    models = clean
+                    changed = True
                 if "port_base" in payload:
-                    updates["pool"]["port_base"] = str(
-                        max(1024, min(as_int(payload.get("port_base"), POOL_PORT_BASE), 65000)))
-                if not updates["pool"]:
+                    port_base = max(1024, min(as_int(payload.get("port_base"), POOL_PORT_BASE), 65000))
+                    reassign = port_base != old["port_base"]
+                    changed = True
+                if not changed:
                     return self._error("缺少参数", 400)
-                was_enabled = pool_cfg(values)["enabled"]
+                running = [role for role in old["models"]
+                           if old_map.get(role) and health(old_map[role])]
+                if reassign and running:
+                    return self._error(
+                        "还有 " + str(len(running)) + " 个常驻实例在跑（" + "、".join(running) +
+                        "），改端口起点前先「停止全部实例」，否则旧端口上的实例会变成孤儿。", 409)
+                new_map = plan_pool_ports(values, models, port_base, reassign=reassign)
+                # 从集合里删掉的角色：先按旧端口停掉实例，再删端口映射
+                for role in [r for r in old["models"] if r not in models]:
+                    port = old_map.get(role)
+                    if port and health(port):
+                        stop_pool_instance(port)
+                        log(f"pool role removed: {role} stopped on :{port}")
+                if models != old["models"]:
+                    updates["pool"]["models"] = ",".join(models)
+                if reassign:
+                    updates["pool"]["port_base"] = str(port_base)
+                # 端口映射固定落盘：增删集合都不再让老角色换端口
+                updates["pool"]["ports"] = pool_ports_text(new_map)
+                was_enabled = old["enabled"]
                 backup_conf()
                 try:
                     update_conf(updates)
                 except ValueError as exc:
                     return self._error(str(exc), 400)
-                now_enabled = pool_cfg(parse_conf())["enabled"]
-                # 开关切换时腾显存：开 → 停单实例；关 → 停所有实例
-                if now_enabled and not was_enabled:
+                now = pool_cfg(parse_conf())
+                notice = ""
+                # 开关切换时腾显存：开 → 停单实例；关 → 停所有实例，再把单实例拉回来
+                if now["enabled"] and not was_enabled:
                     try:
                         subprocess.run(control_cmd("stop"), cwd=str(SCRIPTS),
                                        capture_output=True, timeout=120,
@@ -1999,17 +2134,27 @@ class Handler(BaseHTTPRequestHandler):
                         log("pool enabled: single instance stopped")
                     except Exception as exc:  # noqa: BLE001
                         log(f"pool enable: stop main failed: {exc}")
-                if not now_enabled and was_enabled:
-                    for role, port in pool_port_map(parse_conf()).items():
-                        try:
-                            subprocess.run(launcher_cmd(["-StopInstance", str(port)]),
-                                           cwd=str(SCRIPTS), capture_output=True,
-                                           timeout=60, creationflags=CREATE_NO_WINDOW)
-                        except Exception:  # noqa: BLE001
-                            pass
+                    notice = "已开启多模型常驻，8080 单实例已停止；勾选要常驻的模型逐个启动。"
+                if was_enabled and not now["enabled"]:
+                    for port in pool_port_map(parse_conf()).values():
+                        stop_pool_instance(port)
                     log("pool disabled: instances stopped")
+                    # 回到单实例模式：把 8080 拉起来，否则「关掉常驻」等于什么都不跑
+                    if JOB.start("pool-off", steps=[control_cmd("start")]):
+                        notice = "已关闭多模型常驻，实例已停止，正在恢复单实例 8080（约 20~40 秒）。"
+                    else:
+                        notice = "已关闭多模型常驻，实例已停止；单实例启动任务被占用，请手动点「重启」。"
+                        log("pool disabled: single-instance start skipped (job busy)")
+                elif now["enabled"] and was_enabled and models != old["models"]:
+                    removed = [r for r in old["models"] if r not in models]
+                    if removed:
+                        notice = "已从常驻集合移除：" + "、".join(removed) + "（实例已停止）"
                 log(f"pool config updated: {updates['pool']}")
-                return self._json(pool_cfg(parse_conf()))
+                data = pool_cfg(parse_conf())
+                data["instances"] = pool_instance_info(parse_conf())
+                if notice:
+                    data["message"] = notice
+                return self._json(data)
 
             if path == "/api/pool/instance":
                 role = str(payload.get("role") or "").strip().lower()
@@ -2062,6 +2207,9 @@ class Handler(BaseHTTPRequestHandler):
                     text = out_file.read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     text = ""
+                # 先算成功与否，后面的实测回填要用它（此前误写成先判后赋值，
+                # 触发 UnboundLocalError，接口一律 500，实测数据也写不进缓存）
+                ok = done.returncode == 0
                 if ok and action == "start":
                     # 用「启动前后总量差值」作为实测占用（WDDM 下拿不到每进程显存）
                     after_v = (gpu_info() or {}).get("used_mb") or 0
@@ -2079,7 +2227,6 @@ class Handler(BaseHTTPRequestHandler):
                     cache[str(port)] = entry
                     save_vram_cache(cache)
                     log(f"pool usage measured: {role} vram+{dv} MiB ram+{dr} MiB")
-                ok = done.returncode == 0
                 return self._json({"ok": ok, "role": role, "action": action,
                                    "output": text[-2000:],
                                    "instances": pool_instance_info(parse_conf())})
@@ -2243,9 +2390,49 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/restart":
                 if JOB.snapshot()["running"]:
                     return self._error("已有操作在进行中", 409)
+                values = parse_conf()
+                pool = pool_cfg(values)
+                if pool["enabled"]:
+                    # 常驻模式：重启全部实例，8080 不参与
+                    steps: list[list[str]] = []
+                    for role in pool["models"]:
+                        try:
+                            steps.append(pool_instance_cmd(role, "stop"))
+                            steps.append(pool_instance_cmd(role, "start"))
+                        except ValueError:
+                            continue
+                    if not steps:
+                        return self._error("常驻集合是空的，先在控制台勾选要常驻的模型", 400)
+                    if not JOB.start("pool-restart", steps=steps):
+                        return self._error("启动任务失败", 409)
+                    message = ("正在重启全部常驻实例（" + str(len(pool["models"])) +
+                               " 个，逐个停再起）；8080 单实例不受影响。")
+                    return self._json({"ok": True, "pool": True,
+                                       "message": message, "job": JOB.snapshot()}, 202)
                 JOB.start("restart", [])
                 return self._json({"ok": True, "job": JOB.snapshot()}, 202)
             if path == "/api/stop":
+                values = parse_conf()
+                pool = pool_cfg(values)
+                if pool["enabled"]:
+                    # 常驻模式：停掉全部在跑的实例，集合本身保持不变
+                    ports = pool_port_map(values)
+                    stopped, failed = [], []
+                    for role in pool["models"]:
+                        port = ports.get(role)
+                        if not port or not health(port):
+                            continue
+                        if stop_pool_instance(port):
+                            stopped.append(f"{role}:{port}")
+                        else:
+                            failed.append(f"{role}:{port}")
+                    text = ("已停止 " + str(len(stopped)) + " 个实例：" + "、".join(stopped)) \
+                        if stopped else "没有在运行的常驻实例"
+                    if failed:
+                        text += "；失败：" + "、".join(failed)
+                    return self._json({"ok": not failed, "output": text,
+                                       "stopped": stopped, "failed": failed,
+                                       "message": text})
                 command = control_cmd("stop")
                 try:
                     done = subprocess.run(command, capture_output=True, timeout=90,
@@ -2350,11 +2537,62 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error("max_tokens 需在 16..32768 之间")
             updates.setdefault(section, {})["max_tokens"] = str(max_tokens)
 
+        # threads/parallel 写在 [server] 段，是所有实例共用的全局项
+        old_threads = as_int(cfg_get(values, "server", "threads", "0"), 0)
+        old_parallel = as_int(cfg_get(values, "server", "parallel", "0"), 0)
+        global_changed = (old_threads != threads) or (old_parallel != parallel)
+
         backup_conf()
         update_conf(updates)
+
+        pool = pool_cfg(parse_conf())
+        if pool["enabled"]:
+            return self._apply_pool(role, updates, pool, global_changed)
+
         if not JOB.start("apply", [_ri.get("switch") or role]):
             return self._error("启动任务失败", 409)
         return self._json({"ok": True, "written": updates, "job": JOB.snapshot()}, 202)
+
+    def _apply_pool(self, role: str, updates: dict, pool: dict, global_changed: bool):
+        """常驻模式下的「应用并重启」：只动实例，绝不碰 8080。
+
+        8080 在常驻模式下本来就是停的，以前这里会拉起单实例去抢显存；
+        而且对运行中的实例写配置也不生效（实例只在启动时读配置）。
+        """
+        values = parse_conf()
+        ports = pool_port_map(values)
+        models = build_models(values)
+        labels = {r: (models.get(r) or {}).get("label") or r for r in pool["models"]}
+        running = [r for r in pool["models"] if ports.get(r) and health(ports[r])]
+        steps: list[list[str]] = []
+        targets: list[str] = []
+        if global_changed and running:
+            # 全局项变了：所有运行中的实例都得重启，只重启一个会留下参数不一致
+            for r in running:
+                steps.append(pool_instance_cmd(r, "stop"))
+                steps.append(pool_instance_cmd(r, "start"))
+                targets.append(f"{labels.get(r, r)}:{ports[r]}")
+            message = ("配置已写入。threads/parallel 是全局项，正在重启全部 "
+                       + str(len(targets)) + " 个运行中的实例：" + "、".join(targets))
+        elif role in ports and role in running:
+            steps = [pool_instance_cmd(role, "stop"), pool_instance_cmd(role, "start")]
+            targets = [f"{labels.get(role, role)}:{ports[role]}"]
+            message = ("配置已写入，正在重启 " + targets[0] + "；8080 单实例不受影响。")
+        elif role in ports:
+            steps = [pool_instance_cmd(role, "start")]
+            targets = [f"{labels.get(role, role)}:{ports[role]}"]
+            message = ("配置已写入，正在启动 " + targets[0] + "；8080 单实例不受影响。")
+        else:
+            message = ("配置已写入（" + labels.get(role, role) + "）。该模型不在常驻集合里，"
+                       "启动实例后生效；8080 单实例不受影响。")
+        if not steps:
+            return self._json({"ok": True, "written": updates, "pool": True,
+                               "restarted": [], "message": message})
+        if not JOB.start("pool-apply", steps=steps):
+            return self._error("启动任务失败（已有操作在进行中）", 409)
+        return self._json({"ok": True, "written": updates, "pool": True,
+                           "restarted": targets, "message": message,
+                           "job": JOB.snapshot()}, 202)
 
     def _keepalive(self, payload: dict):
         if "enabled" not in payload:

@@ -259,12 +259,32 @@ try {
         # 多模型常驻模式下，保活的对象是「常驻集合」里的每个实例，而不是 8080
         $poolOn = (Get-Val $conf 'pool' 'enabled' 'false').ToLowerInvariant() -in @('true', '1', 'yes', 'on')
         if ($poolOn) {
-            $poolModels = @((Get-Val $conf 'pool' 'models' '') -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+            $poolModels = @((Get-Val $conf 'pool' 'models' '') -split ',' |
+                ForEach-Object { $_.Trim().ToLowerInvariant() } |
+                Where-Object { $_ } | Select-Object -Unique)
             $poolBase = To-Int (Get-Val $conf 'pool' 'port_base' '8081') 8081
+            # 固定端口映射：[pool] ports = base:8081,qwen36:8082
+            # 面板改集合时会把映射落盘，增删角色不会再让老角色换端口；
+            # 老配置没有这一段时按 port_base + 顺序回落（跳过已被占用的端口）
+            $poolPorts = @{}
+            foreach ($item in ((Get-Val $conf 'pool' 'ports' '') -split ',')) {
+                $pair = @($item.Trim() -split ':')
+                if ($pair.Count -eq 2 -and $pair[0].Trim() -and ($pair[1].Trim() -match '^\d+$')) {
+                    $poolPorts[$pair[0].Trim().ToLowerInvariant()] = [int]$pair[1].Trim()
+                }
+            }
+            $usedPorts = New-Object 'System.Collections.Generic.HashSet[int]'
+            [void]$usedPorts.Add($port)          # 单实例端口不能被常驻实例借走
             $started = 0
-            for ($i = 0; $i -lt $poolModels.Count; $i++) {
-                $prole = $poolModels[$i]
-                $pport = $poolBase + $i
+            foreach ($prole in $poolModels) {
+                $pport = 0
+                if ($poolPorts.ContainsKey($prole)) {
+                    $pport = [int]$poolPorts[$prole]
+                } else {
+                    $pport = $poolBase
+                    while ($usedPorts.Contains($pport)) { $pport++ }
+                }
+                [void]$usedPorts.Add($pport)
                 if (Test-Health $pport) { continue }
                 Write-Guard ("ensure-running(pool): down, starting " + $prole + " on " + $pport)
                 & $PSCommandPath -InstanceRole $prole -InstancePort $pport | Out-Null
