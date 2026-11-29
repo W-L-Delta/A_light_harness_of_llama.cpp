@@ -41,29 +41,91 @@ else
   (exec 3<>/dev/tcp/127.0.0.1/$PORT && printf 'GET /health HTTP/1.0\r\n\r\n' >&3 && head -1 <&3) 2>/dev/null || echo "  连接失败"
 fi
 
-say "5. 如果健康检查通过，做一次对话"
+say "5. 面板（控制台）"
+panel_tmp="$(mktemp)"
+if curl -sf --noproxy '*' --max-time 5 "http://127.0.0.1:8090/api/state" > "$panel_tmp" 2>/dev/null; then
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$panel_tmp" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as e:                    # noqa: BLE001
+    print("   解析失败:", e)
+    raise SystemExit
+pool = d.get("pool") or {}
+inst = pool.get("instances") or {}
+running = ["%s:%s" % (k, v.get("port")) for k, v in inst.items() if v.get("running")]
+job = d.get("job") or {}
+print("   面板   : ok  platform=%s  running=%s  active=%s"
+      % (d.get("platform"), d.get("running"), d.get("active")))
+print("   常驻   : enabled=%s  models=%s  ports=%s"
+      % (pool.get("enabled"), pool.get("models"), pool.get("ports")))
+print("   实例   : %s" % (", ".join(running) or "（无）"))
+print("   任务   : kind=%s running=%s" % (job.get("kind"), job.get("running")))
+PY
+  else
+    echo "  （没有 python3，原始响应前 400 字节）"
+    head -c 400 "$panel_tmp"; echo
+  fi
+else
+  echo "   面板 8090 没响应：systemctl --user status llama-panel 看看"
+fi
+rm -f "$panel_tmp"
+
+say "6. 如果健康检查通过，做一次对话"
 if [ "$code" = "200" ]; then
-  echo "  服务正常。下面的回答说明整条链路都通了："
+  echo "  服务正常。下面这条回答能说明整条链路通了（思考模型的正文可能落在 reasoning_content）："
+  resp_tmp="$(mktemp)"
   curl -s --noproxy '*' -X POST "http://127.0.0.1:$PORT/v1/chat/completions" \
     -H 'Content-Type: application/json' \
-    -d '{"messages":[{"role":"user","content":"用一句话介绍你自己"}],"max_tokens":60,"stream":false}' \
-    | head -c 700
-  echo
+    -d '{"messages":[{"role":"user","content":"用一句话介绍你自己"}],"max_tokens":256,"stream":false}' \
+    > "$resp_tmp"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$resp_tmp" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:                          # noqa: BLE001
+    print("  （解析失败，原始响应前 400 字节）")
+    print(open(sys.argv[1], encoding="utf-8", errors="replace").read()[:400])
+    raise SystemExit
+ch = (d.get("choices") or [{}])[0]
+msg = ch.get("message") or {}
+content = (msg.get("content") or "").strip()
+reason = (msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+print("  finish_reason:", ch.get("finish_reason"))
+if content:
+    print("  回答:", content[:300])
+elif reason:
+    print("  回答:（正文为空，token 花在思考上；下面给思考块开头）")
+    print("  思考:", reason[:300])
+else:
+    print("  回答:（空响应）")
+use = d.get("usage") or {}
+tim = d.get("timings") or {}
+print("  tokens: prompt=%s completion=%s  %.1f tok/s"
+      % (use.get("prompt_tokens"), use.get("completion_tokens"),
+         tim.get("predicted_per_second") or 0.0))
+PY
+  else
+    head -c 700 "$resp_tmp"; echo
+  fi
+  rm -f "$resp_tmp"
   echo
   echo "  显存："
   nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null
   exit 0
 fi
 
-say "6. 没通过，看日志尾部"
+say "7. 没通过，看日志尾部"
 tail -25 "$LOG" 2>/dev/null || echo "  没有日志文件"
 
-say "7. 处理建议"
+say "8. 处理建议"
 cat <<EOT
   - 若「进程」显示还在、端口也在听，但 health 不是 200：
       可能是请求被代理拦了。试试： curl --noproxy '*' http://127.0.0.1:$PORT/health
   - 若没有进程：
-      说明启动后退出，把日志尾部（第 6 节）发给我
+      说明启动后退出，把日志尾部（第 7 节）发给我
   - 若没有 curl：
       sudo apt install -y curl
 EOT
