@@ -75,10 +75,12 @@ rm -f "$panel_tmp"
 say "6. 如果健康检查通过，做一次对话"
 if [ "$code" = "200" ]; then
   echo "  服务正常。下面这条回答能说明整条链路通了（思考模型的正文可能落在 reasoning_content）："
+  # max_tokens 要 > --reasoning-budget（本机 conf 里是 512），否则思考块把额度吃光、
+  # finish_reason 永远停在 length、正文一直是空的（60 和 256 都实测撞过）
   resp_tmp="$(mktemp)"
   curl -s --noproxy '*' -X POST "http://127.0.0.1:$PORT/v1/chat/completions" \
     -H 'Content-Type: application/json' \
-    -d '{"messages":[{"role":"user","content":"用一句话介绍你自己"}],"max_tokens":256,"stream":false}' \
+    -d '{"messages":[{"role":"user","content":"用一句话介绍你自己"}],"max_tokens":700,"stream":false}' \
     > "$resp_tmp"
   if command -v python3 >/dev/null 2>&1; then
     python3 - "$resp_tmp" <<'PY'
