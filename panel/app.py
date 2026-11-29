@@ -277,7 +277,7 @@ ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,32}$")
 # 这些是全局段名，不能被自建卡占用（否则新建/删除会写坏或整段删掉全局配置）
 RESERVED_SECTIONS = {
     "server", "models", "model", "gpu", "vision", "sampling", "chat",
-    "web", "tools", "router", "extra", "global", "mmproj",
+    "web", "tools", "extra", "global", "mmproj",
 }
 
 
@@ -1211,77 +1211,6 @@ def web_cfg(values: dict) -> dict:
     }
 
 
-def router_cfg(values: dict) -> dict:
-    sel = cfg_get(values, "router", "roles", "base")
-    roles = [r.strip().lower() for r in sel.split(",") if r.strip()]
-    roles = [r for r in roles if r in all_roles(values)]
-    return {
-        "enabled": cfg_get(values, "router", "enabled", "false").strip().lower() in ("true", "1", "yes", "on"),
-        "models_max": max(1, min(8, as_int(cfg_get(values, "router", "models_max", "2"), 2))),
-        "roles": roles,
-    }
-
-
-def write_models_ini(values: dict, roles: list) -> str:
-    """按选中的模型生成 router 预设文件（段名用 alias，保证和 /v1/models 的 id 一致）。"""
-    out = [
-        "; 由控制台自动生成 —— 不要手改，改控制台的「多模型」设置",
-        "; 仅在 llama.conf.ini 里 [router] enabled = true 时生效",
-        "",
-    ]
-    cap = max(2048, as_int(cfg_get(values, "router", "ctx_cap", "16384"), 16384))
-    out.append(f"; 多模型时每个模型的上下文被压到 {cap}（[router] ctx_cap），否则显存放不下")
-    out.append("")
-    for role in roles:
-        section = "gpu" if role == "base" else role
-        _ri = all_roles(values).get(role) or {}
-        key = _ri.get("file_key", "model")
-        alias = cfg_get(values, "server", _ri.get("alias_key", "alias"), role)
-        rel = cfg_get(values, "model", key, "")
-        if not rel:
-            continue
-        path = resolve_path(rel)
-        def g(k, d=""):
-            v = cfg_get(values, section, k, "")
-            return v if v else cfg_get(values, "gpu", k, d)
-        out.append(f"[{alias}]")
-        out.append(f"model = {path}")
-        try:
-            ctx_val = min(int(g("ctx_size", "32768") or 32768), cap)
-        except ValueError:
-            ctx_val = cap
-        out.append(f"ctx-size = {ctx_val}")
-        out.append(f"n-gpu-layers = {g('n_gpu_layers', '99')}")
-        ctk = g("cache_type_k", ""); ctv = g("cache_type_v", "")
-        if ctk: out.append(f"cache-type-k = {ctk}")
-        if ctv: out.append(f"cache-type-v = {ctv}")
-        fa = g("flash_attn", "on")
-        if fa in ("on", "off", "auto"): out.append(f"flash-attn = {fa}")
-        mm = cfg_get(values, section, "mmproj", "")
-        if mm and cfg_get(values, "vision", "enabled", "false").lower() == "true":
-            out.append(f"mmproj = {resolve_path(mm)}")
-        extra = cfg_get(values, section, "extra_args", "").strip()
-        if extra:
-            # extra_args 是命令行形式，转成 INI 的 key = value 需要成对；这里简化：
-            # 只处理形如 --flag 或 --flag value 的串
-            parts = extra.split()
-            i = 0
-            while i < len(parts):
-                flag = parts[i]
-                if flag.startswith("--"):
-                    name = flag[2:]
-                    val = "on"
-                    if i + 1 < len(parts) and not parts[i + 1].startswith("--"):
-                        val = parts[i + 1]
-                        i += 1
-                    out.append(f"{name} = {val}")
-                i += 1
-        out.append("")
-    target = SCRIPTS / "models.ini"
-    target.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
-    return str(target)
-
-
 def chat_cfg(values: dict) -> dict:
     threshold = cfg_get(values, "chat", "sum_threshold", "0.5")
     try:
@@ -1406,7 +1335,6 @@ def build_state() -> dict:
         "root": str(ROOT),
         "conf": str(CONF),
         "chat": chat_cfg(values),
-        "router": router_cfg(values),
         "web": {**web_cfg(values), "engines": local_tools.engine_status()},
 
         "server": {
@@ -1905,38 +1833,6 @@ class Handler(BaseHTTPRequestHandler):
                 update_conf(updates)
                 log(f"model assigned: {role} <- {rel}")
                 return self._json({"ok": True, "scan": scan_models(parse_conf())})
-            if path == "/api/router/load":
-                values = parse_conf()
-                port = server_port(values)
-                model = str(payload.get("model") or "").strip()
-                action = str(payload.get("action") or "load").strip().lower()
-                if not model:
-                    return self._error("缺少模型名", 400)
-                if not health(port):
-                    return self._error("llama-server 未运行", 409)
-                route = "/models/unload" if action == "unload" else "/models/load"
-                try:
-                    res = http_json(f"http://127.0.0.1:{port}{route}", 600, {"model": model})
-                except Exception as exc:  # noqa: BLE001
-                    return self._error(f"{action} 失败：{exc}", 500)
-                return self._json({"ok": True, "result": res})
-            if path == "/api/router":
-                roles = payload.get("roles")
-                updates = {"router": {}}
-                if "enabled" in payload:
-                    updates["router"]["enabled"] = "true" if payload.get("enabled") else "false"
-                if "models_max" in payload:
-                    updates["router"]["models_max"] = str(max(1, min(8, as_int(payload.get("models_max"), 2))))
-                if isinstance(roles, list):
-                    _allowed = set(all_roles(parse_conf()))
-                    clean = [str(r).strip().lower() for r in roles if str(r).strip().lower() in _allowed]
-                    updates["router"]["roles"] = ",".join(clean) or "base"
-                if updates["router"]:
-                    update_conf(updates)
-                cfg = router_cfg(parse_conf())
-                if not payload.get("skip_preset"):
-                    write_models_ini(parse_conf(), cfg["roles"])
-                return self._json(cfg)
             if path == "/api/chat/config":
                 updates = {"chat": {}}
                 if "summarize" in payload:
@@ -2123,12 +2019,6 @@ class Handler(BaseHTTPRequestHandler):
 
         backup_conf()
         update_conf(updates)
-        # 多模型模式下真正生效的是 preset，改完参数要同步重新生成
-        try:
-            if router_cfg(parse_conf())["enabled"]:
-                write_models_ini(parse_conf(), router_cfg(parse_conf())["roles"])
-        except Exception:  # noqa: BLE001
-            pass
         if not JOB.start("apply", [_ri.get("switch") or role]):
             return self._error("启动任务失败", 409)
         return self._json({"ok": True, "written": updates, "job": JOB.snapshot()}, 202)

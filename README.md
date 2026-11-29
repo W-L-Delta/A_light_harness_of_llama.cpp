@@ -104,7 +104,6 @@ llama-local/
 │   ├── windowless-runner.cs   无窗口启动器源码（编译见文件头注释：
 │   │                          csc /target:winexe /out:bin\windowless-runner.exe scripts\windowless-runner.cs）
 │   ├── llama.conf.example.ini 配置示例
-│   └── models.ini             llama-server 的 router 预设（可选）
 ├── docs/                架构与配置说明
 ├── bin/                 llama.cpp 二进制（自行下载，见 bin/README.md）
 └── models/              GGUF 模型（自行放置，见 models/README.md）
@@ -344,31 +343,6 @@ powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
 - 如果服务端已经换成别的模型（比如在控制台切了模型重启），标题栏会显示
   「≠ 原用 xxx」的提示，提醒你这个会话原本用的是哪个
 
-### 多模型（router 模式）
-
-控制台「模型参数 → 多模型」可以同时挂多个模型，共用一个端口、按请求里的 `model` 字段路由：
-
-- 勾选要挂的模型 + 设上限（`models_max`），点「保存并重启为多模型」
-- 面板会把 `scripts/models.ini` 按勾选**自动生成**（段名 = 模型别名，保证和请求里的 id 一致）
-- 未载入的模型会在**首次被请求时自动加载**，超出上限时按最近使用淘汰
-- 多模型下每个模型的 ctx 会被压到 `[router] ctx_cap`（默认 16384；Linux 启动器暂不支持 router），否则显存放不下
-
-**8 GB 显存的实测**（Qwen3.5-9B + DeepSeek-R1-8B，ctx 8192 / ngl 20）：
-
-| 项 | 结果 |
-|---|---|
-| 两模型同时驻留 | ✅ 都是 loaded |
-| 显存 | 7750 / 8151 MiB（95%） |
-| 内存 | 27.2 / 31.2 GB |
-| 单次请求（含首次加载） | 9–10 秒 |
-| keep-alive 复用连接的稳定性 | 8/8 成功（旧注释里说的 50% ECONNRESET 在 b12531 上没复现） |
-
-结论：能跑，但代价是上下文被压到 8–16k、ngl 只到 20（部分层在 CPU），速度明显变慢。
-配置留了 `enabled = false` 默认关闭，你的单模型环境不受影响。
-
-**皮肤**：进入「AI 间对话」模式的会话会自动回落到默认皮肤（纯黑、无背景图），
-因为那时没有单一主角；退出该模式即恢复按模型家族取皮肤。手选皮肤仍然优先。
-
 ## 工具调用与 `--jinja`
 
 模型要通过 OpenAI 兼容接口输出 `tool_calls`，需要用它的 chat template 渲染对话，
@@ -397,8 +371,6 @@ bash scripts/setup-linux.sh          # 装 llama.cpp + 面板 + 用户级 system
 - 二进制包下载后**强制校验 SHA-256**：优先用 GitHub API 返回的 `assets[].digest`，
   再与仓库里的 `scripts/llama-bin-hashes.txt` 交叉核对；不匹配直接中止。
   升级到新版本时若白名单里没有该文件，脚本会打印实际哈希并提示粘贴进去。
-- 多模型 `[router]` 模式**尚未在 Linux 启动器实现**：配置里写了也不会生效，启动时只会加载
-  `[models] active` 指定的那一个模型（控制台会给出提示）。
 - `scripts/linux/*.sh` 是一批一次性排障/安装步骤脚本，**不是**安装流程的一部分。
   `run.sh` 必须显式传步骤名，且部分脚本会重启服务或改写文件，跑之前先看一眼内容。
 

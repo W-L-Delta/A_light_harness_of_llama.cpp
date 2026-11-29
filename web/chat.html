@@ -810,16 +810,22 @@ function syncSkinCfg() {
     state.workspaces.forEach((w) => {
       const el = document.createElement("div");
       el.className = "ws" + (w.id === state.activeWs ? " active" : "");
-      el.innerHTML = '<span>▣</span><span class="nm"></span><span class="del" title="删除工作区">×</span>';
+      el.innerHTML = '<span>▣</span><span class="nm"></span>'
+        + '<span class="ren" title="重命名工作区">✎</span>'
+        + '<span class="del" title="删除工作区">×</span>';
       el.querySelector(".nm").textContent = w.name;
       el.title = w.folder || w.name;
       el.addEventListener("click", (e) => {
-        if (e.target.classList.contains("del")) return;
+        if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
         if (w.id === state.activeWs) return;
         stopStream();
         state.activeWs = w.id;
         state.activeConv = w.convs[0].id;
         save(); renderAll();
+      });
+      el.querySelector(".ren").addEventListener("click", (e) => {
+        e.stopPropagation();
+        renameWs(w);
       });
       el.addEventListener("contextmenu", (e) => {
         e.preventDefault();
@@ -1169,9 +1175,7 @@ function syncSkinCfg() {
       const j = await apiGet(state.settings.base + "/v1/models");
       const list = j.data || [];
       const sel = $("model");
-      // router 模式下 status.value 才代表真的在显存里
-      window.__routerMode = list.some((m) => m && m.status && typeof m.status === "object");
-      window.__presetIds = new Set(list.map((m) => m.id));
+      // 单模型模式：status 只用来判断是否已载入
       loadedIds = new Set(
         list.filter((m) => !m.status || m.status.value === "loaded").map((m) => m.id)
       );
@@ -1183,10 +1187,8 @@ function syncSkinCfg() {
         const o = document.createElement("option");
         o.value = c.id;
         const loaded = loadedIds.has(c.id);
-        const onDemand = window.__routerMode && window.__presetIds && window.__presetIds.has(c.id);
-        o.textContent = (cfgNames[c.id] || c.id) + (loaded ? "" : onDemand ? "（按需加载）" : "（未载入）");
+        o.textContent = (cfgNames[c.id] || c.id) + (loaded ? "" : "（未载入）");
         o.title = loaded ? ("已载入：" + c.id)
-          : onDemand ? ("在预设里，首次发消息时自动加载：" + c.id)
           : ("未载入：" + c.id + " —— 需要先在控制台切换");
         o.dataset.loaded = loaded ? "1" : "0";
         seen.add(c.id);
@@ -1645,6 +1647,34 @@ function syncSkinCfg() {
   }
   function toolMeta(name) { return (toolCfg.tools || []).find((t) => t.name === name); }
 
+  // 只有这些工具会碰文件系统；它们才可能触发「工作区外」询问
+  const PATH_TOOLS = new Set(["list", "read", "glob", "grep", "write", "edit", "delete"]);
+
+  function normPath(p) {
+    return String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  }
+
+  function outsideWorkspace(p) {
+    if (!p) return false;
+    const raw = String(p);
+    // 相对路径一律视为工作区内（后端会按工作区解析）
+    if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw)) return false;
+    const ws = normPath(toolCfg.workspace || "");
+    if (!ws) return true;
+    const t = normPath(raw);
+    return !(t === ws || t.indexOf(ws + "\\") === 0);
+  }
+
+  // 新的批准规则：可写（含完全）权限 + 文件类工具 + 目标是工作区外
+  function needsApproval(name, args) {
+    const meta = toolMeta(name);
+    if (!meta) return false;
+    if (PERM_RANK[convPerm()] < PERM_RANK.write) return false;
+    if (!PATH_TOOLS.has(name)) return false;
+    const a = args || {};
+    return outsideWorkspace(a.path || a.file || a.dir || a.rel);
+  }
+
   const PERM_RANK = { off: 0, read: 1, write: 2, full: 3 };
   const PERM_LABEL = { off: "关闭", read: "只读", write: "可写", full: "完全" };
   const PERM_DESC = {
@@ -1769,15 +1799,16 @@ function syncSkinCfg() {
   function approveTool(name, args) {
     return new Promise((resolve) => {
       dialog({
-        title: "允许执行这个工具？",
-        body: '<div style="font-size:12.5px;line-height:1.7">模型请求执行 <b>' + esc(name) + "</b></div>" +
+        title: "允许操作工作区外的文件？",
+        body: '<div style="font-size:12.5px;line-height:1.7">模型想用 <b>' + esc(name) + "</b> 操作<b>工作区之外</b>的内容</div>" +
               '<pre style="white-space:pre-wrap;word-break:break-all;background:#0b1018;border:1px solid var(--line2);' +
               'border-radius:8px;padding:10px;font-size:12px;max-height:200px;overflow:auto">' +
               esc(shortJson(args, 1200)) + "</pre>" +
               '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--dim);cursor:pointer">' +
               '<input type="checkbox" id="apRemember" style="width:auto;margin:0"> 本会话内 <b>' + esc(name) +
               "</b> 同类操作不再询问</label>" +
-              '<div class="hintx">沙箱根目录：' + esc(toolCfg.workspace || "—") + " · 自动批准可在 🔒 菜单里清除</div>",
+              '<div class="hintx">工作区：' + esc(toolCfg.workspace || "（未设置）") +
+              " · 允许后本次会话内同类操作可不再询问（🔒 菜单可清除）</div>",
         ok: "允许", cancel: "拒绝", danger: true,
         onOpen(box, close) {
           const yes = box.querySelector("[data-yes]");
@@ -2068,6 +2099,23 @@ function syncSkinCfg() {
       toast("当前模型不支持图片：先在控制台打开「视觉投影」并重启该模型");
       return;
     }
+    // 会话之前用的是别的模型 → 发送前提醒（取消时输入框内容保持原样）
+    if (!aiTurn) {
+      const prev = conv().model || lastAssistantModel(conv()) || "";
+      if (prev && modelId && prev !== modelId) {
+        const go = await dialog({
+          title: "这个会话换了模型",
+          body: '<div class="dlg-tip">本会话之前使用的是 <b>' + esc(nameFor(prev)) +
+                "</b>，当前是 <b>" + esc(nameFor(modelId)) + "</b>。</div>" +
+                '<div class="hintx">换模型继续，上下文风格和能力会出现跳跃。' +
+                "建议先在控制台把模型换回「" + esc(nameFor(prev)) + "」，或新建一个会话再继续。</div>",
+          ok: "我已知晓，继续",
+          cancel: "取消",
+          danger: false,
+        });
+        if (!go) return;          // 取消：不发送、不清空输入
+      }
+    }
     if (!aiTurn) { $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach(); }
 
     let content = text;
@@ -2158,7 +2206,7 @@ function syncSkinCfg() {
             let out = "";
             if (!meta) {
               out = "错误：未知工具 " + tc.function.name;
-            } else if (meta.approval && !autoApproved(tc.function.name)) {
+            } else if (needsApproval(tc.function.name, args) && !autoApproved(tc.function.name)) {
               const ans = await approveTool(tc.function.name, args);
               if (!ans || !ans.ok) {
                 out = "错误：用户拒绝执行";
@@ -2499,8 +2547,7 @@ function syncSkinCfg() {
   async function handleModelChange(next) {
     const c = conv();
     const opt = $("model").options[$("model").selectedIndex];
-    const onDemand = window.__routerMode && window.__presetIds && window.__presetIds.has(next);
-    const loadable = loadedIds.has(next) || onDemand;
+    const loadable = loadedIds.has(next);
     if (!loadable) {
       const go = await dialog({
         title: "这个模型还没载入",
@@ -2543,8 +2590,6 @@ function syncSkinCfg() {
       save();
       toast("AI 间对话：由 " + nameFor(next) + " 接手");
       setTimeout(() => startAiTurn(), 150);
-    } else if (onDemand && !loadedIds.has(next)) {
-      toast("已选 " + nameFor(next) + "：首次发消息时会自动加载（约 10 秒）");
     } else {
       toast("本会话模型：" + nameFor(next));
     }
