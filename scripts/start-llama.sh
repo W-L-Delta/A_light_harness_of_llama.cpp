@@ -9,8 +9,8 @@
 #     ./scripts/start-llama.sh --ensure        只在没跑时拉起（给 systemd/timer 用）
 #     ./scripts/start-llama.sh --foreground    前台运行（给 systemd Type=simple 用）
 #     ./scripts/start-llama.sh --base          切到 base 槽位并重启
-#     ./scripts/start-llama.sh --qwen36        切到 qwen36 槽位
-#     ./scripts/start-llama.sh --deepseek      切到 deepseek 槽位
+#     ./scripts/start-llama.sh --<槽位名>      切到任意模型卡（含自建）
+
 #
 #  兼容 Windows 侧的调用风格（-Stop / -EnsureRunning / -Status / -Base …），
 #  面板在不同平台下不用改参数名。

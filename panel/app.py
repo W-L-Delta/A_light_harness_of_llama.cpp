@@ -267,8 +267,6 @@ def fs_list(path_value: str) -> dict:
 ROLES = [
     ("base", "Qwen3.5 9B", "-Base"),
 ]
-ROLE_LABEL = {r: l for r, l, _ in ROLES}
-ROLE_SWITCH = {r: s for r, _, s in ROLES}
 ROLE_FILE_KEY = {
     "base": "model",
 }
@@ -1106,7 +1104,6 @@ def build_models(values: dict) -> dict:
             "max_tokens": as_int(cfg_get(values, section, "max_tokens", "4096"), 4096),
             "vision_ok": vision_ok,
             "vision_reason": vision_reason,
-            "family": family,
             "mmproj": mmproj_rel,
         }
     return models
@@ -1264,9 +1261,6 @@ def write_models_ini(values: dict, roles: list) -> str:
         if mm and cfg_get(values, "vision", "enabled", "false").lower() == "true":
             out.append(f"mmproj = {resolve_path(mm)}")
         extra = cfg_get(values, section, "extra_args", "").strip()
-        for tok in extra.split():
-            if tok.startswith("--"):
-                continue
         if extra:
             # extra_args 是命令行形式，转成 INI 的 key = value 需要成对；这里简化：
             # 只处理形如 --flag 或 --flag value 的串
@@ -1585,20 +1579,6 @@ class JobRunner:
             }
 
 JOB = JobRunner()
-
-def run_script_blocking(args: list[str], timeout: int = 90):
-    command = launcher_cmd(args)
-    try:
-        done = subprocess.run(
-            command, cwd=str(SCRIPTS), capture_output=True,
-            timeout=timeout, creationflags=CREATE_NO_WINDOW,
-        )
-        text = decode_bytes(done.stdout) + decode_bytes(done.stderr)
-        return done.returncode, text.strip()
-    except subprocess.TimeoutExpired:
-        return 1, "操作超时"
-    except Exception as exc:  # noqa: BLE001
-        return 1, str(exc)
 
 # --------------------------------------------------------------------------
 # HTTP 服务

@@ -39,5 +39,6 @@ bash /home/w-l-delta/WinD/llama.cpp/scripts/linux/01-gpu-check.sh | tee /home/w-
 ## 注意
 
 - NTFS 分区是 `rw` 挂载的，Linux 可以写回去，权限上一般不会拦
-- 脚本只读不写，除了你用 `tee` 指定的那个报告文件
+- 只有 01/05/06 这类诊断脚本是只读的；08/23/24/25 会重启服务或改写 ~/llama-ui，跑之前先看内容
+- `run.sh` 现在必须显式传步骤名（`bash run.sh 01-gpu-check.sh`），不再默认跑某一步
 - 如果提示 `bash: ...: Permission denied`，用 `bash 文件路径` 运行（不需要 chmod）

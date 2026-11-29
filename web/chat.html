@@ -1643,15 +1643,6 @@ function syncSkinCfg() {
   async function loadTools() {
     try { toolCfg = await apiGet("/api/tools"); } catch (e) {}
   }
-  function activeTools() {
-    if (!toolCfg || toolCfg.level === "off") return null;
-    const list = (toolCfg.tools || []).filter((t) => t.enabled);
-    if (!list.length) return null;
-    return list.map((t) => ({
-      type: "function",
-      function: { name: t.name, description: t.desc, parameters: t.parameters || { type: "object", properties: {} } },
-    }));
-  }
   function toolMeta(name) { return (toolCfg.tools || []).find((t) => t.name === name); }
 
   const PERM_RANK = { off: 0, read: 1, write: 2, full: 3 };
@@ -2461,13 +2452,6 @@ function syncSkinCfg() {
     }
   });
   // 拖放：整个窗口都接受，避免 WebKit 把图片当成链接直接打开
-  function hasFiles(dt) {
-    if (!dt) return false;
-    if (dt.files && dt.files.length) return true;
-    const types = dt.types ? Array.from(dt.types) : [];
-    // WebKit 拖动文件时常常只给 text/uri-list，files 是空的
-    return types.indexOf("Files") >= 0 || types.indexOf("text/uri-list") >= 0;
-  }
   // 只要拖动里带了东西就阻止默认行为，否则 WebKit 会直接把窗口导航到 file:// 图片
   ["dragenter", "dragover"].forEach((ev) => {
     document.addEventListener(ev, (e) => {
@@ -2777,7 +2761,7 @@ function syncSkinCfg() {
     if (wv) { wv.postMessage(JSON.stringify({ type: "open-console" })); return; }
     // 非 WebView2 环境（Linux 独立窗口 / 普通浏览器）：直接跳到控制台页面
     try { window.open("/", "_blank"); } catch (e) {}
-    if (!window.__consoleOpened) location.href = "/";
+    location.href = "/";
   });
   $("sAccent").addEventListener("input", () => {
     accentCustom = true;

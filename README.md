@@ -101,7 +101,8 @@ llama-local/
 ├── scripts/
 │   ├── start-llama.ps1        启动 / 切换 / 停止 / 保活检查
 │   ├── register-keepalive.ps1 注册计划任务
-│   ├── windowless-runner.cs   无窗口启动器源码
+│   ├── windowless-runner.cs   无窗口启动器源码（编译见文件头注释：
+│   │                          csc /target:winexe /out:bin\windowless-runner.exe scripts\windowless-runner.cs）
 │   ├── llama.conf.example.ini 配置示例
 │   └── models.ini             llama-server 的 router 预设（可选）
 ├── docs/                架构与配置说明
@@ -383,6 +384,21 @@ jinja = false
 > `[model] qwen36` / `[model] deepseek`，它们会自动变成普通模型卡——照常用、能改名或删除，
 > 不需要手动迁移。
 
+## Linux 部署（`linux` 分支）
+
+```bash
+git clone -b linux <repo> ~/llama-local
+cd ~/llama-local
+bash scripts/setup-linux.sh          # 装 llama.cpp + 面板 + 用户级 systemd 单元
+```
+
+- 服务由 **用户级** systemd 单元托管（`systemctl --user`），面板的启停/切换会自动优先用
+  `systemctl --user`，只有找不到用户单元时才回落到 `sudo -n systemctl`（需要 sudoers）。
+- 多模型 `[router]` 模式**尚未在 Linux 启动器实现**：配置里写了也不会生效，启动时只会加载
+  `[models] active` 指定的那一个模型（控制台会给出提示）。
+- `scripts/linux/*.sh` 是一批一次性排障/安装步骤脚本，**不是**安装流程的一部分。
+  `run.sh` 必须显式传步骤名，且部分脚本会重启服务或改写文件，跑之前先看一眼内容。
+
 ## 联网功能（web_search / web_fetch）
 
 **不是 llama.cpp 的能力，也不是系统自带**——是这个控制台面板用 Python 实现的：
@@ -498,7 +514,7 @@ http://127.0.0.1:8090/?privacy=1
 
 ## 已知限制
 
-- 仅 Windows（WinForms + WebView2 + 计划任务）
+- Windows：WinForms + WebView2 + 计划任务；Linux：GTK3 + WebKit2 + systemd（`linux` 分支）
 - 参数面板是针对单卡 8 GB 调的，多卡 / 大显存机器也能用，但默认值需要自己重调
 - 表格 Markdown 暂不渲染（模型画的表经常列数不齐）
 - 联网搜索依赖 Bing / 360 的公开页面，会间歇性返回无关结果——已做相关性校验与换词重试
