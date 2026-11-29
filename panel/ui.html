@@ -768,9 +768,10 @@
       $("#poolLbl").textContent = pool.enabled ? "多模型常驻" : "多模型常驻";
       const ch = $("#cardHint");
       if (ch) {
+        const pmap = pool.ports || {};
+        const list = (pool.models || []).map((r) => r + (pmap[r] ? "@" + pmap[r] : "")).join("、");
         ch.textContent = pool.enabled
-          ? ("常驻集合：" + ((pool.models || []).join("、") || "（未选）") +
-             " · 端口 " + (pool.port_base || 8081) + " 起")
+          ? ("常驻集合：" + (list || "（未选）") + (list ? "" : " · 端口 " + (pool.port_base || 8081) + " 起"))
           : "同一时刻只能常驻一个模型";
       }
     }
@@ -973,9 +974,19 @@
     if (!d) return;
     const job = d.job || {};
     const busy = !!job.running;
+    const poolInfo = d.pool || {};
+    const poolInstList = Object.values(poolInfo.instances || {});
+    const poolUp = poolInstList.filter((x) => x.running).length;
+    const poolMode = !!poolInfo.enabled && poolInstList.length > 0;
     const pill = $("#pill");
     pill.className = "pill";
     if (busy) { pill.classList.add("busy"); pill.textContent = "加载中"; }
+    else if (poolMode) {
+      // 常驻模式下 8080 本来就是停的，不能用它的 health 判断「运行中」
+      pill.classList.add(poolUp ? "on" : "off");
+      pill.textContent = poolUp ? ("常驻 " + poolUp + "/" + poolInstList.length) : "常驻：实例未启动";
+      pill.title = poolInstList.map((x) => (x.running ? "● " : "○ ") + x.role + " :" + x.port).join("\n");
+    }
     else if (d.running) { pill.classList.add("on"); pill.textContent = "运行中"; }
     else { pill.classList.add("off"); pill.textContent = "已停止"; }
 
@@ -1027,14 +1038,17 @@
         poolSeg.forEach((inst, i) => {
           const mb = inst.vram_measured_mb || inst.vram_mb || inst.vram_est_mb || 0;
           const label = (inst.vram_measured_mb || inst.vram_mb) ? "" : "（估算）";
-          const w = Math.min(100 - acc, (mb / d.gpu.total_mb) * 100);
-          if (w > 0) {
-            const el = document.createElement("i");
-            el.style.width = w + "%";
-            el.style.background = colors[i % colors.length];
-            el.title = inst.label + " · " + Math.round(mb) + " MiB" + label;
-            seg.appendChild(el);
-            acc += w;
+          // 同内存条：未运行的实例不占显存，只进图例，不进分段
+          if (inst.running) {
+            const w = Math.min(100 - acc, (mb / d.gpu.total_mb) * 100);
+            if (w > 0) {
+              const el = document.createElement("i");
+              el.style.width = w + "%";
+              el.style.background = colors[i % colors.length];
+              el.title = inst.label + " · " + Math.round(mb) + " MiB" + label;
+              seg.appendChild(el);
+              acc += w;
+            }
           }
           legend.insertAdjacentHTML("beforeend",
             '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
@@ -1059,6 +1073,7 @@
       const ramSegPool = (d.pool && d.pool.enabled) ? Object.values(d.pool.instances || {}) : [];
       const rseg = $("#ramSeg");
       const rlegend = $("#ramLegend");
+      const rb = $("#ramBar");   // 必须在下面的分支之前声明（曾放在后面，常驻分支直接 TDZ 报错）
       if (ramSegPool.length && rseg && rlegend) {
         const colors = ["#4f9dff", "#2fbf8f", "#e0a33a", "#c76bff", "#ff7b72", "#6bd5e0"];
         let racc = 0;
@@ -1066,18 +1081,22 @@
         rseg.innerHTML = ""; rlegend.innerHTML = ""; rlegend.style.display = "flex";
         ramSegPool.forEach((inst, i) => {
           const mb = inst.ram_measured_mb || inst.ram_est_mb || 0;
-          const w = totalMb > 0 ? Math.min(100 - racc, (mb / totalMb) * 100) : 0;
-          if (w > 0) {
-            const el = document.createElement("i");
-            el.style.width = w + "%";
-            el.style.background = colors[i % colors.length];
-            rseg.appendChild(el);
-            racc += w;
+          // 只有真在跑的实例才画进分段：没启动的不占内存，画进去会把「其余/空闲」压成 0
+          if (inst.running) {
+            const w = totalMb > 0 ? Math.min(100 - racc, (mb / totalMb) * 100) : 0;
+            if (w > 0) {
+              const el = document.createElement("i");
+              el.style.width = w + "%";
+              el.style.background = colors[i % colors.length];
+              rseg.appendChild(el);
+              racc += w;
+            }
           }
           rlegend.insertAdjacentHTML("beforeend",
             '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
             esc(inst.label) + " · " + Math.round(mb) + " MiB" +
-            ((inst.ram_measured_mb || inst.ram_mb) ? "" : "（估算）") + " · :" + inst.port + "</span>");
+            ((inst.ram_measured_mb || inst.ram_mb) ? "" : "（估算）") + " · :" + inst.port +
+            (inst.running ? "" : "（未运行）") + "</span>");
         });
         rlegend.insertAdjacentHTML("beforeend",
           '<span><b style="background:#2a3644"></b>其余/空闲 ' + Math.max(0, 100 - racc).toFixed(0) + '%</span>');
@@ -1086,7 +1105,6 @@
         if (rseg) rseg.innerHTML = "";
         if (rlegend) { rlegend.innerHTML = ""; rlegend.style.display = "none"; }
       }
-      const rb = $("#ramBar");
       rb.style.width = pct + "%";
       rb.className = pct >= 93 ? "crit" : pct >= 85 ? "hot" : "";
       $("#ramProc").textContent = m.proc_gb ? `llama-server 工作集 ${m.proc_gb} GB` : "";
@@ -1111,7 +1129,12 @@
         + (ka.lastRun ? "\n上次：" + ka.lastRun : "")
         + (ka.nextRun ? "\n下次：" + ka.nextRun : "");
 
-    $("#jobState").textContent = busy ? (job.kind === "apply" ? "正在应用并重启…" : "正在重启…") : (job.started ? (job.ok ? "上次操作成功" : "上次操作失败") : "空闲");
+    const JOB_TEXT = {
+      apply: "正在应用并重启…", restart: "正在重启…", stop: "正在停止…",
+      "pool-apply": "正在重启常驻实例…", "pool-restart": "正在重启全部常驻实例…",
+      "pool-off": "正在恢复单实例 8080…",
+    };
+    $("#jobState").textContent = busy ? (JOB_TEXT[job.kind] || "处理中…") : (job.started ? (job.ok ? "上次操作成功" : "上次操作失败") : "空闲");
     $("#jobTime").textContent = busy ? job.elapsed + "s" : "";
     if (job.output && job.output.length) {
       $("#jobLog").classList.remove("empty");
@@ -1119,6 +1142,16 @@
       $("#jobLog").scrollTop = $("#jobLog").scrollHeight;
     }
 
+    // 常驻模式下「重启/停止」是实例语义，按钮文案跟着变，避免误会成 8080
+    const btnRestart = $("#btnRestart"), btnStop = $("#btnStop");
+    if (btnRestart) {
+      btnRestart.textContent = poolMode ? "重启全部" : "重启";
+      btnRestart.title = poolMode ? "逐个重启全部常驻实例（8080 单实例不参与）" : "重启 llama-server";
+    }
+    if (btnStop) {
+      btnStop.textContent = poolMode ? "停止全部" : "停止";
+      btnStop.title = poolMode ? "停掉全部常驻实例（常驻集合保留）" : "停止 llama-server";
+    }
     ["#btnApply", "#btnRestart", "#btnStop", "#btnTest"].forEach((s) => { $(s).disabled = busy; });
 
   }
@@ -1450,7 +1483,15 @@
         if (!job.running) {
           clearInterval(state.jobTimer);
           await refresh();
-          if (job.ok) toast("完成：" + (job.kind === "apply" ? "模型已切换/参数已生效" : "服务已重启"));
+          const doneText = {
+            apply: "模型已切换/参数已生效",
+            restart: "服务已重启",
+            stop: "服务已停止",
+            "pool-apply": "常驻实例参数已生效",
+            "pool-restart": "常驻实例已重启",
+            "pool-off": "已恢复单实例 8080",
+          }[job.kind] || "操作完成";
+          if (job.ok) toast("完成：" + doneText);
           else toast("启动失败，请查看下方日志", true);
         }
       } catch (e) { /* 轮询失败忽略 */ }
@@ -1479,31 +1520,63 @@
       dry_multiplier: $("#sDry").value,
       max_tokens: $("#sMaxTok").value,
     };
-    if (!confirm(`将写入配置并重启服务：\n模型 ${state.selected} · ngl ${payload.ngl} · ctx ${payload.ctx}\n\n当前服务会短暂中断。继续？`)) return;
+    const d = state.data || {};
+    const pool = d.pool || {};
+    const inst = (pool.instances || {})[state.selected] || null;
+    const inPool = !!(pool.models || []).includes(state.selected);
+    const poolMode = !!pool.enabled && (pool.models || []).length > 0;
+    let tip;
+    if (poolMode) {
+      const where = inPool
+        ? ("常驻实例 :" + (inst ? inst.port : "?") + (inst && inst.running ? "（运行中，重启后生效）" : "（未运行，会启动它）"))
+        : "不在常驻集合（只写配置，不重启任何服务）";
+      tip = `将写入配置：\n模型 ${state.selected} · ngl ${payload.ngl} · ctx ${payload.ctx}\n\n常驻模式：${where}\n8080 单实例不受影响。继续？`;
+    } else {
+      tip = `将写入配置并重启服务：\n模型 ${state.selected} · ngl ${payload.ngl} · ctx ${payload.ctx}\n\n当前服务会短暂中断。继续？`;
+    }
+    if (!confirm(tip)) return;
     try {
       $("#jobLog").classList.remove("empty");
       $("#jobLog").textContent = "正在写入配置…";
-      await api("/api/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      state.data.job = { running: true, kind: "apply", elapsed: 0, output: ["正在写入配置…", "启动 llama-server…"] };
-      renderStatus();
-      watchJob();
+      const r = await api("/api/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (r && r.message) toast(r.message);
+      if (r && r.job && r.job.running) {
+        state.data.job = { running: true, kind: r.job.kind || "apply", elapsed: 0, output: ["正在写入配置…", "启动 llama-server…"] };
+        renderStatus();
+        watchJob();
+      } else {
+        await refresh();
+      }
     } catch (e) { toast(e.message, true); }
   }
 
   async function doRestart() {
+    const d = state.data || {};
+    const pool = d.pool || {};
+    const n = (pool.models || []).length;
+    const poolMode = !!pool.enabled && n > 0;
+    if (poolMode && !confirm(`重启全部常驻实例（${n} 个）？\n\n会逐个停掉再启动，可能要一两分钟；8080 单实例不参与。继续？`)) return;
     try {
-      await api("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      state.data.job = { running: true, kind: "restart", elapsed: 0, output: ["正在重启…"] };
+      const r = await api("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (r && r.message) toast(r.message);
+      state.data.job = { running: true, kind: (r.job && r.job.kind) || "restart", elapsed: 0, output: ["正在重启…"] };
       renderStatus();
       watchJob();
     } catch (e) { toast(e.message, true); }
   }
 
   async function doStop() {
-    if (!confirm("停止 llama-server？\n保活任务（每 3 分钟）会把它重新拉起。")) return;
+    const d = state.data || {};
+    const pool = d.pool || {};
+    const n = (pool.models || []).length;
+    const poolMode = !!pool.enabled && n > 0;
+    const tip = poolMode
+      ? `停止全部常驻实例（最多 ${n} 个）？\n\n常驻集合保留，之后可以再启动；保活任务（每 3 分钟）会把它们重新拉起。`
+      : "停止 llama-server？\n保活任务（每 3 分钟）会把它重新拉起。";
+    if (!confirm(tip)) return;
     try {
       const r = await api("/api/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      toast(r.ok ? "已停止" : "停止失败：" + (r.output || ""), !r.ok);
+      toast(r.message || (r.ok ? "已停止" : "停止失败：" + (r.output || "")), !r.ok);
       setTimeout(refresh, 600);
     } catch (e) { toast(e.message, true); }
   }
@@ -1632,14 +1705,23 @@
       }
       if (!(pool.models || []).length) {
         const first = Object.keys(models).find((k) => models[k].exists);
-        try { await poolSetConfig({ enabled: true, models: first ? [first] : [] }); }
+        try {
+          const j = await poolSetConfig({ enabled: true, models: first ? [first] : [] });
+          if (j && j.message) toast(j.message);
+        }
         catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
       } else {
-        try { await poolSetConfig({ enabled: true }); }
+        try {
+          const j = await poolSetConfig({ enabled: true });
+          if (j && j.message) toast(j.message);
+        }
         catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
       }
     } else {
-      try { await poolSetConfig({ enabled: false }); }
+      try {
+        const j = await poolSetConfig({ enabled: false });
+        if (j && j.message) toast(j.message);
+      }
       catch (err) { toast("关闭失败：" + err.message, true); e.target.checked = true; return; }
     }
     refresh();
@@ -1655,8 +1737,8 @@
       const next = poolBox.checked ? Array.from(new Set(cur.concat([role]))) : cur.filter((x) => x !== role);
       try {
         await poolSetConfig({ models: next });
+        // 取消勾选时后端改集合前已按旧端口停掉实例，这里不再重复调用 stop
         if (poolBox.checked) await poolInstance(role, "start");
-        else await poolInstance(role, "stop");
       } catch (err) {
         toast(err.message, true);
         poolBox.checked = !poolBox.checked;
