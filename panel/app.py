@@ -244,22 +244,18 @@ def fs_list(path_value: str) -> dict:
         "requested": raw,
     }
 
+# 只有一个固定槽位：base。它同时是「兜底」（active 无效时回退到它），
+# 其余模型全部由用户用「新建模型卡」创建（配置文件里表现为额外的 [model] 键）。
 ROLES = [
     ("base", "Qwen3.5 9B", "-Base"),
-    ("qwen36", "Qwen3.6 35B-A3B", "-Qwen36"),
-    ("deepseek", "DeepSeek R1 8B", "-DeepSeek"),
 ]
 ROLE_LABEL = {r: l for r, l, _ in ROLES}
 ROLE_SWITCH = {r: s for r, _, s in ROLES}
 ROLE_FILE_KEY = {
     "base": "model",
-    "qwen36": "qwen36",
-    "deepseek": "deepseek",
 }
 ROLE_ALIAS_KEY = {
     "base": "alias",
-    "qwen36": "alias_qwen36",
-    "deepseek": "alias_deepseek",
 }
 ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,32}$")
 
@@ -377,7 +373,12 @@ def all_roles(values: dict) -> dict:
             continue
         if not ROLE_KEY_RE.match(k):
             continue
-        label = cfg_get(values, "server", "alias_" + k, "") or k
+        alias = cfg_get(values, "server", "alias_" + k, "") or ""
+        stem = Path(str(rel).replace("\\", "/").split("/")[-1]).stem
+        nice = strip_quant(stem) or k
+        # alias 通常是模型 id（全小写带横线），不是给人看的名字；
+        # 只有用户手动改过（含空格/大写）才当作显示名
+        label = alias if (alias and ((" " in alias) or alias != alias.lower())) else nice
         roles[k] = {"label": label, "switch": k, "file_key": k,
                     "alias_key": "alias_" + k, "builtin": False}
     return roles
@@ -1146,7 +1147,7 @@ def web_cfg(values: dict) -> dict:
 
 
 def router_cfg(values: dict) -> dict:
-    sel = cfg_get(values, "router", "roles", "base,deepseek")
+    sel = cfg_get(values, "router", "roles", "base")
     roles = [r.strip().lower() for r in sel.split(",") if r.strip()]
     roles = [r for r in roles if r in all_roles(values)]
     return {

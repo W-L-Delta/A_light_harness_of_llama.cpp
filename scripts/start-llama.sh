@@ -312,8 +312,6 @@ for a in "$@"; do
     --ensure|-EnsureRunning|ensure)ACTION="ensure" ;;
     --foreground|-Foreground)      ACTION="foreground" ;;
     --base|-Base)                  ACTION="switch"; ROLE_ARG="base" ;;
-    --qwen36|-Qwen36)              ACTION="switch"; ROLE_ARG="qwen36" ;;
-    --deepseek|-DeepSeek)          ACTION="switch"; ROLE_ARG="deepseek" ;;
     --[a-z0-9_]*|-*)               # 自建模型卡：--<槽位名>
       _r="$(printf '%s' "$a" | sed -E 's/^-+//' | tr '[:upper:]' '[:lower:]')"
       if printf '%s' "$_r" | grep -qE '^[a-z0-9_]{2,24}$'; then

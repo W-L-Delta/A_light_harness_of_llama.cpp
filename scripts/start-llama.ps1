@@ -19,8 +19,6 @@
 [CmdletBinding()]
 param(
     [switch]$Base,
-    [switch]$Qwen36,
-    [switch]$DeepSeek,
     [switch]$Stop,
     [switch]$Status,
     [switch]$Foreground,
@@ -170,13 +168,9 @@ $ROLE_SWITCH = @{
 }
 $ROLE_MODEL_KEY = @{
     'base'   = 'model'
-    'qwen36' = 'qwen36'
-    'deepseek' = 'deepseek'
 }
 $ROLE_ALIAS_KEY = @{
     'base'   = 'alias'
-    'qwen36' = 'alias_qwen36'
-    'deepseek' = 'alias_deepseek'
 }
 
 # --------------------------------------------------------------------------
@@ -219,19 +213,22 @@ try {
     # ---- 选模型 ----
     $role = $null
     if ($Base) { $role = 'base' }
-    elseif ($Qwen36) { $role = 'qwen36' }
-    elseif ($DeepSeek) { $role = 'deepseek' }
 
     $switchRole = $role
     if ($role) {
         Say ("切换模型: " + $role)
     } else {
         $role = $active
-        if (-not $ROLE_MODEL_KEY.ContainsKey($role)) {
+        $mkProbe = if ($ROLE_MODEL_KEY.ContainsKey($role)) { $ROLE_MODEL_KEY[$role] } else { $role }
+        if (-not (Get-Val $conf 'model' $mkProbe '')) {
+            Say ("配置里的 [models] active 无效（[model] 里没有 " + $mkProbe + "）, 回退到 base")
             $role = 'base'
-            Say "配置里的 [models] active 无效, 回退到 base"
         }
     }
+
+    # 自建模型卡：段名 = 槽位名，[model] 键同名，alias 键为 alias_<槽位>
+    $modelKey = if ($ROLE_MODEL_KEY.ContainsKey($role)) { $ROLE_MODEL_KEY[$role] } else { $role }
+    $aliasKey = if ($ROLE_ALIAS_KEY.ContainsKey($role)) { $ROLE_ALIAS_KEY[$role] } else { 'alias_' + $role }
 
     # ---- 保活: 已在跑就直接返回 ----
     if ($EnsureRunning) {
@@ -260,11 +257,11 @@ try {
     }
 
     $section  = if ($role -eq 'base') { 'gpu' } else { $role }
-    $modelRel = Get-Val $conf 'model' $ROLE_MODEL_KEY[$role] ''
-    if (-not $modelRel) { throw ("配置缺少 [model] " + $ROLE_MODEL_KEY[$role]) }
+    $modelRel = Get-Val $conf 'model' $modelKey ''
+    if (-not $modelRel) { throw ("配置缺少 [model] " + $modelKey) }
     $modelPath = Resolve-Rel $modelRel
 
-    $alias = Get-Val $conf 'server' $ROLE_ALIAS_KEY[$role] ''
+    $alias = Get-Val $conf 'server' $aliasKey ''
     if (-not $alias) { $alias = 'llama' }
 
     $ngl     = To-Int (Get-Val $conf $section 'n_gpu_layers' (Get-Val $conf 'gpu' 'n_gpu_layers' '99')) 99
