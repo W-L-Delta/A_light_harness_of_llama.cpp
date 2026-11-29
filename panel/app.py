@@ -384,9 +384,13 @@ ROLE_ARG_MAP = {"-base": "base", "--base": "base",
 
 
 def conf_set_active(role: str) -> None:
-    """把 [models] active 写成指定角色（Linux 走 systemd 时由 Python 自己写）。"""
-    role = (role or "").lower()
-    if role not in ("base", "qwen36", "deepseek"):
+    """把 [models] active 写成指定角色。
+
+    校验用 all_roles()，不再是写死的三个名字——否则自建槽位会被静默忽略，
+    启动脚本读到的还是旧 active，于是永远启动成 base。
+    """
+    role = (role or "").strip().lower()
+    if role not in all_roles(parse_conf()):
         return
     update_conf({"models": {"active": role}})
 
@@ -401,8 +405,10 @@ def control_cmd(action: str, role: str = "") -> list:
     """
     if IS_WIN:
         if action == "switch" and role:
-            sw = (all_roles(parse_conf()).get(role) or {}).get("switch") or role
-        return launcher_cmd([sw])
+            # 先写 [models] active，再无参数启动：脚本会先停旧实例、按 active
+            # 读 [model] 与 [<role>] 段，自建槽位也能用
+            conf_set_active(role)
+            return launcher_cmd([])
         if action == "restart":
             return launcher_cmd([])
         if action == "stop":
@@ -903,12 +909,22 @@ def build_models(values: dict) -> dict:
         mmproj_rel = cfg_get(values, section, "mmproj", cfg_get(values, "model", "mmproj", ""))
         mmproj_path = resolve_path(mmproj_rel) if mmproj_rel else None
         mmproj_ok = bool(mmproj_path and mmproj_path.exists())
-        if family != "qwen":
-            vision_ok, vision_reason = False, "该模型不支持视觉投影"
+        # 不再按「家族」一刀切：只要该槽位配了 mmproj 且文件存在，就允许开启。
+        # （用户可能给非 Qwen 模型强行配投影；能不能真的看图由模型本身决定，
+        #   这里只负责不挡路，并在提示里说明风险）
+        if not mmproj_rel:
+            vision_ok, vision_reason = False, "没有为该槽位配置 mmproj（可在「扫描目录」里设为投影）"
         elif not mmproj_ok:
-            vision_ok, vision_reason = False, "缺少投影文件 " + mmproj_rel + "（放入后可开启）"
+            vision_ok, vision_reason = False, "投影文件不存在：" + mmproj_rel
         else:
-            vision_ok, vision_reason = True, "视觉可用（" + os.path.basename(mmproj_rel) + "）"
+            vision_ok = True
+            vision_reason = "视觉可用（" + os.path.basename(mmproj_rel) + "）"
+            if family != "qwen":
+                vision_reason += " · 该模型非 Qwen 家族，投影可能对不上"
+            stem = Path(rel).stem.split("-")[0].split("_")[0].lower()
+            mm_stem = os.path.basename(mmproj_rel).lower()
+            if stem and stem not in mm_stem:
+                vision_reason += " · 投影名与模型名不匹配，加载可能失败"
         models[role] = {
             "role": role,
             "system_prompt": prompts.get(role, ""),
@@ -1298,10 +1314,13 @@ class JobRunner:
 
     def _run(self, args: list[str]) -> None:
         role = ""
-        for a in args:
-            if a.lower() in ROLE_ARG_MAP:
-                role = ROLE_ARG_MAP[a.lower()]
-                break
+        if args:
+            # 切换时传进来的是「槽位名」（可能带 - 前缀），不再只认三个固定值
+            cand = str(args[0]).strip().lstrip("-").lower()
+            if cand in ROLE_ARG_MAP:
+                cand = ROLE_ARG_MAP[cand]
+            if cand == "base" or cand in ("qwen36", "deepseek") or ROLE_KEY_RE.match(cand):
+                role = cand
         if self.kind == "apply":
             command = control_cmd("switch", role)
             self._append(f"[panel] 切换模型 -> {role or '(未指定)'}")
