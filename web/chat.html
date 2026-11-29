@@ -337,11 +337,6 @@
       <h2 id="convTitle">新会话</h2>
       <span class="chip" id="chipFolder" title="点击修改工作区文件夹">—</span>
       <span class="chip" id="chipListing" title="是否把目录清单放进上下文">清单 关</span>
-      <span class="chip" id="chipMode" style="display:none" title="点击退出 AI 间对话">AI 对话中</span>
-      <details class="models-flyout" id="modelsFlyout">
-        <summary>参与本会话的模型</summary>
-        <div class="mf-body"><div class="mf-title" id="mfTitle">—</div><div id="mfList"></div></div>
-      </details>
       <div class="spacer"></div>
       <span class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span></span>
       <span class="model-warn" id="modelWarn" style="display:none" title="">≠ 本会话原模型</span>
@@ -727,7 +722,6 @@ function syncSkinCfg() {
         id: c.id || uid(), title: c.title || "新会话", createdAt: c.createdAt || Date.now(), perm: c.perm || null,
   autoApprove: Array.isArray(c.autoApprove) ? c.autoApprove : [],
   model: c.model || "",
-  mode: c.mode === "ai" ? "ai" : "user",
   userPick: !!c.userPick,     // 用户是否在右上角下拉框里主动选过模型
   ctxUsed: Number(c.ctxUsed) || 0,
   summary: c.summary || "",
@@ -928,29 +922,6 @@ function syncSkinCfg() {
     '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l1.8 2.2h7.2A1.5 1.5 0 0 1 19 9.7v7.8A1.5 1.5 0 0 1 17.5 19h-13A1.5 1.5 0 0 1 3 17.5z"/>' +
     '</svg>';
 
-  function renderModelList() {
-    const box = $("mfList"), title = $("mfTitle");
-    if (!box) return;
-    const c = conv();
-    const counts = new Map();
-    (c.messages || []).forEach((m) => {
-      if (m.role !== "assistant") return;
-      const k = m.model || c.model || "（未记录）";
-      counts.set(k, (counts.get(k) || 0) + 1);
-    });
-    if (modelId && !counts.has(modelId)) counts.set(modelId, 0);
-    if (c.model && !counts.has(c.model)) counts.set(c.model, 0);
-    const rows = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-    title.textContent = rows.length ? ("共 " + rows.length + " 个模型参与过") : "还没有对话";
-    box.innerHTML = rows.map(([id, cnt]) => {
-      const name = nameFor(id);
-      const cur = id === modelId ? '<span class="mf-cur">当前</span>' : "";
-      const n = cnt ? (cnt + " 条回答") : "未使用";
-      return '<div class="mf-row" title="' + esc(name + (name !== id ? "（" + id + "）" : "")) + '">'
-        + '<span class="mf-name">' + esc(name) + "</span>"
-        + '<span class="mf-cnt">' + n + "</span>" + cur + "</div>";
-    }).join("") || '<div class="mf-row"><span class="mf-cnt">这个会话还没有模型回答</span></div>';
-  }
 
   function renderHeader() {
     const w = ws(), c = conv();
@@ -979,10 +950,6 @@ function syncSkinCfg() {
     } else if (warn) {
       warn.style.display = "none";
     }
-    window.__aiMode = (c.mode === "ai");
-    const modeChip = $("chipMode");
-    if (modeChip) modeChip.style.display = (c.mode === "ai") ? "" : "none";
-    renderModelList();
   }
   // ---------------- 上下文占用环 ----------------
   let ctxLimit = 0;
@@ -1037,15 +1004,7 @@ function syncSkinCfg() {
       if (!m) break;
       t = t.slice(m[0].length);
     }
-    // 开头模仿出来的 [模型名]（必须是本会话参与者，避免误删正文）
-    const names = participantsOf(conv()).map(nameFor).filter(Boolean);
-    guard = 0;
-    while (guard++ < 5) {
-      const m = /^\s*\[([^\]\n]{1,24})\]\s*\n?/.exec(t);
-      if (!m) break;
-      if (names.indexOf(m[1].trim()) < 0) break;
-      t = t.slice(m[0].length);
-    }
+
     return t.replace(/^\s+/, "");
   }
 
@@ -1107,25 +1066,12 @@ function syncSkinCfg() {
   }
 
   // 这个会话里参与过的模型（去重，含当前选中的）
-  function participantsOf(c) {
-    const set = new Set();
-    (c.messages || []).forEach((m) => {
-      if (m.role === "assistant" && m.model) set.add(m.model);
-    });
-    if (c.model) set.add(c.model);
-    if (modelId) set.add(modelId);
-    return Array.from(set);
-  }
 
   // 多模型会话：给每条助手消息加 [模型名] 前缀，让当前模型知道哪句是谁说的
   function toApiMessage(m, tag) {
     const withTag = (msg) => {
-      if (!tag || !tag.on || msg.role !== "assistant") return msg;
-      if (msg.tool_calls) return msg;                  // 工具调用那条不加前缀，避免干扰配对
-      const who = nameFor(m.model || tag.fallback || "");
-      if (!who) return msg;
-      const text = (msg.content || "");
-      return Object.assign({}, msg, { content: "[" + who + "]\n" + text });
+      // 已移除多模型会话：不再给助手消息加 [模型名] 前缀
+      return msg;
     };
     if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
     if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
@@ -1220,28 +1166,6 @@ function syncSkinCfg() {
       refreshCtx();
       $("dot").classList.add("on"); $("stat").textContent = "已连接";
       modelMisses = 0;
-      if (typeof renderModelList === "function") renderModelList();   // 连上后才知道当前模型
-      // AI 间对话模式：控制台重启换了模型后，新模型自动接手（每个模型只触发一次）
-      try {
-        const c = conv();
-        const last = lastAssistantModel(c);
-        if (c.messages.length && last && last !== modelId && !busy
-            && c.promptedFor !== modelId && c.mode !== "ai") {
-          // 服务端重启换了模型：下拉框被动变化，同样要问「怎么聊」
-          c.promptedFor = modelId;
-          save();
-          setTimeout(async () => {
-            const ok = await handleModelChange(modelId);
-            if (!ok) { $("model").value = c.model || ""; }
-          }, 400);
-        } else if (c.mode === "ai" && c.messages.length && last && last !== modelId
-            && c.aiTriggeredFor !== modelId && !busy) {
-          c.aiTriggeredFor = modelId;
-          c.userPick = false;
-          save();
-          setTimeout(() => startAiTurn(), 400);
-        }
-      } catch (e) {}
     } catch (e) {
       $("dot").classList.remove("on"); $("stat").textContent = "未连接";
       modelMisses++;
@@ -1358,27 +1282,7 @@ function syncSkinCfg() {
       }
       parts.push(extra);
     }
-    // 多模型会话：告诉模型这是「群聊」，历史里的 [模型名] 是出处标记
-    const people = participantsOf({ messages: (typeof conv === "function" ? conv().messages : []), model: (typeof conv === "function" ? conv().model : "") });
-    if (people.length > 1) {
-      const shown = people.map(nameFor);
-      const mine = nameFor(modelId) || "当前模型";
-      const others = people.filter((id) => id !== modelId).map(nameFor).filter(Boolean);
-      // 身份锚点放最前面：DeepSeek-R1-8B 的底座是 Qwen3，容易自称成「千问」
-      parts.unshift(
-        "【身份】你叫「" + mine + "」（模型 id：" + modelId + "）。"
-        + (others.length ? "你不是「" + others.join("」「") + "」" : "你不是历史里出现的其他模型")
-        + "；被问「你是谁」时就用「" + mine + "」这个名字回答，不要报别人的名字。"
-      );
-      parts.push([
-        "【多模型会话】本会话由多个模型先后参与：" + shown.join("、") + "。",
-        "你本轮对应的标注标识是「" + mine + "」——它只用来说明哪条回答出自谁，不代表你的身份，也不改变前面给你的角色设定。",
-        "历史消息里每条助手回答前的 [标识] 是出处，都不是你写的；不要模仿它的口吻，也不要重复它的内容。",
-        "不要在自己的回答里输出 [标识] 这样的前缀，那是历史的标注格式，不是你要写的东西。",
-        "被别人问「你是谁」时，按你自己的身份和前面的设定回答，不要自称成历史里其他模型的名字。",
-        "可以直接引用、补充或纠正其他模型的说法；需要区分时，用「刚才那个模型说的是…」。",
-      ].join("\n"));
-    }
+
     // 有写权限时，提示长文分章 + 已在磁盘的内容不会留在上下文里
     if (["write", "full"].includes(convPerm())) {
       parts.push([
@@ -2081,13 +1985,12 @@ function syncSkinCfg() {
   }
 
   async function send(opts) {
-    const aiTurn = !!(opts && opts.ai);
-    const text = aiTurn ? "" : $("input").value.trim();
-    const atts = aiTurn ? [] : pendingAtts.slice();
+    const text = $("input").value.trim();
+    const atts = pendingAtts.slice();
     const imgs = atts.filter((a) => a.kind === "image");
     const txts = atts.filter((a) => a.kind === "text");
     if (busy) return;
-    if (!aiTurn && !text && !atts.length) return;
+    if (!text && !atts.length) return;
     if (!modelId) { await connect(); if (!modelId) return; }
     // 先上锁再做任何 await：否则 buildSystem/maybeSummarize 期间用户能再发一条，
     // 两个流会互相覆盖 ctrl / streamingConv
@@ -2100,7 +2003,7 @@ function syncSkinCfg() {
       return;
     }
     // 会话之前用的是别的模型 → 发送前提醒（取消时输入框内容保持原样）
-    if (!aiTurn) {
+    {
       const prev = conv().model || lastAssistantModel(conv()) || "";
       if (prev && modelId && prev !== modelId) {
         const go = await dialog({
@@ -2116,7 +2019,7 @@ function syncSkinCfg() {
         if (!go) return;          // 取消：不发送、不清空输入
       }
     }
-    if (!aiTurn) { $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach(); }
+    $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach();
 
     let content = text;
     for (const a of txts) {
@@ -2125,7 +2028,7 @@ function syncSkinCfg() {
     }
 
     const convRef = conv();
-    if (!aiTurn) {
+    if (true) {
       const umsg = { role: "user", content: content };
       if (imgs.length) umsg.images = imgs.map((x) => x.url);
       if (txts.length) umsg.files = txts.map((a) => ({ name: a.name, chars: a.text.length }));
@@ -2156,16 +2059,6 @@ function syncSkinCfg() {
     try {
       const toolUse = { web_search: 0, web_fetch: 0 };
       const turnMsgs = [];   // 仅本轮请求使用，不写进会话、不显示
-      if (aiTurn) {
-        turnMsgs.push({
-          role: "system",
-          content: "【AI 间对话】现在由「" + (nameFor(modelId) || "你") + "」接手这个对话。"
-            + "请直接基于上面的上下文发言（评论、补充、追问、推进话题都可以），不要等用户提问，"
-            + "也不要重复别人刚说过的话，不要在回答开头写 [名字] 前缀。"
-            + "你不是历史里那些名字的主人，用你自己的身份说话。"
-            + "如果觉得话题该收了，就明确说一句你的结论。",
-        });
-      }
       const turnFiles = [];   // 本轮生成的文件，回答后显示气泡
       const WEB_SEARCH_CAP = 3;
       const WEB_FETCH_CAP = 4;
@@ -2185,11 +2078,9 @@ function syncSkinCfg() {
         const sysParts = [];
         if (sys) sysParts.push({ role: "system", content: sys });
         if (summaryText) sysParts.push({ role: "system", content: "【较早对话的摘要】\n" + summaryText });
-        const people = participantsOf(convRef);
-        const tag = { on: people.length > 1, fallback: convRef.model || "" };
         const msgs = sysParts
           .concat(turnMsgs)
-          .concat(convRef.messages.map((m) => toApiMessage(m, tag)));
+          .concat(convRef.messages.map((m) => toApiMessage(m, null)));
         const bub = addRow("assistant", "", null, null, null, modelId);
         const rowEl = bub.closest(".row");
         const res = await streamRound(msgs, bub, roundTools);
@@ -2561,38 +2452,10 @@ function syncSkinCfg() {
       return false;
     }
 
-    const last = lastAssistantModel(c);
-    const needAsk = c.messages.length > 0 && last && last !== next;
-
-    if (needAsk && c.mode !== "ai") {
-      const choice = await switchModeDlg(last, next);
-      if (!choice) return false;                       // 返回：什么都不改
-      c.mode = choice === "ai" ? "ai" : "user";
-      c.model = next;
-      c.userPick = false;
-      modelId = next;
-      save(); renderHeader();
-      if (choice === "ai") {
-        c.aiTriggeredFor = next;
-        save();
-        setTimeout(() => startAiTurn(), 150);
-      }
-      return true;
-    }
-
-    // 新会话 / 同一模型 / 已经在 AI 间对话模式
     modelId = next;
     c.model = next;
-    c.userPick = false;
     save(); renderHeader();
-    if (needAsk && c.mode === "ai") {
-      c.aiTriggeredFor = next;
-      save();
-      toast("AI 间对话：由 " + nameFor(next) + " 接手");
-      setTimeout(() => startAiTurn(), 150);
-    } else {
-      toast("本会话模型：" + nameFor(next));
-    }
+    toast("本会话模型：" + nameFor(next));
     return true;
   }
 
@@ -2605,11 +2468,6 @@ function syncSkinCfg() {
     return "";
   }
 
-  async function startAiTurn() {
-    if (busy) { toast("等这轮结束再切换"); return; }
-    if (!modelId) { await connect(); if (!modelId) return; }
-    await send({ ai: true });
-  }
 
   function openConsole() {
     try {
@@ -2619,36 +2477,6 @@ function syncSkinCfg() {
     window.open("http://127.0.0.1:" + location.port + "/", "_blank");
   }
 
-  function switchModeDlg(fromId, toId) {
-    return new Promise((resolve) => {
-      let chosen = null;
-      const body = `
-        <div class="dlg-tip" style="margin-bottom:12px">
-          上一条回答来自「<b>${esc(nameFor(fromId))}</b>」，你现在切到了「<b>${esc(nameFor(toId))}</b>」。接下来想怎么聊？
-        </div>
-        <div class="sm-opt" data-opt="user">
-          <div class="sm-t">单纯切换模型</div>
-          <div class="sm-d">你这句照样是你的发言，新模型直接回答你。两边各答各的，历史只是参考资料——适合偶尔换个模型试试。</div>
-        </div>
-        <div class="sm-opt" data-opt="ai">
-          <div class="sm-t">进行 AI 间对话</div>
-          <div class="sm-d">不用你再输入：新模型会基于当前语境直接接话，之后每次换模型都会自动接手发言。适合能在同一张卡上装下多个模型的机器；缺点是两边可能越聊越偏，需要你随时打断。</div>
-        </div>`;
-      dialog({
-        title: "切换模型后怎么聊？",
-        body,
-        ok: "开始",
-        cancel: "返回",
-        onOpen(b, close) {
-          const f = b.querySelector(".dlg-f");
-          if (f) f.style.display = "none";
-          b.querySelectorAll("[data-opt]").forEach((el) => {
-            el.onclick = () => { chosen = el.getAttribute("data-opt"); close(chosen); };
-          });
-        },
-      }).then((v) => resolve(typeof v === "string" ? v : chosen));
-    });
-  }
 
   async function trySend() {
     if (busy) return;
@@ -2708,14 +2536,6 @@ function syncSkinCfg() {
     });
     if (!box) return;
     w.folder = box.path; save(); renderHeader(); toast("工作区路径已更新");
-  });
-
-  $("chipMode").addEventListener("click", () => {
-    const c = conv();
-    if (c.mode !== "ai") return;
-    c.mode = "user";
-    save(); renderHeader();
-    toast("已退出 AI 间对话，切回你自己发言");
   });
 
   $("chipListing").addEventListener("click", () => {
@@ -2977,9 +2797,7 @@ function syncSkinCfg() {
     const forced = new URLSearchParams(location.search).get("family");
     const picked = cfg.skin && cfg.skin !== "auto" ? cfg.skin : "";
     const accent = cfg.accent || "";
-    // AI 间对话时没有「单一主角」→ 默认用 none（手选皮肤仍优先）
-    const aiMode = !!window.__aiMode;
-    const autoFamily = aiMode ? "none" : familyOf(model);
+    const autoFamily = familyOf(model);
     const family = forced || picked || autoFamily;
     const skin = skinFor(family);
     if (!skin) return;
@@ -2990,7 +2808,7 @@ function syncSkinCfg() {
       brandName.title = model ? (label + " · " + model) : label;
     }
     const key = family + "|" + (skin.image || "") + "|" + (skin.caption || "") + "|" + accent
-      + "|" + (aiMode ? "ai" : "");
+      + "|";
     if (key === curKey) return;
     curKey = key;
     applySkin(skin, accent);
