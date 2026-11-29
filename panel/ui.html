@@ -281,6 +281,10 @@
   .scan-tag{font-size:10.5px;border-radius:999px;padding:1px 7px;border:1px solid var(--line);color:var(--dim)}
   .scan-tag.ok{color:var(--green);border-color:rgba(63,185,80,.4)}
   .scan-tag.mm{color:#8ab4ff;border-color:rgba(76,141,255,.4)}
+  .model .m-del{position:absolute;top:6px;right:8px;font-size:14px;line-height:1;
+    color:var(--dim2);padding:2px 4px;border-radius:4px}
+  .model .m-del:hover{color:var(--red);background:rgba(248,81,73,.12)}
+  .model{position:relative}
   .banner {
     margin-bottom: 14px; padding: 9px 12px; border-radius: 10px; font-size: 12px;
     background: rgba(240,182,75,.08); border: 1px solid rgba(240,182,75,.28); color: #e8c382;
@@ -705,6 +709,7 @@
     box.innerHTML = Object.values(d.models).map((m) => {
       const running = routerLoaded.has(m.alias) || (d.loaded && d.loaded.id === m.alias);
       return `<button class="model ${m.role === state.selected ? "selected" : ""} ${m.exists ? "" : "missing"}" data-role="${esc(m.role)}">
+        ${m.builtin === false ? `<span class="m-del" data-del="${esc(m.role)}" title="删除这张模型卡">×</span>` : ""}
         <div class="m-top">
           <span class="m-name">${running ? '<i class="run-dot"></i>' : ""}${esc(m.label)}</span>
           <span class="m-badge">${esc(quantOf(m.file))}</span>
@@ -1148,7 +1153,9 @@
   function renderScan(j) {
     const box = $("#scanBox");
     const slots = (j.slots || []).map((s) => `<option value="${esc(s.role)}">${esc(s.label)}</option>`).join("");
-    const files = (j.files || []).slice().sort((a, b) => (a.configured_as ? 1 : 0) - (b.configured_as ? 1 : 0) || b.size - a.size);
+    // 只列主模型；投影文件由「新建模型卡」自动配对，不在这里出现
+    const files = (j.files || []).filter((f) => !f.mmproj)
+      .slice().sort((a, b) => (a.configured_as ? 1 : 0) - (b.configured_as ? 1 : 0) || b.size - a.size);
     if (!files.length) {
       box.innerHTML = '<div class="hint">目录里没有 gguf 文件</div>';
       box.style.display = "";
@@ -1156,13 +1163,11 @@
     }
     box.innerHTML = files.map((f, i) => {
       const done = !!f.configured_as;
-      const tag = f.mmproj
-        ? `<span class="scan-tag mm">投影</span>`
-        : `<span class="scan-tag">${esc(f.quant || "?")}</span>`;
+      const tag = `<span class="scan-tag">${esc(f.quant || "?")}</span>`;
       const state = done
         ? `<span class="scan-tag ok">已配置 → ${esc(f.role_label || f.configured_as)}</span>`
         : `<select data-slot="${i}">${slots}</select>
-           <button class="btn" data-assign="${i}" data-kind="${f.mmproj ? "mm" : "model"}">${f.mmproj ? "设为投影" : "写入配置"}</button>`;
+           <button class="btn" data-assign="${i}" data-kind="model">写入配置</button>`;
       return `<div class="scan-row">
         <span class="nm" title="${esc(f.rel)}">${esc(f.rel)}</span>
         ${tag}
@@ -1181,9 +1186,7 @@
         btn.disabled = true;
         btn.textContent = "写入中…";
         try {
-          const body = kind === "mm"
-            ? { role, mmproj: f.rel }
-            : { role, rel: f.rel };
+          const body = { role, rel: f.rel };
           const r = await fetch("/api/models/assign", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
@@ -1210,17 +1213,31 @@
     try {
       const r = await fetch("/api/models/scan", { cache: "no-store" });
       const j = await r.json();
-      if (r.ok) files = (j.files || []).filter((f) => !f.mmproj);
+      if (r.ok) files = j.files || [];
     } catch (e) {}
+    const models = files.filter((f) => !f.mmproj);
+    const mmprojs = files.filter((f) => f.mmproj);
+
+    // 与后端一致的「名字+版本」规范化，用于自动配对投影
+    const nrm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const baseName = (name) => String(name || "").replace(/\.gguf$/i, "")
+      .replace(/[._-]?(I?Q\d[\w]*|F16|F32|BF16|F8|MXFP4)$/i, "");
+    const mmMatches = (modelFile, mmFile) => {
+      const b = nrm(baseName(modelFile));
+      const m = nrm(String(mmFile || "").replace(/mmproj|projector/gi, ""));
+      return !!b && !!m && (m.indexOf(b) >= 0 || b.indexOf(m) >= 0);
+    };
 
     const mask = document.createElement("div");
     mask.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;display:flex;align-items:center;justify-content:center";
-    const opts = files.map((f) => `<option value="${esc(f.rel)}">${esc(f.name)} · ${(f.size/1024**3).toFixed(2)} GB</option>`).join("");
+    const modelOpts = models.map((f) => `<option value="${esc(f.rel)}">${esc(f.name)} · ${(f.size / 1024 ** 3).toFixed(2)} GB</option>`).join("");
+    const mmOpts = ['<option value="">不使用视觉投影</option>']
+      .concat(mmprojs.map((f) => `<option value="${esc(f.rel)}">${esc(f.name)}</option>`)).join("");
     mask.innerHTML = `
-      <div style="background:#161d27;border:1px solid #2a3644;border-radius:12px;padding:18px;width:520px;max-width:92vw;color:#dbe4ef">
+      <div style="background:#161d27;border:1px solid #2a3644;border-radius:12px;padding:18px;width:560px;max-width:94vw;color:#dbe4ef">
         <div style="font-size:14px;font-weight:600;margin-bottom:12px">新建模型卡</div>
         <div style="display:grid;gap:9px;font-size:12px">
-          <label>槽位名（自动小写，空格/点/横线会变成下划线）
+          <label>槽位名（自动小写，空格/点/横线/中文会变成下划线）
             <input id="nmKey" placeholder="例如 qwen3_8b" style="width:100%;margin-top:3px">
           </label>
           <div class="hint" id="nmKeyHint" style="margin:-4px 0 2px"></div>
@@ -1229,12 +1246,16 @@
           </label>
           <label>模型文件
             <select id="nmFile" style="width:100%;margin-top:3px">
-              ${opts || '<option value="">（没扫描到 gguf，请先用「扫描」或手填路径）</option>'}
+              ${modelOpts || '<option value="">（没扫描到 gguf，请先点「扫描」或手填路径）</option>'}
             </select>
           </label>
           <label>或手动填路径（相对仓库根，或绝对路径）
-            <input id="nmPath" placeholder="models\MyModel-Q4_K_M.gguf" style="width:100%;margin-top:3px">
+            <input id="nmPath" placeholder="models/MyModel-Q4_K_M.gguf" style="width:100%;margin-top:3px">
           </label>
+          <label>视觉投影（自动匹配；可手动改，不匹配会警告）
+            <select id="nmMmproj" style="width:100%;margin-top:3px">${mmOpts}</select>
+          </label>
+          <div class="hint" id="nmMmHint" style="margin:-4px 0 2px"></div>
           <div style="display:flex;gap:10px">
             <label style="flex:1">上下文
               <input id="nmCtx" type="number" value="32768" min="1024" step="1024" style="width:100%;margin-top:3px">
@@ -1251,61 +1272,126 @@
         <div class="hint" id="nmHint" style="margin-top:8px"></div>
       </div>`;
     document.body.appendChild(mask);
-    const close = () => mask.remove();
+
     const keyInput = mask.querySelector("#nmKey");
     const labelInput = mask.querySelector("#nmLabel");
+    const fileSel = mask.querySelector("#nmFile");
+    const pathInput = mask.querySelector("#nmPath");
+    const mmSel = mask.querySelector("#nmMmproj");
     const keyHint = mask.querySelector("#nmKeyHint");
-    const slug = (t) => String(t || "").toLowerCase()
-      .replace(/[^a-z0-9_]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 32);
-    const syncKey = (fromLabel) => {
-      const cur = keyInput.value.trim();
-      if (fromLabel && !cur) {
-        keyInput.value = slug(labelInput.value);
-      }
-      const ok = /^[a-z0-9_]{2,32}$/.test(keyInput.value.trim());
+    const mmHint = mask.querySelector("#nmMmHint");
+
+    // 只替换非法字符，不删除尾随字符（否则刚敲的空格/点会立刻消失）
+    const softSlug = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+    const hardSlug = (t) => softSlug(t).replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 32);
+
+    const currentModel = () => pathInput.value.trim() || fileSel.value || "";
+
+    const syncKeyHint = () => {
+      const v = keyInput.value.trim();
+      const ok = /^[a-z0-9_]{2,32}$/.test(v);
       keyHint.style.color = ok ? "" : "var(--amber)";
-      keyHint.textContent = ok ? ("将使用槽位名：" + keyInput.value.trim())
-        : "槽位名只能用 a-z、0-9、下划线，2-32 字符（会自动转换）";
+      keyHint.textContent = ok ? ("将使用槽位名：" + v)
+        : "槽位名最终只能用 a-z、0-9、下划线，2-32 字符（首尾下划线会被去掉）";
     };
+
+    const autoPickMm = () => {
+      const mf = currentModel();
+      if (!mf) return;
+      const hit = mmprojs.find((f) => mmMatches(mf, f.name));
+      mmSel.value = hit ? hit.rel : "";
+      syncMmHint();
+    };
+
+    const syncMmHint = () => {
+      const mf = currentModel();
+      const mm = mmSel.value;
+      if (!mm) {
+        mmHint.style.color = "";
+        mmHint.textContent = "未选择投影：这个槽位不能开视觉";
+        return;
+      }
+      const mmFile = (mmprojs.find((f) => f.rel === mm) || {}).name || mm;
+      if (mf && !mmMatches(mf, mmFile || mm)) {
+        mmHint.style.color = "var(--red)";
+        mmHint.textContent = "⚠ 该投影与模型名不匹配，加载很可能失败（确认后仍会写入）";
+      } else {
+        mmHint.style.color = "var(--green)";
+        mmHint.textContent = "✓ 与模型名匹配";
+      }
+    };
+
     keyInput.addEventListener("input", () => {
       const pos = keyInput.selectionStart;
-      const before = keyInput.value;
-      keyInput.value = slug(before);
-      if (pos !== null && before.length !== keyInput.value.length) {
-        keyInput.setSelectionRange(keyInput.value.length, keyInput.value.length);
+      const v = softSlug(keyInput.value);
+      if (v !== keyInput.value) {
+        keyInput.value = v;
+        try { keyInput.setSelectionRange(pos, pos); } catch (e) {}
       }
-      syncKey(false);
+      syncKeyHint();
     });
-    labelInput.addEventListener("input", () => syncKey(true));
+    labelInput.addEventListener("input", () => {
+      if (!keyInput.value.trim()) { keyInput.value = softSlug(labelInput.value); syncKeyHint(); }
+    });
+    fileSel.addEventListener("change", () => { pathInput.value = ""; autoPickMm(); });
+    pathInput.addEventListener("change", autoPickMm);
+    mmSel.addEventListener("change", syncMmHint);
+
+    const close = () => mask.remove();
     mask.querySelector("#nmCancel").onclick = close;
     mask.addEventListener("mousedown", (e) => { if (e.target === mask) close(); });
     mask.querySelector("#nmOk").onclick = async () => {
-      const key = slug(mask.querySelector("#nmKey").value);
-      const label = mask.querySelector("#nmLabel").value.trim();
-      const manual = mask.querySelector("#nmPath").value.trim();
-      const file = manual || mask.querySelector("#nmFile").value;
+      const key = hardSlug(keyInput.value);
+      const label = labelInput.value.trim();
+      const file = currentModel();
       const hint = mask.querySelector("#nmHint");
-      if (!/^[a-z0-9_]{2,24}$/.test(key)) { hint.style.color = "var(--red)"; hint.textContent = "槽位名不合法"; return; }
+      if (!/^[a-z0-9_]{2,32}$/.test(key)) { hint.style.color = "var(--red)"; hint.textContent = "槽位名不合法"; return; }
       if (!file) { hint.style.color = "var(--red)"; hint.textContent = "请选择或填写模型文件"; return; }
+      const mmFile = (mmprojs.find((f) => f.rel === mmSel.value) || {}).name || "";
+      if (mmSel.value && !mmMatches(file, mmFile || mmSel.value)) {
+        if (!confirm("这个视觉投影和模型名对不上，加载大概率会失败。\n确定还要这样配置吗？")) return;
+      }
       hint.style.color = "var(--dim)"; hint.textContent = "创建中…";
       try {
         const r = await fetch("/api/models/new", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key, label, file,
+          body: JSON.stringify({ key, label, file, mmproj: mmSel.value,
             ctx: Number(mask.querySelector("#nmCtx").value) || 32768,
             ngl: Number(mask.querySelector("#nmNgl").value) || 99 }),
         });
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
         close();
-        refresh();
-        setTimeout(() => location.reload(), 600);
+        setTimeout(() => location.reload(), 400);
       } catch (e) {
         hint.style.color = "var(--red)";
         hint.textContent = "失败：" + e.message;
       }
     };
+
+    syncKeyHint();
+    autoPickMm();
   }
+
+  document.addEventListener("click", async (e) => {
+    const del = e.target.closest("[data-del]");
+    if (!del) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const role = del.getAttribute("data-del");
+    if (!confirm("删除模型卡「" + role + "」？\n只删除配置项，不会删模型文件。")) return;
+    try {
+      const r = await fetch("/api/models/remove", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: role }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+      setTimeout(() => location.reload(), 300);
+    } catch (err) {
+      alert("删除失败：" + err.message);
+    }
+  });
 
   $("#btnNewModel").addEventListener("click", newModelCard);
 
