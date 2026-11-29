@@ -731,7 +731,7 @@
             ? "未配置模型 · 在下方「扫描」列表里选一个 gguf"
             : "原文件不在磁盘上：" + esc(String(m.file || "").split(/[\\/]/).pop()) + " · 重新选一个")
         : fmtGB(m.size) + " · ctx " + fmtNum(m.ctx) + " · ngl " + m.ngl;
-      return `<button class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty || isMissing ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}">
+      return `<button class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}">
         ${m.builtin === false ? `<span class="m-del" data-del="${esc(m.role)}" title="删除这张模型卡">×</span>` : ""}
         <div class="m-top">
           <span class="m-name">${running ? '<i class="run-dot"></i>' : ""}${esc(name)}</span>

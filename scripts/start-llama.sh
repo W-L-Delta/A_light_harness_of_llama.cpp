@@ -138,6 +138,7 @@ build_args() {
   parallel="$(gv server parallel 1)"
   ngl="$(gvr "$section" gpu n_gpu_layers 99)"
   ctx="$(gvr "$section" gpu ctx_size 32768)"
+  CTX_SIZE="$ctx"
   ctk="$(gvr "$section" gpu cache_type_k '')"
   ctv="$(gvr "$section" gpu cache_type_v '')"
   fa="$(gvr "$section" gpu flash_attn on)"
@@ -224,7 +225,7 @@ do_start() {
 
   local server; server="$(find_server)" || die "找不到 llama-server，请先运行 scripts/setup-linux.sh"
   build_args
-  say "启动：$ROLE_NAME → $(basename "$MODEL_PATH")  (ctx=$CTX, 端口 $PORT)"
+  say "启动：$ROLE_NAME → $(basename "$MODEL_PATH")  (ctx=$CTX_SIZE, 端口 $PORT)"
 
   # shellcheck disable=SC2086
   nohup "$server" "${ARGS[@]}" >"$OUT_LOG" 2>"$ERR_LOG" &
@@ -304,6 +305,7 @@ PY
 }
 
 # ------------------------------------------------------------ 入口
+CTX_SIZE=""
 ACTION="start"
 for a in "$@"; do
   case "$a" in

@@ -30,7 +30,7 @@ from pathlib import Path
 IS_WIN = os.name == "nt"   # 平台开关：Linux 分支用 bash / chromium
 
 LEVELS = {"off": 0, "read": 1, "write": 2, "full": 3}
-CREATE_NO_WINDOW = 0x08000000
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # POSIX 下传非 0 会 ValueError
 
 MAX_OUTPUT = 12000
 MAX_READ_BYTES = 400_000
