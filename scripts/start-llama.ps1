@@ -272,7 +272,8 @@ try {
     $reason  = Get-Val $conf $section 'reasoning_format' ''
     $vision  = (Get-Val $conf 'vision' 'enabled' 'false').ToLowerInvariant() -eq 'true'
     $mmprojRel = Get-Val $conf $section 'mmproj' (Get-Val $conf 'model' 'mmproj' '')
-    $mmproj  = Resolve-Rel $mmprojRel
+    # 空路径不要走 Resolve-Rel（Join-Path $Root '' 会得到仓库根目录，Test-Path 恒真）
+    $mmproj = if ($mmprojRel) { Resolve-Rel $mmprojRel } else { '' }
     $router  = (Get-Val $conf 'router' 'enabled' 'false').ToLowerInvariant() -eq 'true'
     $preset  = Resolve-Rel (Get-Val $conf 'router' 'preset' 'scripts\models.ini')
     $modelsMax = To-Int (Get-Val $conf 'router' 'models_max' '1') 1
@@ -296,8 +297,8 @@ try {
         $fa = 'on'
     }
 
-    $isQwen = ($modelRel -match 'qwen') -and ($modelRel -notmatch 'deepseek')
-    if ($vision -and $isQwen -and (Test-Path $mmproj)) {
+    # 不再按模型家族一刀切：只要配了 mmproj 且文件确实存在就允许（与面板 vision_ok 对齐）
+    if ($vision -and $mmproj -and (Test-Path -LiteralPath $mmproj -PathType Leaf)) {
         $vision = $true
     } else {
         $vision = $false

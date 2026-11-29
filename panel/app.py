@@ -54,7 +54,9 @@ BACKUP_DIR = PANEL_DIR / "backups"
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 JOB_TIMEOUT = 300          # start-llama.ps1 自身最多等 240s 就绪
-MAX_BODY = 1 << 20
+MAX_BODY = 1 << 20                 # 普通接口 1 MB
+MAX_BODY_SESSIONS = 64 << 20       # 会话接口单独放宽（图片以 data URL 存在消息里）
+BIND_HOST = "127.0.0.1"            # main() 里按 --host 覆盖
 
 # --------------------------------------------------------------------------
 # 与会话 / 目录浏览（供 web/chat.html 使用）
@@ -258,6 +260,11 @@ ROLE_ALIAS_KEY = {
     "base": "alias",
 }
 ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,32}$")
+# 这些是全局段名，不能被自建卡占用（否则新建/删除会写坏或整段删掉全局配置）
+RESERVED_SECTIONS = {
+    "server", "models", "model", "gpu", "vision", "sampling", "chat",
+    "web", "tools", "router", "extra", "global", "mmproj",
+}
 
 
 def _norm_name(t: str) -> str:
@@ -369,7 +376,7 @@ def all_roles(values: dict) -> dict:
     builtin_keys = set(ROLE_FILE_KEY) | set(ROLE_FILE_KEY.values())
     for key, rel in model_sec.items():
         k = str(key).strip().lower()
-        if not rel or k in builtin_keys or k == "mmproj" or k in roles:
+        if not rel or k in builtin_keys or k in RESERVED_SECTIONS or k in roles:
             continue
         if not ROLE_KEY_RE.match(k):
             continue
@@ -490,6 +497,36 @@ def conf_set_active(role: str) -> None:
     update_conf({"models": {"active": role}})
 
 
+_SYSTEMD_SCOPE = {"value": "", "at": 0.0}
+
+
+def systemd_scope() -> str:
+    """返回 "user" 或 "system"。
+
+    setup-linux.sh 安装的是用户级单元（systemctl --user），而早期步骤脚本装的
+    是系统级单元（需要 sudoers）。这里先探测用户级，探测不到再回落到系统级。
+    """
+    now = time.time()
+    cached = _SYSTEMD_SCOPE.get("value")
+    if cached and now - float(_SYSTEMD_SCOPE.get("at") or 0) < 60:
+        return str(cached)
+    scope = "system"
+    if not IS_WIN:
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        try:
+            done = subprocess.run(["systemctl", "--user", "is-enabled", "llama-server"],
+                                  capture_output=True, text=True, timeout=5, env=env)
+            state = (done.stdout or "").strip()
+            if state and "not-found" not in state:
+                scope = "user"
+        except Exception:  # noqa: BLE001
+            scope = "system"
+    _SYSTEMD_SCOPE["value"] = scope
+    _SYSTEMD_SCOPE["at"] = now
+    return scope
+
+
 def control_cmd(action: str, role: str = "") -> list:
     """返回「启动/停止/重启/切换」要执行的命令。
 
@@ -515,6 +552,8 @@ def control_cmd(action: str, role: str = "") -> list:
     verb = {"switch": "restart", "restart": "restart", "start": "start", "stop": "stop"}[action]
     if action == "switch" and role:
         conf_set_active(role)
+    if systemd_scope() == "user":
+        return ["systemctl", "--user", verb, "llama-server"]
     return ["sudo", "-n", "systemctl", verb, "llama-server"]
 
 
@@ -841,10 +880,11 @@ if ($i.NextRunTime -and $i.NextRunTime.Year -gt 2000) { $next = $i.NextRunTime.T
     return data
 
 def keepalive_state_linux() -> dict:
+    prefix = ["systemctl", "--user"] if systemd_scope() == "user" else ["systemctl"]
     try:
-        en = subprocess.run(["systemctl", "is-enabled", "llama-server"],
+        en = subprocess.run([*prefix, "is-enabled", "llama-server"],
                             capture_output=True, timeout=8)
-        ac = subprocess.run(["systemctl", "is-active", "llama-server"],
+        ac = subprocess.run([*prefix, "is-active", "llama-server"],
                             capture_output=True, timeout=8)
         return {
             "exists": True,
@@ -1570,7 +1610,37 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": message}, status)
 
     # ---- 路由 ----
+    def _guard(self) -> bool:
+        """所有请求的统一入口校验：Host 必须是本机回环，Origin 必须同源。
+
+        防 DNS 重绑定：恶意站点把自己的域名解析到 127.0.0.1 时，
+        浏览器发出的 Host 仍是 evil.com:8090，这里直接拒绝。
+        """
+        host = (self.headers.get("Host") or "").strip().lower()
+        port = PANEL_PORT
+        allowed_hosts = {
+            f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}",
+            "127.0.0.1", "localhost", "[::1]",
+        }
+        if BIND_HOST not in ("127.0.0.1", "localhost", "::1", ""):
+            allowed_hosts.add(f"{BIND_HOST}:{port}")
+            allowed_hosts.add(BIND_HOST)
+        if host and host not in allowed_hosts:
+            self._error("host not allowed", 403)
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}",
+                           f"http://[::1]:{port}"}
+        if BIND_HOST not in ("127.0.0.1", "localhost", "::1", ""):
+            allowed_origins.add(f"http://{BIND_HOST}:{port}")
+        if origin and origin not in allowed_origins:
+            self._error("origin not allowed", 403)
+            return False
+        return True
+
     def do_GET(self):
+        if not self._guard():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
@@ -1662,16 +1732,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(f"{type(exc).__name__}: {exc}", 500)
 
     def do_POST(self):
+        if not self._guard():
+            return
         path = urllib.parse.urlparse(self.path).path
-        origin = self.headers.get("Origin")
-        allowed = {f"http://127.0.0.1:{PANEL_PORT}", f"http://localhost:{PANEL_PORT}"}
-        if origin and origin not in allowed:
-            return self._error("origin not allowed", 403)
 
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
-                return self._error("body too large", 413)
+            limit = MAX_BODY_SESSIONS if path == "/api/sessions" else MAX_BODY
+            if length > limit:
+                # 必须把 body 读完，否则同一条 keep-alive 连接上的后续请求会错位
+                remaining = length
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                return self._error(f"body too large（上限 {limit // 1024} KB）", 413)
             payload = json.loads(self.rfile.read(length) or b"{}") if length else {}
         except Exception:  # noqa: BLE001
             return self._error("invalid json", 400)
@@ -1679,7 +1755,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/open-app":
                 if not IS_WIN:
-                    url = f"http://127.0.0.1:{PORT}/chat"
+                    url = f"http://127.0.0.1:{PANEL_PORT}/chat"
                     try:
                         subprocess.Popen(["xdg-open", url], close_fds=True)
                     except Exception as exc:  # noqa: BLE001
@@ -1733,6 +1809,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(f"没有这个槽位：{key}", 400)
                 if roles[key].get("builtin"):
                     return self._error("内置槽位不能删除（可以把模型文件换掉）", 400)
+                if key in RESERVED_SECTIONS:
+                    return self._error("保留段名不能删除", 400)
                 try:
                     conf_delete({"model": [key], "server": ["alias_" + key]}, [key])
                 except Exception as exc:  # noqa: BLE001
@@ -1754,6 +1832,8 @@ class Handler(BaseHTTPRequestHandler):
                         f"槽位名不合法：\"{key}\"。只能用 a-z、0-9、下划线，2-32 字符"
                         f"（不要大写、空格、点、横线）。建议改用：{suggestion}", 400)
                 values = parse_conf()
+                if key in RESERVED_SECTIONS:
+                    return self._error(f"「{key}」是保留段名，不能当槽位名", 400)
                 if key in all_roles(values):
                     return self._error(f"槽位已存在：{key}", 400)
                 mm_rel_in = str(payload.get("mmproj") or "").strip()
@@ -1806,14 +1886,15 @@ class Handler(BaseHTTPRequestHandler):
                         return self._error("文件不存在或不是 .gguf：" + rel, 400)
                     if "mmproj" in target.name.lower() or "projector" in target.name.lower():
                         return self._error("这是视觉投影文件，不能当主模型", 400)
-                    updates["model"] = {_ri.get("file_key", role): rel.replace("/", "\\")}
+                    updates["model"] = {_ri.get("file_key", role):
+                                        rel.replace("/", os.sep).replace("\\", os.sep)}
                 if mm_rel:
                     mm_target = resolve_path(mm_rel)
                     if not mm_target.exists():
                         return self._error("投影文件不存在：" + mm_rel, 400)
                     section = "gpu" if role == "base" else role
                     updates[section] = dict(updates.get(section) or {})
-                    updates[section]["mmproj"] = mm_rel.replace("/", "\\")
+                    updates[section]["mmproj"] = mm_rel.replace("/", os.sep).replace("\\", os.sep)
                 backup_conf()
                 update_conf(updates)
                 log(f"model assigned: {role} <- {rel}")
@@ -1869,11 +1950,16 @@ class Handler(BaseHTTPRequestHandler):
                 updates = {"web": {}}
                 if "enabled" in payload:
                     updates["web"]["enabled"] = "true" if payload.get("enabled") else "false"
+                bool_keys = {"block_private", "site_api", "search_fallback", "jina",
+                             "use_system_proxy"}
                 for key in ("engine", "max_results", "max_chars", "timeout", "block_private",
-                            "render", "render_timeout", "render_max_kb", "site_api", "search_fallback"):
+                            "render", "render_timeout", "render_max_kb", "site_api",
+                            "search_fallback", "jina", "jina_base", "use_system_proxy",
+                            "engine_fail_limit", "engine_cooldown", "fallback",
+                            "fetch_pages", "scan_pages"):
                     if key in payload:
                         val = payload[key]
-                        if key in ("block_private", "site_api", "search_fallback"):
+                        if key in bool_keys:
                             val = "true" if val else "false"
                         updates["web"][key] = str(val)
                 if updates["web"]:
@@ -1983,6 +2069,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ctx_size": str(ctx),
                 "cache_type_k": ctk,
                 "cache_type_v": ctv,
+                "flash_attn": "on" if fa else "off",
             },
             "server": {"threads": str(threads), "parallel": str(parallel)},
             "vision": {"enabled": "true" if vision else "false"},
@@ -1993,10 +2080,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             pass
         _ri = all_roles(values).get(role) or {}
-        model_rel = cfg_get(values, "model", _ri.get("file_key", ""), "").lower()
-        if not ("qwen" in model_rel and "deepseek" not in model_rel):
-            # 非 Qwen 家族没有对应的视觉投影，强制关闭
+        _info = build_models(values).get(role) or {}
+        if not _info.get("vision_ok"):
+            # 投影缺失或与模型名不匹配时不能开视觉，否则 llama-server 起不来
             updates["vision"]["enabled"] = "false"
+            log(f"vision disabled for {role}: {_info.get('vision_reason') or '不可用'}")
 
         sampling = {}
         for key in SAMPLING_KEYS:
@@ -2112,7 +2200,9 @@ def main():
     parser.add_argument("--open", action="store_true", help="启动后自动打开浏览器；已在运行则只打开浏览器")
     args = parser.parse_args()
 
+    global BIND_HOST, PANEL_PORT
     PANEL_PORT = args.port
+    BIND_HOST = args.host
     url = f"http://{args.host}:{PANEL_PORT}"
 
     if not CONF.exists():

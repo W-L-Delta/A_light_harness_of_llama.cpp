@@ -475,7 +475,9 @@ function syncSkinCfg() {
   }
 
   function md(s, opts) {
-    let h = esc(s || "");
+    // 统一换行：CRLF 和单独的 CR 都归一成 LF，
+    // 否则块级正则（如标题的 (.*)$）不命中，而段落循环又不消费该行 → 死循环
+    let h = esc(String(s || "").replace(/\r\n?/g, "\n"));
     const store = [];
     const stash = (html) => { store.push(html); return "\u0000" + (store.length - 1) + "\u0000"; };
 
@@ -560,6 +562,12 @@ function syncSkinCfg() {
       const buf = [];
       while (i < lines.length && lines[i].trim() && !isBlock(lines[i]) && !/^\u0000\d+\u0000$/.test(lines[i].trim())) {
         buf.push(lines[i]); i++;
+      }
+      if (!buf.length) {
+        // 保险：任何分支谓词与 isBlock 不一致时，至少消费一行，绝不空转
+        out.push("<p>" + inline(line) + "</p>");
+        i++;
+        continue;
       }
       out.push("<p>" + inline(buf.join("<br>")) + "</p>");
     }
@@ -1549,13 +1557,32 @@ function syncSkinCfg() {
     return /\.(png|jpe?g|webp|gif|bmp)$/i.test(t) ? t : "";
   }
 
+  // 面板代读回来的 data URL 可能很大（上限 12MB），先缩到长边 1600 / JPEG 0.82，
+  // 否则整个会话 JSON 会超过服务端 body 上限、保存直接失败
+  async function shrinkDataUrl(url, maxSide = 1600, quality = 0.82) {
+    try {
+      if (!url || url.length < 200 * 1024) return url;
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      if (scale >= 1 && url.length < 400 * 1024) return url;
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(img.width * scale));
+      cv.height = Math.max(1, Math.round(img.height * scale));
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      const out = cv.toDataURL("image/jpeg", quality);
+      return out.length < url.length ? out : url;
+    } catch (e) { return url; }
+  }
+
   // 浏览器读不了 file://，交给面板代读成 data URL
   async function attachFromPath(path) {
     try {
       const r = await fetch("/api/fs/attach?path=" + encodeURIComponent(path));
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
-      pendingAtts.push({ kind: "image", url: j.url, name: j.name });
+      const shrunk = await shrinkDataUrl(j.url);
+      pendingAtts.push({ kind: "image", url: shrunk, name: j.name });
       renderAttach();
       toast("已附加图片：" + j.name);
     } catch (err) {
@@ -1569,7 +1596,7 @@ function syncSkinCfg() {
     for (const f of list) {
       if ((f.type || "").startsWith("image/")) {
         const url = await downscale(f);
-        if (url) pendingAtts.push({ kind: "image", url, name: f.name });
+        if (url) pendingAtts.push({ kind: "image", url: await shrinkDataUrl(url), name: f.name });
         continue;
       }
       const isText = (f.type || "").startsWith("text/") || TEXT_EXT.test(f.name || "");
