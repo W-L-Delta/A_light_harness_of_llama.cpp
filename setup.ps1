@@ -42,6 +42,33 @@ if (-not (Test-Path (Join-Path $Root 'panel\app.py'))) {
 
 function Say($msg, $color = 'Gray') { Write-Host $msg -ForegroundColor $color }
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n] $msg" -ForegroundColor Cyan }
+$HashPin = Join-Path $Root 'scripts\llama-bin-hashes.txt'
+
+function Get-PinnedHash([string]$Name) {
+    if (-not (Test-Path -LiteralPath $HashPin)) { return '' }
+    foreach ($line in Get-Content -LiteralPath $HashPin -Encoding UTF8) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith('#')) { continue }
+        $parts = $t -split '\s+'
+        if ($parts.Count -ge 2 -and $parts[0] -eq $Name) { return $parts[1].ToLowerInvariant() }
+    }
+    return ''
+}
+
+function Verify-Package([string]$Path, [string]$Name) {
+    if (-not (Test-Path -LiteralPath $Path)) { throw "待校验的文件不存在：$Path" }
+    $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $pin = Get-PinnedHash $Name
+    if ($pin) {
+        if ($actual -ne $pin) { throw "SHA-256 与仓库白名单不一致（白名单 $pin，实际 $actual）：$Name" }
+        Ok "SHA-256 校验通过（$Name）"
+        return
+    }
+    Warn "白名单里没有 $Name，无法校验完整性"
+    Warn "  实际 sha256: $actual"
+    Warn "  确认可信后把这一行加进 scripts\llama-bin-hashes.txt：$Name $actual"
+}
+
 function Ok($msg) { Write-Host "    OK  $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "    !!  $msg" -ForegroundColor Yellow }
 function Die($msg) { Write-Host "    XX  $msg" -ForegroundColor Red; exit 1 }
@@ -128,14 +155,16 @@ if (Test-Path $serverExe) {
         Invoke-WithMirror -Url $pkg.browser_download_url -OutFile $tmp -Label $pkg.name | Out-Null
         if (-not $DryRun) {
             Say "    解压…"
-            Expand-Archive -Path $tmp -DestinationPath $binDir -Force
+            Verify-Package $tmp (Split-Path $tmp -Leaf)
+Expand-Archive -Path $tmp -DestinationPath $binDir -Force
             Remove-Item $tmp -Force
         }
         if ($cudart) {
             $tmp2 = Join-Path $env:TEMP $cudart.name
             Invoke-WithMirror -Url $cudart.browser_download_url -OutFile $tmp2 -Label $cudart.name | Out-Null
             if (-not $DryRun) {
-                Expand-Archive -Path $tmp2 -DestinationPath $binDir -Force
+                Verify-Package $tmp2 (Split-Path $tmp2 -Leaf)
+Expand-Archive -Path $tmp2 -DestinationPath $binDir -Force
                 Remove-Item $tmp2 -Force
             }
         }

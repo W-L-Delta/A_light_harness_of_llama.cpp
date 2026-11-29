@@ -90,13 +90,15 @@ else
       *)      PAT='-bin-ubuntu-x64\.tar\.gz$' ;;
     esac
 
-    read -r TAG URL < <(python3 - "$JSON" "$PAT" <<'PY'
+    read -r TAG URL DIGEST < <(python3 - "$JSON" "$PAT" <<'PY'
 import json, re, sys
 data = json.loads(sys.argv[1]); pat = sys.argv[2]
 for rel in data:
     for a in rel.get("assets", []):
         if re.search(pat, a["name"]):
-            print(rel["tag_name"], a["browser_download_url"]); raise SystemExit
+            digest = (a.get("digest") or "").split(":", 1)[-1]
+            print(rel["tag_name"], a["browser_download_url"], digest or "-")
+            raise SystemExit
 raise SystemExit(0)
 PY
 )
@@ -114,7 +116,39 @@ PY
       done
       return 1
     }
+    # 校验下载到的包：优先用 GitHub API 的 digest，其次用仓库里的 pin 表
+    HASH_PIN="$SCRIPT_DIR/llama-bin-hashes.txt"
+    verify() {
+      local file="$1" name expected actual pin
+      actual="$(sha256sum "$file" | awk '{print $1}')"
+      expected=""
+      # 参数 2：API digest（没有就是 "-"）
+      [ "${2:--}" != "-" ] && expected="$2"
+      # pin 表里同名的行（作为交叉校验/离线兜底）
+      if [ -f "$HASH_PIN" ]; then
+        pin="$(awk -v n="$name" '$1 == n { print $2; exit }' "$HASH_PIN")"
+        [ -n "$pin" ] || pin=""
+      else
+        pin=""
+      fi
+      if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
+        die "SHA-256 不匹配（API 声明 $expected，实际 $actual）：$name —— 下载可能被篡改，已中止"
+      fi
+      if [ -n "$pin" ] && [ "$actual" != "$pin" ]; then
+        die "SHA-256 与仓库白名单不一致（白名单 $pin，实际 $actual）：$name"
+      fi
+      if [ -n "$expected" ] || [ -n "$pin" ]; then
+        ok "SHA-256 校验通过（$name）"
+      else
+        warn "白名单里没有 $name，无法校验完整性"
+        warn "  实际 sha256: $actual"
+        warn "  确认可信后把这一行加进 scripts/llama-bin-hashes.txt："
+        warn "  $name   $actual"
+      fi
+    }
+
     fetch "$URL" "$TMP/llama.tar.gz" || die "下载失败"
+    verify "$TMP/llama.tar.gz" "$(basename "$URL")" "${DIGEST:--}"
     say "    解压…"
     tar -xzf "$TMP/llama.tar.gz" -C "$BIN_DIR" --strip-components=1 2>/dev/null \
       || tar -xzf "$TMP/llama.tar.gz" -C "$BIN_DIR"
@@ -130,7 +164,9 @@ for rel in json.loads(sys.argv[1]):
 PY
 )"
       if [ -n "$CU_URL" ]; then
-        fetch "$CU_URL" "$TMP/cudart.tar.gz" && tar -xzf "$TMP/cudart.tar.gz" -C "$BIN_DIR"
+        fetch "$CU_URL" "$TMP/cudart.tar.gz" \
+          && verify "$TMP/cudart.tar.gz" "$(basename "$CU_URL")" "-" \
+          && tar -xzf "$TMP/cudart.tar.gz" -C "$BIN_DIR"
       fi
     fi
 

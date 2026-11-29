@@ -11,6 +11,15 @@
 #
 #  用系统级服务（User=你），不依赖是否登录图形界面。
 # ============================================================
+# 与 scripts/setup-linux.sh 的「用户级单元」二选一：已装用户单元时直接中止，
+# 除非显式 FORCE=1（从用户单元迁回系统单元的场景）。
+if [ "${FORCE:-0}" != "1" ] && systemctl --user is-enabled llama-server >/dev/null 2>&1; then
+  printf '检测到用户级单元 llama-server.service（systemctl --user）\n' >&2
+  printf '两套单元会同时抢 8080，脚本已中止。\n' >&2
+  printf '要改用系统级单元：先 systemctl --user disable --now llama-server，再 FORCE=1 重跑。\n' >&2
+  exit 1
+fi
+
 set -u
 DEST="$HOME/llama-ui"
 LLAMA_BIN="$HOME/llama.cpp/llama-b12681"
