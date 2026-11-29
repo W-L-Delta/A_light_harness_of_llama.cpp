@@ -132,6 +132,9 @@
   .model:hover { transform: translateY(-1px); border-color: #3a4a61; }
   .model.selected { border-color: var(--accent); background: linear-gradient(180deg, rgba(69,214,176,.10), rgba(69,214,176,.02)); box-shadow: 0 0 0 1px rgba(69,214,176,.25); }
   .model.missing { opacity: .5; }
+  .model.empty-slot{border-style:dashed;opacity:.9;background:transparent}
+  .model.empty-slot .m-name{color:var(--dim);font-weight:500}
+  .model.empty-slot .m-slot{font-size:10.5px;color:var(--dim2);border:1px solid var(--line2);border-radius:4px;padding:1px 5px}
   .m-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .m-name { font-weight: 650; font-size: 13.5px; }
   .m-badge {
@@ -708,14 +711,23 @@
     );
     box.innerHTML = Object.values(d.models).map((m) => {
       const running = routerLoaded.has(m.alias) || (d.loaded && d.loaded.id === m.alias);
-      return `<button class="model ${m.role === state.selected ? "selected" : ""} ${m.exists ? "" : "missing"}" data-role="${esc(m.role)}">
+      // 没配置、或配了但文件不在磁盘上，都当作「空卡槽」展示，
+      // 免得新用户看到一堆「文件不存在」的红字像报错
+      const isEmpty = !!m.empty || !m.exists;
+      const name = isEmpty ? "空卡槽" : m.label;
+      const meta = isEmpty
+        ? (m.empty
+            ? "未配置模型 · 在下方「扫描」列表里选一个 gguf"
+            : "原文件不在磁盘上：" + esc(String(m.file || "").split(/[\\/]/).pop()) + " · 重新选一个")
+        : fmtGB(m.size) + " · ctx " + fmtNum(m.ctx) + " · ngl " + m.ngl;
+      return `<button class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty || isMissing ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}">
         ${m.builtin === false ? `<span class="m-del" data-del="${esc(m.role)}" title="删除这张模型卡">×</span>` : ""}
         <div class="m-top">
-          <span class="m-name">${running ? '<i class="run-dot"></i>' : ""}${esc(m.label)}</span>
-          <span class="m-badge">${esc(quantOf(m.file))}</span>
+          <span class="m-name">${running ? '<i class="run-dot"></i>' : ""}${esc(name)}</span>
+          ${isEmpty ? `<span class="m-slot">${esc(m.role)}</span>` : `<span class="m-badge">${esc(quantOf(m.file))}</span>`}
         </div>
-        <div class="m-meta">${running ? '<span class="m-run-txt">运行中</span> · ' : ""}${fmtGB(m.size)} · ctx ${fmtNum(m.ctx)} · ngl ${m.ngl}</div>
-        <div class="m-alias"><code>${esc(m.alias)}</code><span class="m-copy" data-copy="${esc(m.alias)}">复制</span></div>
+        <div class="m-meta">${running ? '<span class="m-run-txt">运行中</span> · ' : ""}${meta}</div>
+        ${isEmpty ? "" : `<div class="m-alias"><code>${esc(m.alias)}</code><span class="m-copy" data-copy="${esc(m.alias)}">复制</span></div>`}
       </button>`;
     }).join("");
   }
