@@ -1143,6 +1143,11 @@ def web_cfg(values: dict) -> dict:
         "render_max_kb": as_int(cfg_get(values, "web", "render_max_kb", "4096"), 4096),
         "site_api": cfg_get(values, "web", "site_api", "true").strip().lower() in ("true", "1", "yes", "on"),
         "search_fallback": cfg_get(values, "web", "search_fallback", "true").strip().lower() in ("true", "1", "yes", "on"),
+        "use_system_proxy": cfg_get(values, "web", "use_system_proxy", "false").strip().lower() in ("true", "1", "yes", "on"),
+        "engine_fail_limit": as_int(cfg_get(values, "web", "engine_fail_limit", "2"), 2),
+        "engine_cooldown": as_int(cfg_get(values, "web", "engine_cooldown", "300"), 300),
+        "jina": cfg_get(values, "web", "jina", "true").strip().lower() in ("true", "1", "yes", "on"),
+        "jina_base": cfg_get(values, "web", "jina_base", "https://r.jina.ai/"),
     }
 
 
@@ -1345,7 +1350,7 @@ def build_state() -> dict:
         "conf": str(CONF),
         "chat": chat_cfg(values),
         "router": router_cfg(values),
-        "web": web_cfg(values),
+        "web": {**web_cfg(values), "engines": local_tools.engine_status()},
 
         "server": {
             "host": cfg_get(values, "server", "host", "127.0.0.1"),

@@ -476,6 +476,17 @@
             <label class="switch"><input type="checkbox" id="webFallbackSearch"><span class="track"></span><span class="lbl" id="webFallbackSearchLbl">搜索兜底</span></label>
             <span class="hint">前面都失败时用搜索摘要顶上（会标注不完整）</span>
           </div>
+          <div class="ctl">
+            <label class="switch"><input type="checkbox" id="webJina"><span class="track"></span><span class="lbl" id="webJinaLbl">Jina 兜底</span></label>
+            <span class="hint">直连失败时用 r.jina.ai 转正文（JS 重页面 / PDF）</span>
+          </div>
+          <div class="ctl">
+            <label class="switch"><input type="checkbox" id="webProxy"><span class="track"></span><span class="lbl" id="webProxyLbl">系统代理</span></label>
+            <span class="hint">走 Clash / 加速器；关掉则强制直连</span>
+          </div>
+          <div class="ctl">
+            <span class="hint" id="webEngines" style="min-width:0">引擎：—</span>
+          </div>
         </div>
       </div>
 
@@ -811,6 +822,14 @@
     $("#webSiteApiLbl").textContent = web.site_api ? "站点接口" : "站点接口关";
     $("#webFallbackSearch").checked = !!web.search_fallback;
     $("#webFallbackSearchLbl").textContent = web.search_fallback ? "搜索兜底" : "搜索兜底关";
+    const wj = $("#webJina"); if (wj) { wj.checked = web.jina !== false; $("#webJinaLbl").textContent = wj.checked ? "Jina 兜底" : "Jina 兜底关"; }
+    const wp = $("#webProxy"); if (wp) { wp.checked = !!web.use_system_proxy; $("#webProxyLbl").textContent = wp.checked ? "系统代理" : "直连"; }
+    const we = $("#webEngines");
+    if (we) {
+      const st = web.engines || {};
+      const parts = Object.keys(st).map((k) => k + (st[k].cooling ? "（熔断 " + st[k].left + "s）" : ""));
+      we.textContent = "引擎：" + (parts.length ? parts.join(" · ") : "—");
+    }
     $("#webLbl").textContent = web.enabled ? "开启" : "关闭";
     $("#webHint").textContent = web.enabled
       ? "搜索 " + (web.engine || "bing") + " · 单页 " + (web.max_chars || 8000) + " 字符 · 内网访问已拦截"
@@ -981,6 +1000,16 @@
   $("#webFallbackSearch").addEventListener("change", (e) => {
     const on = e.target.checked;
     saveWeb({ search_fallback: on }, () => { e.target.checked = !on; });
+  });
+  $("#webJina").addEventListener("change", (e) => {
+    const on = e.target.checked;
+    $("#webJinaLbl").textContent = on ? "Jina 兜底" : "Jina 兜底关";
+    saveWeb({ jina: on }, () => { e.target.checked = !on; });
+  });
+  $("#webProxy").addEventListener("change", (e) => {
+    const on = e.target.checked;
+    $("#webProxyLbl").textContent = on ? "系统代理" : "直连";
+    saveWeb({ use_system_proxy: on }, () => { e.target.checked = !on; });
   });
 
   $("#webEnabled").addEventListener("change", async (e) => {
