@@ -705,13 +705,13 @@
         : "";
       return `<div class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}" role="button" tabindex="0">
         ${m.builtin === false ? `<span class="m-del" data-del="${esc(m.role)}" title="删除这张模型卡">×</span>` : ""}
-        ${box}
         <div class="m-top">
           <span class="m-name">${(running || resident) ? '<i class="run-dot"></i>' : ""}${esc(name)}</span>
           ${isEmpty ? `<span class="m-slot">${esc(m.role)}</span>` : `<span class="m-badge">${esc(quantOf(m.file))}</span>`}
         </div>
         <div class="m-meta">${running ? '<span class="m-run-txt">运行中</span> · ' : (resident ? '<span class="m-run-txt">常驻中</span> · ' : "")}${meta}${instMeta}</div>
         ${isEmpty ? "" : `<div class="m-alias"><code>${esc(m.alias)}</code><span class="m-copy" data-copy="${esc(m.alias)}">复制</span></div>`}
+        ${box ? `<div class="m-poolrow">${box}</div>` : ""}
       </div>`;
     }).join("");
   }
@@ -972,6 +972,24 @@
     $("#footConf").textContent = d.conf;
 
     const loaded = d.loaded;
+    // 状态卡：单模型显示当前模型；多模型常驻显示实例概况
+    const poolNow = d.pool || {};
+    if (poolNow.enabled) {
+      const list = Object.values(poolNow.instances || {});
+      const on = list.filter((x) => x.running);
+      $("#loadedName").textContent = "多模型常驻";
+      $("#loadedAlias").textContent = on.length + "/" + list.length + " 个实例运行中";
+      $("#loadedAlias").title = list.map((x) => (x.running ? "● " : "○ ") + x.label + " :" + x.port).join("\n");
+    } else {
+      const key = loaded
+        ? Object.keys(d.models || {}).find((k) => (d.models[k] || {}).alias === loaded.id)
+        : "";
+      $("#loadedName").textContent = loaded
+        ? ((key && d.models[key].label) || loaded.id)
+        : (d.running ? "加载中…" : "未运行");
+      $("#loadedAlias").textContent = loaded ? loaded.id : "—";
+      $("#loadedAlias").title = "";
+    }
     $("#fCtx").textContent = loaded && loaded.n_ctx ? fmtNum(loaded.n_ctx) : "—";
     $("#fQuant").textContent = loaded ? `${loaded.ftype || "?"} / ${loaded.n_params ? (loaded.n_params / 1e9).toFixed(2) + "B" : "?"}` : "—";
     $("#fPid").textContent = d.pid || "—";
