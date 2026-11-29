@@ -276,9 +276,6 @@ try {
     $mmprojRel = Get-Val $conf $section 'mmproj' (Get-Val $conf 'model' 'mmproj' '')
     # 空路径不要走 Resolve-Rel（Join-Path $Root '' 会得到仓库根目录，Test-Path 恒真）
     $mmproj = if ($mmprojRel) { Resolve-Rel $mmprojRel } else { '' }
-    $router  = (Get-Val $conf 'router' 'enabled' 'false').ToLowerInvariant() -eq 'true'
-    $preset  = Resolve-Rel (Get-Val $conf 'router' 'preset' 'scripts\models.ini')
-    $modelsMax = To-Int (Get-Val $conf 'router' 'models_max' '1') 1
     $extra   = Get-Val $conf 'extra' 'args' ''
     $extraRole = Get-Val $conf $section 'extra_args' ''
 
@@ -307,32 +304,22 @@ try {
     }
 
     $argList = New-Object 'System.Collections.Generic.List[string]'
-    if ($router) {
-        $argList.Add('--models-preset'); $argList.Add($preset)
-        $argList.Add('--models-max');    $argList.Add("$modelsMax")
-        $argList.Add('--host');          $argList.Add($host_)
-        $argList.Add('--port');          $argList.Add("$port")
-        $argList.Add('--ctx-size');      $argList.Add("$ctx")
-        $argList.Add('--n-gpu-layers');  $argList.Add("$ngl")
-        $argList.Add('--threads');       $argList.Add("$threads")
-    } else {
-        $argList.Add('--model');         $argList.Add($modelPath)
-        $argList.Add('--alias');         $argList.Add($alias)
-        $argList.Add('--host');          $argList.Add($host_)
-        $argList.Add('--port');          $argList.Add("$port")
-        $argList.Add('--ctx-size');      $argList.Add("$ctx")
-        $argList.Add('--n-gpu-layers');  $argList.Add("$ngl")
-        $argList.Add('--threads');       $argList.Add("$threads")
-        $argList.Add('--parallel');      $argList.Add("$parallel")
-        if ($fa -in @('on', 'off', 'auto')) { $argList.Add('-fa'); $argList.Add($fa) }
-        $argList.Add('--cache-type-k');  $argList.Add($ctk)
-        $argList.Add('--cache-type-v');  $argList.Add($ctv)
-        if ($reason) { $argList.Add('--reasoning-format'); $argList.Add($reason) }
+    $argList.Add('--model');         $argList.Add($modelPath)
+    $argList.Add('--alias');         $argList.Add($alias)
+    $argList.Add('--host');          $argList.Add($host_)
+    $argList.Add('--port');          $argList.Add("$port")
+    $argList.Add('--ctx-size');      $argList.Add("$ctx")
+    $argList.Add('--n-gpu-layers');  $argList.Add("$ngl")
+    $argList.Add('--threads');       $argList.Add("$threads")
+    $argList.Add('--parallel');      $argList.Add("$parallel")
+    if ($fa -in @('on', 'off', 'auto')) { $argList.Add('-fa'); $argList.Add($fa) }
+    $argList.Add('--cache-type-k');  $argList.Add($ctk)
+    $argList.Add('--cache-type-v');  $argList.Add($ctv)
+    if ($reason) { $argList.Add('--reasoning-format'); $argList.Add($reason) }
     # 工具调用依赖 chat template，默认开启 --jinja（[server] jinja = false 可关）
     $jinja = (Get-Val $conf 'server' 'jinja' 'true').ToLowerInvariant()
     if ($jinja -in @('true', '1', 'yes', 'on')) { $argList.Add('--jinja') }
-        if ($vision) { $argList.Add('--mmproj'); $argList.Add($mmproj) }
-    }
+    if ($vision) { $argList.Add('--mmproj'); $argList.Add($mmproj) }
     # ---- 采样参数：[sampling] 段，值为空则跳过（保持 llama.cpp 默认）----
     $samplingFlags = @(
         @{ key = 'temp';              flag = '--temp' },

@@ -319,10 +319,6 @@
   </div>
 </header>
 
-<div class="banner hidden" id="routerBanner">
-  当前运行在 <b>多模型（router）</b>：模型由 <code>scripts\models.ini</code> 管理，请求按模型名路由，未载入的会在首次使用时自动加载。
-      在下方「多模型」里勾选要与不要的模型；单个模型的 ctx / ngl 仍可在这里改（写入 conf，重启后进入 preset）。
-</div>
 <div class="banner hidden" id="confBanner"></div>
 
 <main>
@@ -342,46 +338,6 @@
     <div id="scanBox" style="display:none;margin-top:10px"></div>
   </section>
 
-  <!-- 多模型 -->
-  <section class="card" id="routerCard">
-    <div class="card-head">
-      <h2>多模型</h2>
-      <span class="hint">router 模式 · 多个模型共用一个端口，按需加载</span>
-    </div>
-    <div class="params">
-      <div class="field">
-        <label><b>启用</b><span class="k">[router] enabled</span></label>
-        <div class="ctl">
-          <label class="switch"><input type="checkbox" id="routerOn"><span class="track"></span><span class="lbl" id="routerLbl">关闭</span></label>
-          <span class="hint">同时挂多个模型，按需加载，共用一个端口</span>
-        </div>
-      </div>
-      <div class="field">
-        <label><b>驻留上限</b><span class="k">models_max</span></label>
-        <div class="ctl">
-          <input type="number" id="routerMax" min="1" max="8" step="1" style="width:70px">
-          <span class="hint">个模型同时驻留（超出会按最近使用淘汰）</span>
-        </div>
-      </div>
-      <div class="field" style="align-items:flex-start">
-        <label><b>参与模型</b><span class="k">写入 preset</span></label>
-        <div class="ctl" id="routerRoles" style="flex-wrap:wrap"></div>
-      </div>
-      <div class="field" style="align-items:flex-start">
-        <label><b>载入状态</b><span class="k">按需加载</span></label>
-        <div class="ctl" id="routerLive" style="flex-wrap:wrap;gap:8px">
-          <span class="hint">—</span>
-        </div>
-      </div>
-      <div class="field">
-        <label><b>应用</b><span class="k">重启生效</span></label>
-        <div class="ctl">
-          <button class="btn" id="routerSave" type="button">保存并重启为多模型</button>
-          <span class="hint" id="routerHint">—</span>
-        </div>
-      </div>
-    </div>
-  </section>
 
   <!-- 参数 -->
   <section class="card" id="paramsCard">
@@ -515,7 +471,7 @@
         <label><b>显示名</b><span class="k">对话里显示的名字</span></label>
         <div class="ctl">
           <input id="sModelName" maxlength="40" placeholder="留空则用模型 id，例如：小南" style="width:240px">
-          <span class="hint" id="nameHint">改完自动保存；对话程序的头像、模型列表、多模型提示都会用它</span>
+          <span class="hint" id="nameHint">改完自动保存；对话程序的头像、模型列表、模型列表都会用它</span>
         </div>
       </div>
 
@@ -717,12 +673,8 @@
       box.innerHTML = `<p style="grid-column:1/-1;color:#8a97a8;font-size:12px;margin:0">models 目录里没有可用的 .gguf 模型，放入文件后刷新即可。</p>`;
       return;
     }
-    const routerLoaded = new Set(
-      (d.loaded && d.loaded.router ? (d.loaded.models || []) : [])
-        .filter((x) => x.status === "loaded").map((x) => x.id)
-    );
     box.innerHTML = Object.values(d.models).map((m) => {
-      const running = routerLoaded.has(m.alias) || (d.loaded && d.loaded.id === m.alias);
+      const running = (d.loaded && d.loaded.id === m.alias);
       // 没配置、或配了但文件不在磁盘上，都当作「空卡槽」展示，
       // 免得新用户看到一堆「文件不存在」的红字像报错
       const isEmpty = !!m.empty || !m.exists;
@@ -784,38 +736,6 @@
     $("#sumThreshold").value = Math.round((chat.sum_threshold || 0.5) * 100);
     $("#sumKeep").value = chat.sum_keep || 4;
 
-    const rt = d.router || {};
-    $("#routerOn").checked = !!rt.enabled;
-    $("#routerLbl").textContent = rt.enabled ? "开启" : "关闭";
-    $("#routerMax").value = rt.models_max || 2;
-    if (typeof syncRouterBtn === "function") syncRouterBtn();
-    {
-      const sel = new Set(rt.roles || []);
-      const box = $("#routerRoles");
-      box.innerHTML = "";
-      Object.keys(d.models || {}).forEach((role) => {
-        const mm = d.models[role];
-        if (!mm || !mm.alias) return;
-        const id = "rt_" + role;
-        const lab = document.createElement("label");
-        lab.className = "ctl";
-        lab.style.gap = "5px";
-        lab.style.marginRight = "14px";
-        lab.innerHTML = '<input type="checkbox" id="' + id + '" style="width:auto"' + (sel.has(role) ? " checked" : "")
-          + '><span class="hint">' + esc(mm.display_name || mm.alias) + "</span>";
-        box.appendChild(lab);
-      });
-    }
-    const cardHint = $("#cardHint");
-    if (cardHint) {
-      cardHint.textContent = rt.enabled
-        ? ("多模型：" + (rt.roles || []).length + " 个预设，最多 " + (rt.models_max || 2) + " 个同时驻留")
-        : "同一时刻只能常驻一个模型";
-    }
-    renderRouterLive(d);
-    $("#routerHint").textContent = rt.enabled
-      ? ("已启用：" + (rt.roles || []).join("、") + "，上限 " + (rt.models_max || 2))
-      : "8 GB 显存要同时挂两个模型，需要把各自的 ngl / 上下文调低";
     const web = d.web || {};
     $("#webEnabled").checked = !!web.enabled;
     $("#webRender").value = web.render || "auto";
@@ -952,46 +872,6 @@
       if (revertEl) revertEl();
     }
   }
-  function syncRouterBtn() {
-    const on = $("#routerOn").checked;
-    $("#routerLbl").textContent = on ? "开启" : "关闭";
-    $("#routerSave").textContent = on ? "保存并重启为多模型" : "保存并重启为单模型";
-  }
-  $("#routerOn").addEventListener("change", syncRouterBtn);
-  $("#routerSave").addEventListener("click", async () => {
-    const roles = [];
-    Object.keys(state.data.models || {}).forEach((role) => {
-      const box = document.getElementById("rt_" + role);
-      if (box && box.checked) roles.push(role);
-    });
-    if (!roles.length) { alert("至少选一个模型"); return; }
-    const btn = $("#routerSave");
-    btn.disabled = true;
-    $("#routerHint").style.color = "var(--amber)";
-    $("#routerHint").textContent = "写入配置并重启…";
-    try {
-      const r = await fetch("/api/router", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: $("#routerOn").checked, models_max: Number($("#routerMax").value) || 2, roles }),
-      });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
-      state.data.router = j;
-      // 开、关都要重启，否则运行中的服务不会切换模式
-      const rr = await fetch("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      if (!rr.ok) throw new Error("重启失败 HTTP " + rr.status);
-      $("#routerHint").style.color = "";
-      $("#routerHint").textContent = j.enabled
-        ? "已切换为多模型模式，正在重启（首次请求会按需加载）"
-        : "已关闭多模型，正在重启为单模型（按 [model] + 活跃模型启动）";
-      setTimeout(() => location.reload(), 2600);
-    } catch (e) {
-      $("#routerHint").style.color = "var(--red)";
-      $("#routerHint").textContent = "失败：" + e.message;
-    } finally {
-      btn.disabled = false;
-    }
-  });
 
   $("#webRender").addEventListener("change", (e) => saveWeb({ render: e.target.value }));
   $("#webSiteApi").addEventListener("change", (e) => {
@@ -1059,17 +939,6 @@
     $("#footConf").textContent = d.conf;
 
     const loaded = d.loaded;
-    if (loaded && loaded.router) {
-      const ms = loaded.models || [];
-      const on = ms.filter((x) => x.status === "loaded").length;
-      $("#loadedName").textContent = "多模型（router）";
-      $("#loadedAlias").textContent = on + "/" + ms.length + " 个已载入 · 上限 " + ((d.router || {}).models_max || "?");
-      const list = ms.map((x) => (x.status === "loaded" ? "● " : "○ ") + x.id).join("\n");
-      $("#loadedAlias").title = list;
-    } else {
-      $("#loadedName").textContent = loaded ? (d.models[Object.keys(d.models).find((k) => d.models[k].alias === loaded.id)]?.label || loaded.id) : (d.running ? "加载中…" : "未运行");
-      $("#loadedAlias").textContent = loaded ? loaded.id : "—";
-    }
     $("#fCtx").textContent = loaded && loaded.n_ctx ? fmtNum(loaded.n_ctx) : "—";
     $("#fQuant").textContent = loaded ? `${loaded.ftype || "?"} / ${loaded.n_params ? (loaded.n_params / 1e9).toFixed(2) + "B" : "?"}` : "—";
     $("#fPid").textContent = d.pid || "—";
@@ -1125,52 +994,8 @@
 
     ["#btnApply", "#btnRestart", "#btnStop", "#btnTest"].forEach((s) => { $(s).disabled = busy; });
 
-    $("#routerBanner").classList.toggle("hidden", !(d.loaded && d.loaded.router));
   }
 
-  function renderRouterLive(d) {
-    const box = $("#routerLive");
-    if (!box) return;
-    const rt = d.router || {};
-    const live = d.loaded && d.loaded.router ? (d.loaded.models || []) : null;
-    if (!rt.enabled && !live) {
-      box.innerHTML = '<span class="hint">开启多模型后可在这里单独载入/卸载（不重启）</span>';
-      return;
-    }
-    if (!live) {
-      box.innerHTML = '<span class="hint">配置已开启，重启后生效</span>';
-      return;
-    }
-    box.innerHTML = live.map((m) => {
-      const on = m.status === "loaded";
-      const busy = m.status === "loading";
-      const name = esc((d.models && Object.values(d.models).find((x) => x.alias === m.id) || {}).display_name || m.id);
-      return '<span class="hint" style="display:inline-flex;align-items:center;gap:6px;margin-right:14px">'
-        + (on ? "●" : busy ? "◐" : "○") + " " + name
-        + ' <button class="btn ghost" style="padding:2px 8px;font-size:11px" data-load="' + esc(m.id) + '" data-act="' + (on ? "unload" : "load") + '">'
-        + (on ? "卸载" : busy ? "加载中" : "载入") + "</button></span>";
-    }).join("") || '<span class="hint">没有可用的预设模型</span>';
-    box.querySelectorAll("[data-load]").forEach((b) => {
-      b.onclick = async () => {
-        const id = b.getAttribute("data-load");
-        const act = b.getAttribute("data-act");
-        b.disabled = true;
-        b.textContent = act === "load" ? "加载中…" : "卸载中…";
-        try {
-          const r = await fetch("/api/router/load", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model: id, action: act }),
-          });
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
-          refresh();
-        } catch (e) {
-          b.textContent = "失败：" + e.message;
-          setTimeout(() => { b.disabled = false; }, 1500);
-        }
-      };
-    });
-  }
 
   // ---------------- 扫描 models 目录 ----------------
   let scanCache = null;
