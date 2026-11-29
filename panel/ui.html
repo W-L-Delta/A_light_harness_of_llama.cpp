@@ -221,7 +221,13 @@
   .fact .val { font-family: var(--mono); font-size: 12.5px; color: #cbd8e8; margin-top: 1px; }
   .gpu { margin-top: 14px; }
   .gpu-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
-  .bar { height: 7px; border-radius: 999px; background: #222d3d; overflow: hidden; }
+  .bar { position: relative; height: 7px; border-radius: 999px; background: #222d3d; overflow: hidden; }
+  .gpu-seg { position: absolute; left: 0; top: 0; bottom: 0; display: flex; width: 100%; }
+  .gpu-seg i { height: 100%; display: block; border-radius: 999px; }
+  .gpu-legend { display: none; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 11px; color: var(--dim); }
+  .gpu-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .gpu-legend b { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+ height: 7px; border-radius: 999px; background: #222d3d; overflow: hidden; }
   .bar > i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #2fb392, #45d6b0); transition: width .5s; }
   .bar > i.hot { background: linear-gradient(90deg, #d99a2b, #f0b64b); }
   .bar > i.crit { background: linear-gradient(90deg, #d9534f, #ef6b6b); }
@@ -284,9 +290,11 @@
   .scan-tag{font-size:10.5px;border-radius:999px;padding:1px 7px;border:1px solid var(--line);color:var(--dim)}
   .scan-tag.ok{color:var(--green);border-color:rgba(63,185,80,.4)}
   .scan-tag.mm{color:#8ab4ff;border-color:rgba(76,141,255,.4)}
-  .model .m-pool{position:absolute;right:31px;top:6px;display:flex;gap:4px;align-items:center;
+  .model .m-poolrow{margin-top:5px}
+  .model .m-pool{display:inline-flex;gap:4px;align-items:center;
     font-size:10.5px;color:var(--dim);cursor:pointer}
   .model .m-pool input{width:auto;margin:0}
+  .model .m-instmeta{font-size:10.5px;color:var(--dim2);margin-left:8px}
   .model .m-del{position:absolute;top:5px;right:6px;font-size:13px;line-height:1;
     color:var(--dim2);padding:2px 4px;border-radius:4px;z-index:2}
   .model .m-badge{margin-right:14px}
@@ -547,7 +555,8 @@
 
     <div class="gpu">
       <div class="gpu-head"><span id="gpuName">GPU</span><span id="gpuVal" class="mono">—</span></div>
-      <div class="bar"><i id="gpuBar"></i></div>
+      <div class="bar"><i id="gpuBar"></i><span id="gpuSeg" class="gpu-seg"></span></div>
+      <div class="gpu-legend" id="gpuLegend"></div>
     </div>
 
     <div class="gpu">
@@ -700,8 +709,10 @@
         : "";
       const instMeta = poolOn && inst
         ? (inst.running
-            ? ` · 端口 ${inst.port}`
-            : ((pool.models || []).includes(m.role) ? " · 未启动" : ""))
+            ? ` · 端口 ${inst.port} · ${Math.round(inst.vram_mb || inst.vram_est_mb || 0)} MiB`
+            : (inst.port_busy
+                ? ` · 端口 ${inst.port} 被占用${inst.port_owner ? "（" + inst.port_owner + "）" : ""}`
+                : ((pool.models || []).includes(m.role) ? ` · 未启动（端口 ${inst.port}）` : "")))
         : "";
       return `<div class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}" role="button" tabindex="0">
         ${m.builtin === false ? `<span class="m-del" data-del="${esc(m.role)}" title="删除这张模型卡">×</span>` : ""}
@@ -709,9 +720,9 @@
           <span class="m-name">${(running || resident) ? '<i class="run-dot"></i>' : ""}${esc(name)}</span>
           ${isEmpty ? `<span class="m-slot">${esc(m.role)}</span>` : `<span class="m-badge">${esc(quantOf(m.file))}</span>`}
         </div>
-        <div class="m-meta">${running ? '<span class="m-run-txt">运行中</span> · ' : (resident ? '<span class="m-run-txt">常驻中</span> · ' : "")}${meta}${instMeta}</div>
+        <div class="m-meta">${running ? '<span class="m-run-txt">运行中</span> · ' : (resident ? '<span class="m-run-txt">常驻中</span> · ' : "")}${meta}</div>
         ${isEmpty ? "" : `<div class="m-alias"><code>${esc(m.alias)}</code><span class="m-copy" data-copy="${esc(m.alias)}">复制</span></div>`}
-        ${box ? `<div class="m-poolrow">${box}</div>` : ""}
+        ${(box || instMeta) ? `<div class="m-poolrow">${box}${instMeta ? `<span class="m-instmeta">${instMeta.replace(/^ · /, "")}</span>` : ""}</div>` : ""}
       </div>`;
     }).join("");
   }
@@ -1002,7 +1013,40 @@
       $("#gpuVal").textContent = PRIVACY ? "已隐藏" : `${d.gpu.used_mb} / ${d.gpu.total_mb} MiB (${pct}%)`;
     applyPrivacy();
       const bar = $("#gpuBar");
-      bar.style.width = pct + "%";
+      const seg = $("#gpuSeg");
+      const legend = $("#gpuLegend");
+      const poolSeg = (d.pool && d.pool.enabled) ? Object.values(d.pool.instances || {}) : [];
+      if (poolSeg.length && seg && legend) {
+        // 多模型常驻：按实例画分段（实际显存拿不到时用配置估算）
+        const colors = ["#4f9dff", "#2fbf8f", "#e0a33a", "#c76bff", "#ff7b72", "#6bd5e0"];
+        bar.style.width = "0%";
+        seg.innerHTML = "";
+        legend.innerHTML = "";
+        legend.style.display = "flex";
+        let acc = 0;
+        poolSeg.forEach((inst, i) => {
+          const mb = inst.vram_mb || inst.vram_est_mb || 0;
+          const w = Math.min(100 - acc, (mb / d.gpu.total_mb) * 100);
+          if (w <= 0) return;
+          const el = document.createElement("i");
+          el.style.width = w + "%";
+          el.style.background = colors[i % colors.length];
+          el.title = inst.label + " · " + Math.round(mb) + " MiB" + (inst.vram_mb ? "" : "（估算）");
+          seg.appendChild(el);
+          acc += w;
+          legend.insertAdjacentHTML("beforeend",
+            '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
+            esc(inst.label) + " · " + Math.round(mb) + " MiB" + (inst.vram_mb ? "" : "（估算）") +
+            " · :" + inst.port + (inst.running ? "" : "（未运行）") + "</span>");
+        });
+        const rest = Math.max(0, 100 - acc);
+        legend.insertAdjacentHTML("beforeend",
+          '<span><b style="background:#2a3644"></b>其余/空闲 ' + rest.toFixed(0) + '%</span>');
+      } else {
+        if (seg) seg.innerHTML = "";
+        if (legend) { legend.innerHTML = ""; legend.style.display = "none"; }
+        bar.style.width = pct + "%";
+      }
       bar.className = pct >= 97 ? "crit" : pct >= 88 ? "hot" : "";
     }
 

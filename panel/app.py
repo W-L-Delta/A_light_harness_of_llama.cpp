@@ -571,6 +571,75 @@ def pool_port_map(values: dict) -> dict:
     return out
 
 
+def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    """端口是否已被占用（能 bind 成功就算空闲）。"""
+    import socket as _socket
+    sock = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    try:
+        sock.bind((host, port))
+        return False
+    except OSError:
+        return True
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def port_owner_hint(port: int) -> str:
+    """尽力找出占用端口的进程名/PID（找不到就返回空串）。"""
+    if IS_WIN:
+        try:
+            out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True,
+                                 timeout=8, creationflags=CREATE_NO_WINDOW)
+            text = decode_bytes(out.stdout)
+            for line in text.splitlines():
+                if f":{port} " in line and "LISTENING" in line.upper():
+                    pid = line.split()[-1]
+                    if pid.isdigit():
+                        name = ""
+                        try:
+                            p = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                                               capture_output=True, timeout=8,
+                                               creationflags=CREATE_NO_WINDOW)
+                            parts = decode_bytes(p.stdout).split()
+                            name = parts[0] if parts else ""
+                        except Exception:  # noqa: BLE001
+                            pass
+                        return f"{name} (PID {pid})".strip()
+        except Exception:  # noqa: BLE001
+            return ""
+        return ""
+    try:
+        out = subprocess.run(["ss", "-ltnp"], capture_output=True, timeout=8)
+        text = decode_bytes(out.stdout)
+        for line in text.splitlines():
+            if f":{port} " in line or line.rstrip().endswith(f":{port}"):
+                m = __import__("re").search(r'\("([^"]+)",pid=(\d+)', line)
+                if m:
+                    return f"{m.group(1)} (PID {m.group(2)})"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def gpu_process_mem() -> dict:
+    """每个 PID 的显存占用（MiB）。取不到就返回空字典。"""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+            capture_output=True, timeout=6, creationflags=CREATE_NO_WINDOW)
+    except Exception:  # noqa: BLE001
+        return {}
+    mem = {}
+    for line in decode_bytes(out.stdout).splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            mem[int(parts[0])] = int(parts[1])
+    return mem
+
+
 def pool_instance_info(values: dict) -> dict:
     cfg = pool_cfg(values)
     ports = pool_port_map(values)
@@ -586,12 +655,19 @@ def pool_instance_info(values: dict) -> dict:
             pid = int(raw.read_text(encoding="utf-8-sig").strip())
         except (OSError, ValueError):
             pid = 0
+        mem = gpu_process_mem()
+        ours = bool(alive) and pid in mem
         out[role] = {
             "role": role,
             "port": port,
             "base": f"http://127.0.0.1:{port}",
             "running": bool(alive),
             "pid": pid,
+            "vram_mb": mem.get(pid, 0),
+            "vram_est_mb": int(((info.get("size") or 0) + (info.get("ctx") or 0)
+                                * (info.get("ngl") or 0) * 2 * 0.5) / (1024 * 1024)),
+            "port_busy": (not alive) and port_in_use(port),
+            "port_owner": "" if alive else (port_owner_hint(port) if port_in_use(port) else ""),
             "label": info.get("label") or role,
             "alias": info.get("alias") or role,
             "size": info.get("size") or 0,
@@ -1878,6 +1954,18 @@ class Handler(BaseHTTPRequestHandler):
                     command = pool_instance_cmd(role, action)
                 except ValueError as exc:
                     return self._error(str(exc), 400)
+                if action == "start":
+                    values_now = parse_conf()
+                    port = pool_port_map(values_now).get(role) or 0
+                    info_now = pool_instance_info(values_now).get(role) or {}
+                    if info_now.get("running"):
+                        return self._json({"ok": True, "role": role, "action": action,
+                                           "output": "该实例已在运行，无需重复启动",
+                                           "instances": pool_instance_info(values_now)})
+                    if port and port_in_use(port):
+                        owner = port_owner_hint(port) or "未知程序"
+                        return self._error(
+                            f"端口 {port} 已被占用：{owner}。请先停掉它，或在配置里给 [pool] 换一个 port_base。", 409)
                 log(f"pool instance {action}: {role} -> {' '.join(command[-3:])}")
                 # 输出重定向到文件而不是管道：llama-server 是被 Start-Process 拉起的孙进程，
                 # 会继承 stdout 句柄，用 PIPE 时父进程退出后 read() 等不到 EOF（实测卡 170s 且实例被拖死）
@@ -1885,10 +1973,19 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if out_file.exists():
                         out_file.unlink()
-                    with open(out_file, "wb") as handle:
-                        done = subprocess.run(command, cwd=str(SCRIPTS), stdout=handle,
-                                              stderr=subprocess.STDOUT, timeout=280,
-                                              creationflags=CREATE_NO_WINDOW)
+                    # DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB：
+                    # 面板被重启/杀掉时，实例不能跟着一起被带走
+                    def _launch(extra_flags: int):
+                        with open(out_file, "wb") as handle:
+                            return subprocess.run(command, cwd=str(SCRIPTS), stdout=handle,
+                                                  stderr=subprocess.STDOUT, timeout=280,
+                                                  creationflags=CREATE_NO_WINDOW | extra_flags)
+
+                    try:
+                        # 尽量脱离面板所在的 job，否则面板重启会把实例一起带走
+                        done = _launch(0x00000008 | 0x01000000) if IS_WIN else _launch(0)
+                    except OSError:
+                        done = _launch(0)
                 except subprocess.TimeoutExpired:
                     return self._error("启动超时（280 秒），去看 logs 里对应实例的日志", 504)
                 try:

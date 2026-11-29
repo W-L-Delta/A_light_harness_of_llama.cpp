@@ -251,8 +251,25 @@ try {
         exit 0
     }
 
-    # ---- 保活: 已在跑就直接返回 ----
+    # ---- 保活 ----
     if ($EnsureRunning) {
+        # 多模型常驻模式下，保活的对象是「常驻集合」里的每个实例，而不是 8080
+        $poolOn = (Get-Val $conf 'pool' 'enabled' 'false').ToLowerInvariant() -in @('true', '1', 'yes', 'on')
+        if ($poolOn) {
+            $poolModels = @((Get-Val $conf 'pool' 'models' '') -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+            $poolBase = To-Int (Get-Val $conf 'pool' 'port_base' '8081') 8081
+            $started = 0
+            for ($i = 0; $i -lt $poolModels.Count; $i++) {
+                $prole = $poolModels[$i]
+                $pport = $poolBase + $i
+                if (Test-Health $pport) { continue }
+                Write-Guard ("ensure-running(pool): down, starting " + $prole + " on " + $pport)
+                & $PSCommandPath -InstanceRole $prole -InstancePort $pport | Out-Null
+                $started++
+            }
+            Write-Guard ("ensure-running(pool): checked " + $poolModels.Count + " instance(s), started " + $started)
+            exit 0
+        }
         if (Test-Health $port) {
             Write-Guard ("ensure-running: healthy on port " + $port + ", skip")
             exit 0
