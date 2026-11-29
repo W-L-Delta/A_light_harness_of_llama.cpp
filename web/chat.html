@@ -37,9 +37,10 @@
   .ws.active{background:var(--accent-soft);color:#cfe0ff}
   .conv.active{background:#182131;color:var(--text)}
   .ws .nm,.conv .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .ws .del,.conv .del,.conv .ren{visibility:hidden;color:var(--dim2)}
-  .ws:hover .del,.conv:hover .del,.conv:hover .ren{visibility:visible}
+  .ws .del,.ws .ren,.conv .del,.conv .ren{visibility:hidden;color:var(--dim2)}
+  .ws:hover .del,.ws:hover .ren,.conv:hover .del,.conv:hover .ren{visibility:visible}
   .ws .del:hover{color:var(--red)}
+  .ws .ren:hover{color:var(--accent)}
   .conv .ren:hover{color:var(--accent)}
   .conv .del:hover{color:var(--red)}
   .side-foot{border-top:1px solid var(--line);padding:8px}
