@@ -1651,14 +1651,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not rel and not mm_rel:
                     return self._error("缺少文件", 400)
                 updates = {}
+                _ri = all_roles(parse_conf()).get(role) or {}
                 if rel:
                     target = resolve_path(rel)
                     if not target.exists() or target.suffix.lower() != ".gguf":
                         return self._error("文件不存在或不是 .gguf：" + rel, 400)
                     if "mmproj" in target.name.lower() or "projector" in target.name.lower():
                         return self._error("这是视觉投影文件，不能当主模型", 400)
-                    _ri = all_roles(parse_conf()).get(role) or {}
-                updates["model"] = {_ri.get("file_key", role): rel.replace("/", "\\")}
+                    updates["model"] = {_ri.get("file_key", role): rel.replace("/", "\\")}
                 if mm_rel:
                     mm_target = resolve_path(mm_rel)
                     if not mm_target.exists():
