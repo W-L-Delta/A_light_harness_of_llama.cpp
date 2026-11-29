@@ -1969,7 +1969,9 @@ class Handler(BaseHTTPRequestHandler):
                 log(f"pool instance {action}: {role} -> {' '.join(command[-3:])}")
                 # 输出重定向到文件而不是管道：llama-server 是被 Start-Process 拉起的孙进程，
                 # 会继承 stdout 句柄，用 PIPE 时父进程退出后 read() 等不到 EOF（实测卡 170s 且实例被拖死）
-                out_file = PANEL_DIR / ".pool-instance.log"
+                # 每个 role 一个日志文件：llama-server 会继承这个句柄，
+                # 共用同一个文件时下一次 open 会 WinError 32
+                out_file = PANEL_DIR / f".pool-instance-{role}.log"
                 try:
                     if out_file.exists():
                         out_file.unlink()

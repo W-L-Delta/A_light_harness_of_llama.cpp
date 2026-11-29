@@ -1027,13 +1027,14 @@
         poolSeg.forEach((inst, i) => {
           const mb = inst.vram_mb || inst.vram_est_mb || 0;
           const w = Math.min(100 - acc, (mb / d.gpu.total_mb) * 100);
-          if (w <= 0) return;
-          const el = document.createElement("i");
-          el.style.width = w + "%";
-          el.style.background = colors[i % colors.length];
-          el.title = inst.label + " · " + Math.round(mb) + " MiB" + (inst.vram_mb ? "" : "（估算）");
-          seg.appendChild(el);
-          acc += w;
+          if (w > 0) {
+            const el = document.createElement("i");
+            el.style.width = w + "%";
+            el.style.background = colors[i % colors.length];
+            el.title = inst.label + " · " + Math.round(mb) + " MiB" + (inst.vram_mb ? "" : "（估算）");
+            seg.appendChild(el);
+            acc += w;
+          }
           legend.insertAdjacentHTML("beforeend",
             '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
             esc(inst.label) + " · " + Math.round(mb) + " MiB" + (inst.vram_mb ? "" : "（估算）") +
