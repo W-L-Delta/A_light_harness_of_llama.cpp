@@ -261,7 +261,7 @@ ROLE_ALIAS_KEY = {
     "qwen36": "alias_qwen36",
     "deepseek": "alias_deepseek",
 }
-ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,24}$")
+ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,32}$")
 
 
 def all_roles(values: dict) -> dict:
@@ -1610,7 +1610,10 @@ class Handler(BaseHTTPRequestHandler):
                 ctx = as_int(payload.get("ctx"), 32768)
                 ngl = as_int(payload.get("ngl"), 99)
                 if not ROLE_KEY_RE.match(key):
-                    return self._error("槽位名只能是小写字母/数字/下划线，2-24 字符", 400)
+                    suggestion = re.sub(r"[^a-z0-9_]+", "_", key.lower()).strip("_")[:32] or "my_model"
+                    return self._error(
+                        f"槽位名不合法：\"{key}\"。只能用 a-z、0-9、下划线，2-32 字符"
+                        f"（不要大写、空格、点、横线）。建议改用：{suggestion}", 400)
                 values = parse_conf()
                 if key in all_roles(values):
                     return self._error(f"槽位已存在：{key}", 400)

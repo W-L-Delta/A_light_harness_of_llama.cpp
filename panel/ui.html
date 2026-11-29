@@ -1220,9 +1220,10 @@
       <div style="background:#161d27;border:1px solid #2a3644;border-radius:12px;padding:18px;width:520px;max-width:92vw;color:#dbe4ef">
         <div style="font-size:14px;font-weight:600;margin-bottom:12px">新建模型卡</div>
         <div style="display:grid;gap:9px;font-size:12px">
-          <label>槽位名（小写字母/数字/下划线，2-24 字符）
+          <label>槽位名（自动小写，空格/点/横线会变成下划线）
             <input id="nmKey" placeholder="例如 qwen3_8b" style="width:100%;margin-top:3px">
           </label>
+          <div class="hint" id="nmKeyHint" style="margin:-4px 0 2px"></div>
           <label>显示名（可留空，默认同槽位名）
             <input id="nmLabel" placeholder="例如 千问3.8" style="width:100%;margin-top:3px">
           </label>
@@ -1251,10 +1252,35 @@
       </div>`;
     document.body.appendChild(mask);
     const close = () => mask.remove();
+    const keyInput = mask.querySelector("#nmKey");
+    const labelInput = mask.querySelector("#nmLabel");
+    const keyHint = mask.querySelector("#nmKeyHint");
+    const slug = (t) => String(t || "").toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 32);
+    const syncKey = (fromLabel) => {
+      const cur = keyInput.value.trim();
+      if (fromLabel && !cur) {
+        keyInput.value = slug(labelInput.value);
+      }
+      const ok = /^[a-z0-9_]{2,32}$/.test(keyInput.value.trim());
+      keyHint.style.color = ok ? "" : "var(--amber)";
+      keyHint.textContent = ok ? ("将使用槽位名：" + keyInput.value.trim())
+        : "槽位名只能用 a-z、0-9、下划线，2-32 字符（会自动转换）";
+    };
+    keyInput.addEventListener("input", () => {
+      const pos = keyInput.selectionStart;
+      const before = keyInput.value;
+      keyInput.value = slug(before);
+      if (pos !== null && before.length !== keyInput.value.length) {
+        keyInput.setSelectionRange(keyInput.value.length, keyInput.value.length);
+      }
+      syncKey(false);
+    });
+    labelInput.addEventListener("input", () => syncKey(true));
     mask.querySelector("#nmCancel").onclick = close;
     mask.addEventListener("mousedown", (e) => { if (e.target === mask) close(); });
     mask.querySelector("#nmOk").onclick = async () => {
-      const key = mask.querySelector("#nmKey").value.trim().toLowerCase();
+      const key = slug(mask.querySelector("#nmKey").value);
       const label = mask.querySelector("#nmLabel").value.trim();
       const manual = mask.querySelector("#nmPath").value.trim();
       const file = manual || mask.querySelector("#nmFile").value;
