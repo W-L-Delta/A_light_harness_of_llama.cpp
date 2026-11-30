@@ -1611,7 +1611,7 @@ function syncSkinCfg() {
     if (modelPrompt) parts.push(modelPrompt);
     if (state.settings.system) parts.push(state.settings.system);
     if (w.folder) {
-      let extra = "当前工作区目录：" + w.folder;
+      let extra = "当前工作区目录（也是文件工具的沙箱根）：" + w.folder;
       if (w.includeListing) {
         try {
           const t = await dirListing(w.folder);
@@ -1628,15 +1628,14 @@ function syncSkinCfg() {
         "已写入文件的内容不会保留在对话上下文里；需要引用前面章节时，用 read 读回相关部分。",
       ].join("\n"));
     }
-    // 文件工具的沙箱根：必须告诉模型，否则会话目录和沙箱不一致时会一直猜路径
-    const sandbox = (toolCfg.workspace || "").trim();
-    if (sandbox) {
-      let s = "文件工具的沙箱根目录：" + sandbox + "（list / read / write 等的相对路径都以它为基准）";
-      if (toolCfg.workspace_note) s += "\n注意：" + toolCfg.workspace_note;
-      if (w.folder && w.folder !== sandbox) {
-        s += "\n当前工作区目录与沙箱根不一致时，文件工具以沙箱根为准。";
+    // 没设工作区文件夹时才回落到控制台默认沙箱根；有文件夹就不该再出现第二套路径
+    if (!w.folder) {
+      const sandbox = (toolCfg.workspace || "").trim();
+      if (sandbox) {
+        let s = "文件工具的沙箱根目录：" + sandbox + "（未设置工作区文件夹，使用控制台的默认值）";
+        if (toolCfg.workspace_note) s += "\n注意：" + toolCfg.workspace_note;
+        parts.push(s);
       }
-      parts.push(s);
     }
     return parts.join("\n\n");
   }
@@ -1905,15 +1904,21 @@ function syncSkinCfg() {
     return String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
   }
 
+  // 当前会话的工具沙箱根：工作区文件夹优先，没设才回落到控制台的默认值
+  function sandboxRoot() {
+    const f = ((ws() && ws().folder) || "").trim();
+    return f || (toolCfg.workspace || "");
+  }
+
   function outsideWorkspace(p) {
     if (!p) return false;
     const raw = String(p);
     // 相对路径一律视为工作区内（后端会按工作区解析）
     if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw)) return false;
-    const ws = normPath(toolCfg.workspace || "");
-    if (!ws) return true;
+    const root = normPath(sandboxRoot());
+    if (!root) return true;
     const t = normPath(raw);
-    return !(t === ws || t.indexOf(ws + "\\") === 0);
+    return !(t === root || t.indexOf(root + "\\") === 0);
   }
 
   // ---------------- 信任等级：问不问 / 问多细 / 能连用几步 ----------------
@@ -2599,11 +2604,11 @@ function syncSkinCfg() {
                 } else {
                   // 「同类问一次」「只问高危」的语义：批准过一次就记住这一类
                   if (ans.remember || trust.ask !== "always") markAsked(askKeyFor(tc.function.name, args));
-                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId) }); }
+                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot() }); }
                   catch (e) { r = { ok: false, error: String(e.message || e) }; }
                 }
               } else {
-                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId) }); }
+                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot() }); }
                 catch (e) { r = { ok: false, error: String(e.message || e) }; }
               }
             }
@@ -2705,9 +2710,13 @@ function syncSkinCfg() {
     const base = toolCfg.level === "off"
       ? "关闭：新会话默认不带工具"
       : "新会话默认 " + PERM_LABEL[toolCfg.level] + "（" + on.join(" / ") + "）";
-    $("toolHint").textContent = base + " · 沙箱根 " + (toolCfg.workspace || "—") +
-      (toolCfg.workspace_note ? "（⚠ " + toolCfg.workspace_note + "）" : "") +
-      " · 单个会话的权限在输入框左边的 🔒 按钮里改";
+    const root = sandboxRoot();
+    let hint = base + " · 沙箱根 " + (root || "—");
+    if (!((ws() && ws().folder) || "").trim() && toolCfg.workspace_note) {
+      hint += "（⚠ " + toolCfg.workspace_note + "）";
+    }
+    hint += " · 单个会话的权限在输入框左边的 🔒 按钮里改";
+    $("toolHint").textContent = hint;
   }
   // 设置弹窗是后来注入的，用事件委托避免绑定时机问题
   document.addEventListener("click", (e) => {
