@@ -35,6 +35,7 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # POSIX 下传非 0 �
 MAX_OUTPUT = 12000
 MAX_READ_BYTES = 400_000
 MAX_GREP_HITS = 200
+SHELL_HEAD, SHELL_TAIL = 80, 40     # shell 输出只留头 80 行 + 尾 40 行（中间省略）
 
 # name, required level, approval, description, JSON schema
 TOOLS = [
@@ -291,12 +292,35 @@ def _clip(text: str, limit: int = MAX_OUTPUT) -> str:
     return text[:limit] + f"\n…（已截断，共 {len(text)} 字符）"
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _tidy_shell(text: str) -> str:
+    """shell 输出直接喂给模型太贵：去 ANSI、压空行、只留头尾。"""
+    text = _ANSI_RE.sub("", text).replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\n{3,}", "\n\n", text).strip("\n")
+    rows = text.splitlines()
+    if len(rows) <= SHELL_HEAD + SHELL_TAIL:
+        return "\n".join(rows)
+    cut = len(rows) - SHELL_HEAD - SHELL_TAIL
+    return "\n".join(rows[:SHELL_HEAD] + [f"…（中间省略 {cut} 行）"] + rows[-SHELL_TAIL:])
+
+
+def _err(name: str, message: str, hint: str = "") -> dict:
+    """工具失败统一结构：tool / error / hint。有 hint 模型才知道下一步怎么改。"""
+    out = {"ok": False, "tool": name, "error": message}
+    if hint:
+        out["hint"] = hint
+    return out
+
+
 def run(name: str, args: dict, level: str, workspace: str) -> dict:
     meta = BY_NAME.get(name)
     if not meta:
-        return {"ok": False, "error": f"未知工具：{name}"}
+        return _err(name, f"未知工具：{name}", "可用工具见系统提示词里的 tools 列表")
     if level_of(meta["level"]) > level_of(level):
-        return {"ok": False, "error": f"权限不足：{name} 需要 {meta['level']} 级别，当前 {level}"}
+        return _err(name, f"权限不足：{name} 需要 {meta['level']} 级别，当前 {level}",
+                    f"请用户把控制台的工具权限调到「{meta['level']}」或更高；只读需求用 list/read/grep 就够")
 
     args = args or {}
     t0 = time.time()
@@ -304,34 +328,46 @@ def run(name: str, args: dict, level: str, workspace: str) -> dict:
         if name == "list":
             target = _resolve(workspace, args.get("path") or ".", level)
             if not target.is_dir():
-                return {"ok": False, "error": f"不是目录：{target}"}
+                return _err(name, f"不是目录：{target}", "先 list 它的上一级，或去掉路径里最后的文件名再试")
+            entries = sorted(target.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))
             lines = []
-            for entry in sorted(target.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))[:400]:
+            for entry in entries[:400]:
                 if entry.is_dir():
                     lines.append(f"[dir]  {entry.name}/")
                 else:
                     lines.append(f"[file] {entry.name}  ({entry.stat().st_size} B)")
+            if len(entries) > 400:
+                lines.insert(0, f"共 {len(entries)} 项（只显示前 400）")
             out = "\n".join(lines) or "（空目录）"
 
         elif name == "read":
             target = _resolve(workspace, args.get("path") or "", level)
             if not target.is_file():
-                return {"ok": False, "error": f"文件不存在：{target}"}
+                return _err(name, f"文件不存在：{target}", "先用 glob 找文件名，或 list 看看目录里有什么")
             if target.stat().st_size > MAX_READ_BYTES:
-                return {"ok": False, "error": f"文件太大（{target.stat().st_size} B），请用 grep 或分段读"}
+                return _err(name, f"文件太大（{target.stat().st_size} B），请用 grep 或分段读",
+                            "用 grep 定位行号，再用 read 的 offset/limit 分段读")
             text = target.read_text(encoding="utf-8", errors="replace")
             offset = max(1, int(args.get("offset") or 1))
             limit = max(1, int(args.get("limit") or 400))
             rows = text.splitlines()
             chunk = rows[offset - 1: offset - 1 + limit]
             head = f"{target.name}（第 {offset}-{offset + len(chunk) - 1} 行，共 {len(rows)} 行）\n"
+            tail_at = offset - 1 + len(chunk)
+            if tail_at < len(rows):
+                head += f"（还有 {len(rows) - tail_at} 行：用 offset={tail_at + 1} 继续）\n"
             out = head + "\n".join(f"{offset + i:>5}| {ln}" for i, ln in enumerate(chunk))
 
         elif name == "glob":
             root = _resolve(workspace, args.get("path") or ".", level)
             pattern = args.get("pattern") or "*"
-            hits = [str(p.relative_to(root)).replace("\\", "/") for p in root.rglob(pattern) if p.is_file()]
-            out = "\n".join(sorted(hits)[:400]) or "（没有匹配）"
+            hits = sorted(str(p.relative_to(root)).replace("\\", "/") for p in root.rglob(pattern) if p.is_file())
+            if not hits:
+                out = "（没有匹配）"
+            elif len(hits) <= 400:
+                out = f"共 {len(hits)} 个文件\n" + "\n".join(hits)
+            else:
+                out = f"共 {len(hits)} 个文件（只显示前 400）\n" + "\n".join(hits[:400])
 
         elif name == "grep":
             root = _resolve(workspace, args.get("path") or ".", level)
@@ -340,9 +376,12 @@ def run(name: str, args: dict, level: str, workspace: str) -> dict:
             try:
                 rx = re.compile(pattern)
             except re.error as exc:
-                return {"ok": False, "error": f"正则写错了：{exc}"}
+                return _err(name, f"正则写错了：{exc}", "先搜普通关键字；括号、点、加号这类字符记得转义")
             hits, scanned = [], 0
+            full = False
             for path in root.rglob("*"):
+                if full:
+                    break
                 if not path.is_file():
                     continue
                 if not _inside(root, path):      # is_file() 会跟随符号链接
@@ -363,17 +402,21 @@ def run(name: str, args: dict, level: str, workspace: str) -> dict:
                             rel = str(path.relative_to(root)).replace("\\", "/")
                             hits.append(f"{rel}:{n}: {line.strip()[:200]}")
                             if len(hits) >= MAX_GREP_HITS:
+                                full = True
                                 break
                 except OSError:
                     continue
-                if len(hits) >= MAX_GREP_HITS:
-                    break
-            out = "\n".join(hits) or "（没有命中）"
+            if not hits:
+                out = f"（没有命中；扫描了 {scanned} 个文件）"
+            else:
+                extra = "（已达上限，缩小 pattern 或 include 再看）" if full else ""
+                out = f"命中 {len(hits)} 处，扫描 {scanned} 个文件{extra}\n" + "\n".join(hits)
 
         elif name == "write":
             target = _resolve(workspace, args.get("path") or "", level)
             if target.is_dir():
-                return {"ok": False, "error": f"这是一个目录，需要给出带文件名的路径：{target}"}
+                return _err(name, f"这是一个目录，需要给出带文件名的路径：{target}",
+                            "整篇覆盖用 write，追加用 append=true")
             target.parent.mkdir(parents=True, exist_ok=True)
             content = args.get("content") or ""
             append = bool(args.get("append"))
@@ -395,30 +438,31 @@ def run(name: str, args: dict, level: str, workspace: str) -> dict:
         elif name == "edit":
             target = _resolve(workspace, args.get("path") or "", level)
             if not target.is_file():
-                return {"ok": False, "error": f"文件不存在：{target}"}
+                return _err(name, f"文件不存在：{target}", "先用 glob 找文件名，或 list 看看目录")
             text = target.read_text(encoding="utf-8", errors="replace")
             old = args.get("old") or ""
             new = args.get("new") or ""
             if not old or text.count(old) != 1:
-                return {"ok": False, "error": f"原文本需要唯一匹配，实际命中 {text.count(old)} 次"}
+                return _err(name, f"原文本需要唯一匹配，实际命中 {text.count(old)} 次",
+                            "先 read 出来精确复制原文（含缩进和标点）；命中多次就多带几行上下文")
             target.write_text(text.replace(old, new, 1), encoding="utf-8")
             out = f"已修改 {target}"
 
         elif name == "delete":
             target = _resolve(workspace, args.get("path") or "", level)
             if not target.is_file():
-                return {"ok": False, "error": f"只删文件，且必须存在：{target}"}
+                return _err(name, f"只删文件，且必须存在：{target}", "删目录请让用户手动处理")
             target.unlink()
             out = f"已删除 {target}"
 
         elif name == "web_search":
             if not WEB.get("enabled"):
-                return {"ok": False, "error": "联网未开启（[web] enabled = false）"}
+                return _err(name, "联网未开启（[web] enabled = false）", "请用户先在控制台打开联网")
             out = web_search(args.get("query") or "", args.get("count") or 5)
 
         elif name == "web_fetch":
             if not WEB.get("enabled"):
-                return {"ok": False, "error": "联网未开启（[web] enabled = false）"}
+                return _err(name, "联网未开启（[web] enabled = false）", "请用户先在控制台打开联网")
             out = web_fetch(args.get("url") or "")
 
         elif name == "shell":
@@ -429,22 +473,25 @@ def run(name: str, args: dict, level: str, workspace: str) -> dict:
                 capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW,
                 cwd=workspace or None,
             )
-            out = (proc.stdout or b"").decode("utf-8", "replace")
+            body = (proc.stdout or b"").decode("utf-8", "replace")
             err = (proc.stderr or b"").decode("utf-8", "replace")
             if err.strip():
-                out += ("\n[stderr]\n" + err)
-            out = f"exit={proc.returncode}\n" + out.strip()
+                body += ("\n[stderr]\n" + err)
+            out = f"exit={proc.returncode}\n" + _tidy_shell(body)
+            if proc.returncode != 0:
+                out += "\n提示：exit≠0 表示命令失败，先看 stderr 段"
         else:
-            return {"ok": False, "error": f"未实现：{name}"}
+            return _err(name, f"未实现：{name}")
 
-        return {"ok": True, "output": _clip(out), "elapsed": round(time.time() - t0, 2)}
+        return {"ok": True, "tool": name, "output": _clip(out),
+                "elapsed": round(time.time() - t0, 2)}
 
     except PermissionError as exc:
-        return {"ok": False, "error": str(exc)}
+        return _err(name, str(exc), "路径越界：工作区外的路径需要 full 权限，或改用工作区内的相对路径")
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "命令超时（60 秒）"}
+        return _err(name, "命令超时（60 秒）", "把命令拆小；递归/管道类命令容易超时")
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        return _err(name, f"{type(exc).__name__}: {exc}", "看看参数类型对不对；不确定就先 list/read 探一下")
 
 # ---------------- 联网：安全护栏 ----------------
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
