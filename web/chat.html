@@ -381,6 +381,7 @@
       <div class="spacer"></div>
       <span class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span></span>
       <span class="model-warn" id="modelWarn" style="display:none" title="">≠ 本会话原模型</span>
+      <button class="ghost" id="btnConsole" title="打开控制台（换模型 / 调参数 / 看日志 / 保活）">控制台</button>
       <select id="model" title="已加载模型"></select>
     </div>
     <div class="chat" id="chat">
@@ -2812,12 +2813,14 @@ function syncSkinCfg() {
   }
 
 
+  // 打开控制台：外壳内切面板 / 浏览器里开新标签（当前页不动）
   function openConsole() {
     try {
+      if (window.__llamaShell) { window.__llamaShell({ type: "open-console" }); return; }
       const wv = window.chrome && window.chrome.webview;
       if (wv) { wv.postMessage(JSON.stringify({ type: "open-console" })); return; }
-    } catch (e) {}
-    window.open("http://127.0.0.1:" + location.port + "/", "_blank");
+    } catch (e) { /* 退回浏览器方式 */ }
+    window.open("/", "_blank", "noopener");
   }
 
 
@@ -2895,11 +2898,6 @@ function syncSkinCfg() {
   setMask.innerHTML = `<div class="dlg" style="width:560px">
     <div class="dlg-h">设置<span class="spacer"></span><button class="ghost" data-close="1">关闭</button></div>
     <div class="dlg-b">
-      <div class="dlg-tip" style="border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:14px;background:#0f141b">
-        <div style="font-size:11.5px;color:var(--dim);margin-bottom:8px">llama.cpp 控制台</div>
-        <button class="primary" id="btnOpenConsole" style="font-size:12.5px">打开 llama.cpp 控制台</button>
-        <div class="hintx">在程序内打开：切模型、调 ngl / 上下文 / 采样参数、看日志和保活。</div>
-      </div>
       <div class="fld"><label>皮肤</label>
         <select id="sSkin">
           <option value="auto">跟随模型（默认）</option>
@@ -2959,18 +2957,8 @@ function syncSkinCfg() {
 
   $("openSettings").addEventListener("click", () => { fillSettings(); setMask.style.display = "flex"; });
 
-  // Linux 独立窗口有自己的「聊天 / 控制台」标签，这里入口重复，直接隐藏
-  if (!(window.chrome && window.chrome.webview)) {
-    const oc = $("btnOpenConsole");
-    if (oc && oc.parentElement) oc.parentElement.style.display = "none";
-  }
-  $("btnOpenConsole").addEventListener("click", () => {
-    const wv = window.chrome && window.chrome.webview;
-    if (wv) { wv.postMessage(JSON.stringify({ type: "open-console" })); return; }
-    // 非 WebView2 环境（Linux 独立窗口 / 普通浏览器）：直接跳到控制台页面
-    try { window.open("/", "_blank"); } catch (e) {}
-    location.href = "/";
-  });
+  // 顶栏「控制台」：外壳内切面板，浏览器里开新标签（当前页不动）
+  $("btnConsole").addEventListener("click", openConsole);
   $("sAccent").addEventListener("input", () => {
     accentCustom = true;
     $("accentHint").textContent = "自定义";
