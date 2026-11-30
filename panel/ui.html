@@ -116,6 +116,11 @@
   }
   #logsCard { grid-area: logs; }
   .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
+  /* 参数卡的操作按钮放表头，省得每次拖到底部 */
+  .card-head.param-head { align-items: center; flex-wrap: wrap; row-gap: 8px; }
+  .card-head.param-head .spacer { flex: 1 1 auto; }
+  .card-head.param-head button { padding: 5px 12px; font-size: 12px; border-radius: 8px; }
+  #applyNote { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card-head h2 { margin: 0; font-size: 13px; font-weight: 650; letter-spacing: .4px; color: #c6d2e2; }
   .hint { color: var(--dim); font-size: 11.5px; }
   .hint.warn { color: var(--amber); }
@@ -391,9 +396,13 @@
 
   <!-- 参数 -->
   <section class="card" id="paramsCard">
-    <div class="card-head">
+    <div class="card-head param-head">
       <h2>模型参数</h2>
       <span class="hint" id="sectHint">写入 [gpu] 段</span>
+      <span class="spacer"></span>
+      <span class="hint" id="applyNote">改动写入 llama.conf.ini 后重启服务</span>
+      <button class="btn" id="btnRecommend" type="button" title="按这台机器的硬件和你这张卡的用途，给出一套参数">一键推荐</button>
+      <button class="primary" id="btnApply">应用并重启</button>
     </div>
     <div class="params">
       <div class="field">
@@ -554,12 +563,6 @@
           <span class="hint">Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6</span>
         </div>
       </div>
-    </div>
-
-    <div class="apply-bar">
-      <button class="primary" id="btnApply">应用并重启</button>
-      <button class="btn" id="btnRecommend" type="button" title="按这台机器的硬件和你这张卡的用途，给出一套参数">一键推荐</button>
-      <span class="note" id="applyNote">改动写入 llama.conf.ini 后重启服务</span>
     </div>
   </section>
 
