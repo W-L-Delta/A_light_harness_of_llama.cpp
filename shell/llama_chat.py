@@ -10,6 +10,7 @@
 #  自检： python3 llama_chat.py --check
 # ============================================================
 import fcntl
+import json
 import os
 import sys
 import time
@@ -116,8 +117,45 @@ def main():
             except Exception as e:
                 log("设置图标失败（忽略）: %r" % (e,))
 
+        # 页面 → 外壳 的桥：window.__llamaShell({type:"open-console"|"open-chat"})
+        # 两个页面（聊天 / 控制台）都会注入，切面板不用靠浏览器跳转
+        shell_actions = {}
+
+        def on_shell_message(_ucm, value):
+            try:
+                raw = value.get_js_value().to_string() if hasattr(value, "get_js_value") else value.to_string()
+            except Exception:
+                raw = ""
+            log("页面消息: " + str(raw)[:200])
+            try:
+                kind = json.loads(raw).get("type", "")
+            except Exception:
+                kind = ""
+            fn = shell_actions.get(kind)
+            if fn is not None:
+                GLib.idle_add(lambda: (fn(), False)[1])
+            return False
+
         def make_view():
             v = WebKit.WebView()
+
+            try:
+                ucm = v.get_user_content_manager()
+                ucm.register_script_message_handler("llama")
+                ucm.connect("script-message-received::llama", on_shell_message)
+            except Exception as e:
+                log("注册脚本消息失败（忽略）: %r" % (e,))
+
+            def on_load_changed(_v, ev):
+                if ev != WebKit.LoadEvent.FINISHED:
+                    return
+                js = ("window.__llamaShell=function(m){try{"
+                      "window.webkit.messageHandlers.llama.postMessage(JSON.stringify(m));"
+                      "}catch(e){}};")
+                try:
+                    _v.run_javascript(js, None, None, None)
+                except Exception as e:
+                    log("注入 shell 桥失败（忽略）: %r" % (e,))
 
             def on_create(_view, action):
                 """页面里 window.open / target=_blank：开一个独立窗口，不要顶掉聊天页。"""
@@ -190,6 +228,7 @@ def main():
                 v.connect("create", on_create)
                 v.connect("load-failed", on_fail)
                 v.connect("decide-policy", on_decide)
+                v.connect("load-changed", on_load_changed)
             except Exception as e:
                 log("挂载信号失败: %r" % (e,))
             return v
@@ -213,6 +252,80 @@ def main():
 
         nb.connect("switch-page", on_switch)
 
+        # ---- 浮出 / 收回控制台（浮出后同一时刻只有一个窗口）----
+        float_win = {"win": None}
+
+        def reattach_console(select=True):
+            parent = console.get_parent()
+            if parent is not None:
+                parent.remove(console)
+            if nb.get_n_pages() == 1:
+                nb.append_page(console, Gtk.Label(label="控制台"))
+            if select:
+                nb.set_current_page(1)
+
+        def update_float_btn():
+            try:
+                float_btn.set_label("收回" if float_win["win"] is not None else "浮出")
+            except Exception:
+                pass
+
+        def do_float():
+            if float_win["win"] is not None:
+                float_win["win"].present()
+                return
+            w = Gtk.Window(title="llama.cpp 控制台")
+            w.set_default_size(1280, 860)
+            try:
+                w.set_wmclass(WMCLASS, WMCLASS)
+            except Exception:
+                pass
+            if console.get_parent() is not None:
+                console.get_parent().remove(console)     # 从 notebook 摘下来
+            hb = Gtk.HeaderBar()
+            hb.set_show_close_button(True)
+            hb.props.title = "llama.cpp 控制台"
+            dock_btn = Gtk.Button(label="收回")
+            dock_btn.connect("clicked", lambda *_: do_dock())
+            hb.pack_start(dock_btn)
+            w.set_titlebar(hb)
+            w.add(console)
+            # 点窗口 X 等于「收回」，不能直接把 WebView 一起销毁
+            w.connect("delete-event", lambda *_: (do_dock(), True)[1])
+            w.connect("destroy", lambda *_: (float_win.update({"win": None}), update_float_btn()))
+            w.show_all()
+            float_win["win"] = w
+            update_float_btn()
+            log("控制台已浮出")
+
+        def do_dock():
+            w = float_win["win"]
+            if w is None:
+                return
+            float_win["win"] = None
+            try:
+                w.remove(console)      # 先把 view 摘出来，别被窗口 destroy 一起带走
+            except Exception:
+                pass
+            try:
+                w.destroy()
+            except Exception:
+                pass
+            reattach_console(select=True)
+            update_float_btn()
+            log("控制台已收回")
+
+        def switch_console():
+            w = float_win["win"]
+            if w is not None:          # 已浮出：聚焦那个窗口，不再切/不用再开
+                w.present()
+                return
+            nb.set_current_page(1)
+
+        def reload_current():
+            idx = nb.get_current_page()
+            (console if idx == 1 else chat).reload()
+
         header = Gtk.HeaderBar()
         header.set_show_close_button(True)
         header.props.title = TITLE
@@ -221,14 +334,16 @@ def main():
             b = Gtk.Button(label=label)
             b.connect("clicked", lambda *_: fn())
             header.pack_start(b)
-
-        def reload_current():
-            idx = nb.get_current_page()
-            (console if idx == 1 else chat).reload()
+            return b
 
         btn("刷新", reload_current)
         btn("聊天", lambda: nb.set_current_page(0))
-        btn("控制台", lambda: nb.set_current_page(1))
+        btn("控制台", switch_console)
+        float_btn = btn("浮出", do_float)
+
+        # 页面里的「控制台 / 对话」按钮也走这里
+        shell_actions["open-console"] = switch_console
+        shell_actions["open-chat"] = lambda: nb.set_current_page(0)
 
         win.set_titlebar(header)
         win.add(nb)

@@ -65,23 +65,60 @@ namespace LlamaChat
         }
 
         private static ConsoleForm consoleForm;
+        internal static MainForm mainForm;
 
-        // 程序内打开控制台（同一个进程里的第二个 WebView2 窗口）
-        internal static void OpenConsole()
+        internal static bool ConsoleFloated
+        {
+            get { return consoleForm != null && !consoleForm.IsDisposed; }
+        }
+
+        // 页面/菜单要「看控制台」：已经浮出就聚焦那个窗口（不重复开），
+        // 否则让主窗口切到内嵌控制台
+        internal static void ShowConsole()
         {
             EnsurePanel();
-            if (consoleForm == null || consoleForm.IsDisposed)
+            if (ConsoleFloated) { FocusConsole(); return; }
+            if (mainForm != null) { mainForm.ShowConsoleTab(); return; }
+            OpenConsoleFloat();                     // 没有主窗口时兜底
+        }
+
+        internal static void ShowChat()
+        {
+            if (mainForm != null) mainForm.ShowChatTab();
+        }
+
+        // 浮出成独立窗口：同一时刻只允许一个
+        internal static void OpenConsoleFloat()
+        {
+            EnsurePanel();
+            if (!ConsoleFloated)
             {
                 consoleForm = new ConsoleForm();
-                consoleForm.FormClosed += delegate { consoleForm = null; };
+                consoleForm.FormClosed += delegate
+                {
+                    consoleForm = null;
+                    if (mainForm != null) mainForm.OnConsoleFloatClosed();
+                };
                 consoleForm.Show();
             }
-            else
-            {
-                if (consoleForm.WindowState == FormWindowState.Minimized)
-                    consoleForm.WindowState = FormWindowState.Normal;
-                consoleForm.Activate();
-            }
+            FocusConsole();
+        }
+
+        internal static void CloseConsoleFloat()
+        {
+            if (!ConsoleFloated) return;
+            ConsoleForm f = consoleForm;
+            consoleForm = null;
+            try { f.Close(); } catch { }
+        }
+
+        internal static void FocusConsole()
+        {
+            if (!ConsoleFloated) return;
+            if (consoleForm.WindowState == FormWindowState.Minimized)
+                consoleForm.WindowState = FormWindowState.Normal;
+            consoleForm.Show();
+            consoleForm.Activate();
         }
 
         internal static string StateDir
@@ -311,8 +348,12 @@ namespace LlamaChat
 
     internal sealed class MainForm : Form
     {
-        private readonly WebView2 view;
+        private readonly WebView2 chatView;
+        private readonly WebView2 consoleView;     // 内嵌控制台（和聊天双面板切换）
         private readonly MenuStrip menu;
+        private readonly ToolStripMenuItem floatItem;
+        private CoreWebView2Environment env;
+        private bool consoleLoaded;                // 内嵌控制台页面是否已加载
 
         public MainForm()
         {
@@ -330,17 +371,27 @@ namespace LlamaChat
                 ForeColor = Color.FromArgb(216, 223, 233),
                 Renderer = new DarkMenuRenderer(Color.FromArgb(17, 21, 28), Color.FromArgb(216, 223, 233)),
             };
-            menu.Items.Add("刷新", null, delegate
-            {
-                if (view != null && view.CoreWebView2 != null) view.CoreWebView2.Reload();
-            });
+            menu.Items.Add("聊天", null, delegate { ShowChatTab(); });
+            menu.Items.Add("控制台", null, delegate { Program.ShowConsole(); });
+            floatItem = new ToolStripMenuItem("浮出控制台", null, delegate { ToggleFloat(); });
+            menu.Items.Add(floatItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("刷新", null, delegate { ReloadCurrent(); });
             menu.Items.Add("退出", null, delegate { Close(); });
 
-            view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
-            Controls.Add(view);
+            chatView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
+            consoleView = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                Visible = false,
+                DefaultBackgroundColor = Color.FromArgb(11, 14, 20),
+            };
+            Controls.Add(consoleView);
+            Controls.Add(chatView);
             Controls.Add(menu);
             MainMenuStrip = menu;
 
+            Program.mainForm = this;
             WindowMemory.Restore(this, "window", false);
             HandleCreated += delegate { Dwm.ApplyDark(Handle); };
             Load += async (s, e) => await BootAsync();
@@ -357,27 +408,22 @@ namespace LlamaChat
                 var options = new CoreWebView2EnvironmentOptions(
                     "--disable-background-timer-throttling --disable-renderer-backgrounding " +
                     "--disable-backgrounding-occluded-windows");
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, dataDir, options);
-                await view.EnsureCoreWebView2Async(env);
+                env = await CoreWebView2Environment.CreateAsync(null, dataDir, options);
+                await chatView.EnsureCoreWebView2Async(env);
+                await consoleView.EnsureCoreWebView2Async(env);
 
-                view.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                view.CoreWebView2.Settings.AreDevToolsEnabled = true;
-                view.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
-                view.CoreWebView2.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs e)
-                {
-                    e.Handled = true;
-                    Program.OpenExternal(e.Uri);
-                };
+                WireCommon(chatView);
+                WireCommon(consoleView);
 
-                // 页面把当前皮肤的标题栏颜色发过来，跟着换（含切换模型时的渐变终点色）
-                view.CoreWebView2.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
+                // 聊天页：open-console = 切到内嵌控制台（浮出状态下改为聚焦那个窗口）
+                chatView.CoreWebView2.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
                 {
                     string raw = null;
                     try { raw = e.TryGetWebMessageAsString(); } catch { }
                     if (string.IsNullOrEmpty(raw)) return;
                     if (raw.IndexOf("\"open-console\"", StringComparison.Ordinal) >= 0)
                     {
-                        Program.OpenConsole();
+                        ShowConsoleTab();
                         return;
                     }
                     if (raw.IndexOf("\"theme\"", StringComparison.Ordinal) < 0) return;
@@ -387,14 +433,23 @@ namespace LlamaChat
                     ApplyMenuTheme(cap, txt);
                 };
 
+                // 控制台页：open-chat = 切回聊天面板
+                consoleView.CoreWebView2.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    string raw = null;
+                    try { raw = e.TryGetWebMessageAsString(); } catch { }
+                    if (string.IsNullOrEmpty(raw)) return;
+                    if (raw.IndexOf("\"open-chat\"", StringComparison.Ordinal) >= 0) ShowChatTab();
+                };
+
                 Program.EnsurePanel();
                 Program.EnsureService();
                 StartPanelWatchdog();
-                view.CoreWebView2.Navigate(Program.ChatUrl);
+                chatView.CoreWebView2.Navigate(Program.ChatUrl);
                 if (Program.StartConsole)
                 {
                     await System.Threading.Tasks.Task.Delay(600);
-                    Program.OpenConsole();
+                    ShowConsoleTab();
                 }
             }
             catch (Exception ex)
@@ -402,6 +457,94 @@ namespace LlamaChat
                 MessageBox.Show(this, "启动失败：" + ex.Message, "llama.cpp 对话",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private static void WireCommon(WebView2 v)
+        {
+            v.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            v.CoreWebView2.Settings.AreDevToolsEnabled = true;
+            v.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+            v.CoreWebView2.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs e)
+            {
+                e.Handled = true;
+                Program.OpenExternal(e.Uri);
+            };
+        }
+
+        // ---- 双面板切换 / 浮出 ----
+        internal void ShowChatTab()
+        {
+            if (consoleView.Visible) consoleView.Visible = false;
+            chatView.Visible = true;
+            chatView.BringToFront();
+            Text = "llama.cpp 对话";
+            UpdateMenuState();
+            try { Activate(); } catch { }
+        }
+
+        internal void ShowConsoleTab()
+        {
+            if (Program.ConsoleFloated)
+            {
+                Program.FocusConsole();
+                return;
+            }
+            EnsureConsoleLoaded();
+            chatView.Visible = false;
+            consoleView.Visible = true;
+            consoleView.BringToFront();
+            Text = "llama.cpp 对话 · 控制台";
+            UpdateMenuState();
+            try { Activate(); } catch { }
+        }
+
+        private void EnsureConsoleLoaded()
+        {
+            if (consoleLoaded || consoleView.CoreWebView2 == null) return;
+            consoleView.CoreWebView2.Navigate(Program.ConsoleUrl);
+            consoleLoaded = true;
+        }
+
+        private void ReloadCurrent()
+        {
+            WebView2 cur = consoleView.Visible ? consoleView : chatView;
+            if (cur.CoreWebView2 != null) cur.CoreWebView2.Reload();
+        }
+
+        private void ToggleFloat()
+        {
+            if (Program.ConsoleFloated) DockConsole();
+            else FloatConsole();
+        }
+
+        internal void FloatConsole()
+        {
+            Program.OpenConsoleFloat();
+            if (consoleView.CoreWebView2 != null && consoleView.Visible)
+            {
+                // 内嵌那份先停掉，否则两个控制台会同时轮询 /api/state（每轮都跑 nvidia-smi）
+                consoleView.CoreWebView2.Navigate("about:blank");
+            }
+            consoleLoaded = false;
+            ShowChatTab();
+            UpdateMenuState();
+        }
+
+        internal void DockConsole()
+        {
+            Program.CloseConsoleFloat();
+            ShowConsoleTab();
+            UpdateMenuState();
+        }
+
+        internal void OnConsoleFloatClosed()
+        {
+            UpdateMenuState();
+        }
+
+        private void UpdateMenuState()
+        {
+            if (floatItem != null) floatItem.Text = Program.ConsoleFloated ? "收回控制台" : "浮出控制台";
         }
 
         private static Color ColorFromHex(string hex, Color fallback)
@@ -509,12 +652,14 @@ namespace LlamaChat
                     Program.OpenExternal(e.Uri);
                 };
 
-                // 面板里的「对话」按钮是给浏览器用的；程序内这个窗口本身就是对话端，隐藏掉
-                await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                    "window.addEventListener('DOMContentLoaded',function(){" +
-                    "var s=document.createElement('style');" +
-                    "s.textContent='#btnApp{display:none!important}';" +
-                    "document.head.appendChild(s);});");
+                // 控制台页的「对话」按钮：切回主窗口的聊天面板（不新开程序）
+                view.CoreWebView2.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    string raw = null;
+                    try { raw = e.TryGetWebMessageAsString(); } catch { }
+                    if (string.IsNullOrEmpty(raw)) return;
+                    if (raw.IndexOf("\"open-chat\"", StringComparison.Ordinal) >= 0) Program.ShowChat();
+                };
 
                 view.CoreWebView2.Navigate("http://127.0.0.1:8090/");
             }
