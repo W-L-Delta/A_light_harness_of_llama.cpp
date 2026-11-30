@@ -1,4 +1,4 @@
-﻿#requires -version 5.1
+#requires -version 5.1
 <#
     start-llama.ps1 —— llama.cpp 服务启动 / 模型切换 / 保活
     ------------------------------------------------------------------
@@ -329,9 +329,12 @@ try {
     $ctx     = To-Int (Get-Val $conf $section 'ctx_size' (Get-Val $conf 'gpu' 'ctx_size' '8192')) 8192
     $ctk     = (Get-Val $conf $section 'cache_type_k' (Get-Val $conf 'gpu' 'cache_type_k' 'q8_0')).ToLowerInvariant()
     $ctv     = (Get-Val $conf $section 'cache_type_v' (Get-Val $conf 'gpu' 'cache_type_v' 'q8_0')).ToLowerInvariant()
-    $fa      = (Get-Val $conf 'gpu' 'flash_attn' 'on').ToLowerInvariant()
+    # 下面几项都支持「按卡覆盖、没写回落全局」：一键配置按卡写，切模型不用再改一遍
+    $fa      = (Get-Val $conf $section 'flash_attn' (Get-Val $conf 'gpu' 'flash_attn' 'on')).ToLowerInvariant()
     $reason  = Get-Val $conf $section 'reasoning_format' ''
-    $vision  = (Get-Val $conf 'vision' 'enabled' 'false').ToLowerInvariant() -eq 'true'
+    $visionFlag = (Get-Val $conf $section 'vision' (Get-Val $conf 'vision' 'enabled' 'false')).ToLowerInvariant()
+    $vision  = $visionFlag -in @('true', '1', 'yes', 'on')
+    $parallel = To-Int (Get-Val $conf $section 'parallel' (Get-Val $conf 'server' 'parallel' '1')) 1
     $mmprojRel = Get-Val $conf $section 'mmproj' (Get-Val $conf 'model' 'mmproj' '')
     # 空路径不要走 Resolve-Rel（Join-Path $Root '' 会得到仓库根目录，Test-Path 恒真）
     $mmproj = if ($mmprojRel) { Resolve-Rel $mmprojRel } else { '' }

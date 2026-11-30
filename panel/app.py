@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -84,6 +85,7 @@ SAMPLING_KEYS = (
     "presence_penalty", "frequency_penalty",
     "repeat_penalty", "repeat_last_n", "dry_multiplier",
 )
+TOOL_LEVELS = ("off", "read", "write", "full")
 
 def load_sessions():
     try:
@@ -1380,6 +1382,22 @@ def build_models(values: dict) -> dict:
         else:
             vision_ok = True
             vision_reason = "视觉可用（" + os.path.basename(mmproj_rel) + "）"
+        # ---- 按卡策略（卡段没写就回落全局，老配置行为不变）----
+        vflag = cfg_get(values, section, "vision", "").strip().lower()
+        vision_on = (vflag in ("true", "1", "yes", "on") if vflag
+                     else cfg_get(values, "vision", "enabled", "false").strip().lower() == "true")
+        wflag = cfg_get(values, section, "web", "").strip().lower()
+        web_on = (wflag in ("true", "1", "yes", "on") if wflag
+                  else cfg_get(values, "web", "enabled", "false").strip().lower() == "true")
+        tlevel = cfg_get(values, section, "tools_level", "").strip().lower()
+        if tlevel not in TOOL_LEVELS:
+            tlevel = cfg_get(values, "tools", "level", "off").strip().lower()
+        if tlevel not in TOOL_LEVELS:
+            tlevel = "off"
+        par_card = max(1, min(16, as_int(
+            cfg_get(values, section, "parallel", cfg_get(values, "server", "parallel", "1")), 1)))
+        fa_card = cfg_get(values, section, "flash_attn",
+                          cfg_get(values, "gpu", "flash_attn", "on")).strip().lower()
         models[role] = {
             "role": role,
             "builtin": bool(_info.get("builtin", True)),
@@ -1405,6 +1423,13 @@ def build_models(values: dict) -> dict:
             "vision_ok": vision_ok,
             "vision_reason": vision_reason,
             "mmproj": mmproj_rel,
+            # 按卡策略：视觉/联网/工具上限/并发/FA（回落全局）
+            "vision": bool(vision_on and vision_ok),
+            "web": bool(web_on),
+            "tools_level": tlevel,
+            "parallel": par_card,
+            "flash_attn": fa_card in ("on", "true", "1", "yes"),
+            "extra_args": cfg_get(values, section, "extra_args", ""),
         }
     return models
 
@@ -1582,15 +1607,558 @@ def exec_tool(payload: dict) -> dict:
         except Exception:
             raise ValueError("args 不是合法 JSON")
     st = tools_state()
-    local_tools.set_web_config(web_cfg(parse_conf()))
+    values = parse_conf()
+    local_tools.set_web_config(web_cfg(values))
     level = str(payload.get("level") or st["level"]).strip().lower()
     if level not in local_tools.LEVELS:
         raise ValueError("level 非法")
+    role = str(payload.get("role") or "").strip().lower()
+    if role and role in all_roles(values):
+        # 按卡上限：会话里选得再高，也不能越过这张卡自己的上限
+        card = card_settings(values, role)
+        card_ceiling = card.get("tools_level") or "off"
+        if local_tools.LEVELS[level] > local_tools.LEVELS.get(card_ceiling, 0):
+            raise ValueError(f"「{role}」这张卡的工具上限是 {card_ceiling}，不能按 {level} 执行")
+        if name in ("web_search", "web_fetch") and not card.get("web"):
+            return {"ok": False, "tool": name, "error": f"「{role}」这张卡没有开联网",
+                    "hint": "在这张卡的一键配置里打开联网，或换一张允许联网的卡"}
     if local_tools.LEVELS[level] > local_tools.LEVELS[st["ceiling"]]:
         raise ValueError(f"超出本机允许的上限（{st['ceiling']}）")
     result = local_tools.run(name, args, level, st["workspace"])
-    log(f"tool {name} level={level} ceiling={st['ceiling']} ok={result.get('ok')}")
+    log(f"tool {name} level={level} role={role or '-'} ceiling={st['ceiling']} ok={result.get('ok')}")
     return result
+
+
+# --------------------------------------------------------------------------
+# 一键推荐：读 GGUF 头 + 按卡设置 + 硬件预算
+# --------------------------------------------------------------------------
+GGUF_TYPES = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
+              6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+KV_BYTES = {"f16": 2.0, "bf16": 2.0, "q8_0": 1.0625, "q5_1": 0.75, "q5_0": 0.6875,
+            "q4_1": 0.625, "q4_0": 0.5625, "iq4_nl": 0.5625}
+QUANT_BPP = (("q2", 0.36), ("q3", 0.45), ("q4", 0.58), ("q5", 0.72),
+             ("q6", 0.85), ("q8", 1.10), ("f16", 2.0), ("bf16", 2.0))
+BENCH_FILE = DATA_DIR / "bench.json"
+_GGUF_CACHE: dict = {}
+
+
+def gguf_meta(path_str: str) -> dict:
+    """只读 GGUF 头部的 KV 段：层数 / Q 头数 / KV 头数 / 隐层 / 训练上下文 / 专家数。
+
+    词表这类字符串数组只跳过不解析（15 万条会把启动拖死），只对需要的键取标量。
+    读失败返回空结构，调用方退回经验公式。
+    """
+    empty = {"ok": False, "arch": "", "layers": 0, "heads": 0, "heads_kv": 0,
+             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0}
+    try:
+        path = Path(path_str)
+        st = path.stat()
+        cache_key = (str(path), int(st.st_mtime), int(st.st_size))
+        if cache_key in _GGUF_CACHE:
+            return _GGUF_CACHE[cache_key]
+    except OSError:
+        return empty
+
+    out = dict(empty)
+    wanted = ("general.architecture", "general.file_type")
+    wanted_suffix = (".block_count", ".head_count_kv", ".head_count",
+                     ".embedding_length", ".context_length", ".expert_count")
+
+    def is_wanted(name: str) -> bool:
+        return name in wanted or name.endswith(wanted_suffix)
+
+    def read_str(fh) -> str:
+        n, = struct.unpack("<Q", fh.read(8))
+        return fh.read(int(n)).decode("utf-8", "replace")
+
+    def skip_val(fh, vtype) -> None:
+        if vtype == 8:
+            n, = struct.unpack("<Q", fh.read(8))
+            fh.seek(int(n), 1)
+            return
+        if vtype == 9:
+            atype, = struct.unpack("<I", fh.read(4))
+            n, = struct.unpack("<Q", fh.read(8))
+            if int(n) > 2_000_000:
+                raise ValueError("array too big")
+            for _ in range(int(n)):
+                skip_val(fh, atype)
+            return
+        fmt = GGUF_TYPES.get(vtype)
+        if not fmt:
+            raise ValueError("bad value type")
+        fh.seek(struct.calcsize("<" + fmt), 1)
+
+    def read_val(fh, vtype):
+        if vtype == 8:
+            return read_str(fh)
+        if vtype == 9:
+            atype, = struct.unpack("<I", fh.read(4))
+            n, = struct.unpack("<Q", fh.read(8))
+            if int(n) > 2_000_000:
+                raise ValueError("array too big")
+            first = None
+            for i in range(int(n)):
+                if i == 0:
+                    first = read_val(fh, atype)
+                else:
+                    skip_val(fh, atype)
+            return first
+        fmt = GGUF_TYPES.get(vtype)
+        if not fmt:
+            raise ValueError("bad value type")
+        size = struct.calcsize("<" + fmt)
+        return struct.unpack("<" + fmt, fh.read(size))[0]
+
+    try:
+        with open(path_str, "rb") as fh:
+            if fh.read(4) != b"GGUF":
+                return empty
+            fh.seek(8)                       # 跳过 magic(4) + version(4)
+            n_tensors, n_kv = struct.unpack("<QQ", fh.read(16))
+            for _ in range(int(n_kv)):
+                name = read_str(fh)
+                vtype, = struct.unpack("<I", fh.read(4))
+                if not is_wanted(name):
+                    skip_val(fh, vtype)
+                    continue
+                val = read_val(fh, vtype)
+                if name == "general.architecture" and isinstance(val, str):
+                    out["arch"] = val
+                elif name == "general.file_type":
+                    out["file_type"] = int(val or 0)
+                elif name.endswith(".block_count"):
+                    out["layers"] = int(val or 0)
+                elif name.endswith(".head_count_kv"):
+                    out["heads_kv"] = int(val or 0)
+                elif name.endswith(".head_count"):
+                    out["heads"] = int(val or 0)
+                elif name.endswith(".embedding_length"):
+                    out["embd"] = int(val or 0)
+                elif name.endswith(".context_length"):
+                    out["ctx_train"] = int(val or 0)
+                elif name.endswith(".expert_count"):
+                    out["experts"] = int(val or 0)
+        out["ok"] = out["layers"] > 0
+    except Exception:  # noqa: BLE001
+        out = dict(empty)
+    _GGUF_CACHE[cache_key] = out
+    return out
+
+
+def kv_cache_mb(meta: dict, ctx: int, ctk: str, ctv: str) -> float:
+    """KV cache 显存：ctx × 层数 × KV头 × 头维 × (K字节 + V字节)。"""
+    layers = int(meta.get("layers") or 0)
+    heads = int(meta.get("heads") or 0)
+    embd = int(meta.get("embd") or 0)
+    hkv = int(meta.get("heads_kv") or heads)
+    if not (layers and heads and embd):
+        # 退回经验公式：0.45 MiB /（1024 ctx × 1 层）
+        return (ctx / 1024.0) * max(1, layers or 32) * 0.45
+    head_dim = embd / heads
+    per_token = hkv * head_dim * (KV_BYTES.get(ctk, 1.0) + KV_BYTES.get(ctv, 1.0))
+    return ctx * layers * per_token / (1024 * 1024)
+
+
+def compute_buffer_mb(ctx: int) -> float:
+    """计算缓冲（batch/ubatch/graph）：ctx 越大留得越多，经验值。"""
+    return 320.0 + (ctx / 1024.0) * 6.0
+
+
+def card_settings(values: dict, role: str) -> dict:
+    """这张卡的「策略类」设置：视觉 / 联网 / 工具上限 / 并发 / FA。
+
+    统一从 build_models 取（卡段没写就回落全局），避免两处各算一套。
+    """
+    info = build_models(values).get(role) or {}
+    return {
+        "role": role,
+        "section": info.get("section") or ("gpu" if role == "base" else role),
+        "vision": bool(info.get("vision")),
+        "vision_ok": bool(info.get("vision_ok")),
+        "vision_reason": info.get("vision_reason") or "",
+        "web": bool(info.get("web")),
+        "tools_level": info.get("tools_level") or "off",
+        "parallel": int(info.get("parallel") or 1),
+        "flash_attn": bool(info.get("flash_attn")),
+        "extra_args": info.get("extra_args") or "",
+    }
+
+
+def hardware_snapshot(exclude_role: str = "") -> dict:
+    """探测硬件 + 算「这张卡能用多少显存」。
+
+    常驻模式下要把其它实例已经占的显存扣掉，否则推荐会按满显存算、一开就 OOM。
+    """
+    values = parse_conf()
+    gpu = gpu_info() or {}
+    mem = memory_info(0) or {}
+    total = int(gpu.get("total_mb") or 0)
+    others = 0
+    if pool_cfg(values)["enabled"]:
+        for role, inst in pool_instance_info(values).items():
+            if role == exclude_role or not inst.get("running"):
+                continue
+            others += int(inst.get("vram_measured_mb") or inst.get("vram_mb")
+                          or inst.get("vram_est_mb") or 0)
+    try:
+        free_disk = shutil.disk_usage(str(ROOT)).free / (1024 ** 3)
+    except OSError:
+        free_disk = 0.0
+    return {
+        "gpu_name": gpu.get("name") or "",
+        "vram_total_mb": total,
+        "vram_used_mb": int(gpu.get("used_mb") or 0),
+        "vram_others_mb": others,
+        "vram_free_mb": max(0, total - others - 400),   # 留 400MB 余量给桌面/其它
+        "ram_total_gb": float(mem.get("total_gb") or 0),
+        "ram_used_gb": float(mem.get("used_gb") or 0),
+        "cpu_threads": os.cpu_count() or 0,
+        "disk_free_gb": round(free_disk, 1),
+    }
+
+
+PURPOSE_PROFILES = {
+    "chat": {
+        "max_tokens": 4096,
+        "sampling": {"temp": "0.80", "top_p": "0.95", "top_k": "40", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.05", "repeat_last_n": "64"},
+    },
+    "code": {
+        "max_tokens": 8192,
+        "sampling": {"temp": "0.25", "top_p": "0.90", "top_k": "20", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.03", "repeat_last_n": "64"},
+    },
+    "longtext": {
+        "max_tokens": 8192,
+        "sampling": {"temp": "0.60", "top_p": "0.90", "top_k": "30", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.05", "repeat_last_n": "128"},
+    },
+    "translate": {
+        "max_tokens": 4096,
+        "sampling": {"temp": "0.20", "top_p": "0.90", "top_k": "20", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.03", "repeat_last_n": "64"},
+    },
+    "rp": {
+        "max_tokens": 4096,
+        "sampling": {"temp": "1.00", "top_p": "0.98", "top_k": "60", "min_p": "0.02",
+                     "presence_penalty": "0.30", "frequency_penalty": "0.10",
+                     "repeat_penalty": "1.08", "repeat_last_n": "128"},
+    },
+}
+PURPOSE_ORDER = ("code", "translate", "longtext", "rp", "chat")
+
+
+def load_bench() -> dict:
+    try:
+        data = json.loads(BENCH_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_bench(role: str, entry: dict) -> None:
+    data = load_bench()
+    data[role] = entry
+    try:
+        BENCH_FILE.parent.mkdir(parents=True, exist_ok=True)
+        BENCH_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _extra_without_nmoe(text: str) -> str:
+    return " ".join(t for t in str(text or "").split()
+                    if not t.startswith("--n-cpu-moe") and not t.startswith("--cpu-moe"))
+
+
+def recommend_card(payload: dict) -> dict:
+    """根据硬件 + 问卷，给这张卡一套建议值（只算不写）。"""
+    values = parse_conf()
+    role = str(payload.get("model") or "").strip().lower() or cfg_get(values, "models", "active", "base")
+    roles = all_roles(values)
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    info = build_models(values).get(role) or {}
+    meta = gguf_meta(info.get("path") or "")
+    cur = card_settings(values, role)
+    ans = payload.get("answers") or {}
+
+    purposes = [p for p in (ans.get("purposes") or ["chat"]) if p in PURPOSE_PROFILES] or ["chat"]
+    purpose = next((p for p in PURPOSE_ORDER if p in purposes), "chat")
+    profile = PURPOSE_PROFILES[purpose]
+    quality = max(0, min(100, as_int(ans.get("quality"), 60)))
+    ctx_per = max(2048, min(as_int(ans.get("ctx_per"), 32768), 262144))
+    sessions = max(1, min(as_int(ans.get("sessions"), 1), 8))
+    offload_ok = bool(ans.get("offload"))
+    want_vision = bool(ans.get("vision"))
+    want_web = bool(ans.get("web"))
+    tools_level = str(ans.get("tools_level") or "read").strip().lower()
+    if tools_level not in TOOL_LEVELS:
+        tools_level = "read"
+
+    notes = []
+    ctx_train = int(meta.get("ctx_train") or 0)
+    if ctx_train and ctx_per * sessions > ctx_train:
+        ctx_per = max(2048, ctx_train // sessions)
+        notes.append(f"模型训练上下文只有 {ctx_train}，每会话上下文收到 {ctx_per}")
+    # llama.cpp 的 -c 是总量：每会话 × 并发
+    ctx = ctx_per * sessions
+
+    if quality >= 66:
+        ctk, ctv = "q8_0", "q8_0"
+    elif quality >= 33:
+        ctk, ctv = "q8_0", "q4_0"
+    else:
+        ctk, ctv = "q4_0", "q4_0"
+
+    hw = hardware_snapshot(exclude_role=role)
+    avail = hw["vram_free_mb"]
+    weights_mb = (info.get("size") or 0) / (1024 * 1024)
+    layers = int(meta.get("layers") or 0) or 99
+    experts = int(meta.get("experts") or 0)
+
+    mmproj_mb = 0.0
+    vision = False
+    if want_vision:
+        if info.get("vision_ok") and info.get("mmproj"):
+            p = resolve_path(info["mmproj"])
+            mmproj_mb = image_size(p) / (1024 * 1024) if p.exists() else 0
+            vision = True
+            notes.append(f"视觉投影约占 {mmproj_mb:.0f} MiB 显存（{os.path.basename(info['mmproj'])}）")
+        else:
+            notes.append("这张卡没有可用的 mmproj，视觉已关闭：" + (info.get("vision_reason") or "未配置投影"))
+
+    kv_total = kv_cache_mb(meta, ctx, ctk, ctv)
+
+    def need_mb(ngl: int, nmoe: int) -> float:
+        """GPU 侧占用：权重（按上卡比例）+ 对应层 KV + 计算缓冲 + 投影。"""
+        share = 1.0
+        if experts and nmoe:
+            share = max(0.05, 1.0 - 0.9 * (nmoe / max(1, layers)))
+        elif ngl < layers:
+            share = max(0.02, ngl / layers)
+        return weights_mb * share + kv_total * share + compute_buffer_mb(ctx) + mmproj_mb
+
+    config: dict = {}
+    while True:
+        # MoE 优先「专家放 CPU」：注意力层全留 GPU 比砍 ngl 快得多
+        if experts and offload_ok:
+            for nmoe_try in range(1, layers + 1):
+                if need_mb(layers, nmoe_try) <= avail:
+                    config = {"ngl": layers, "nmoe": nmoe_try}
+                    break
+        if not config:
+            for ngl_try in range(layers, -1, -1):
+                if need_mb(ngl_try, 0) <= avail:
+                    config = {"ngl": ngl_try, "nmoe": 0}
+                    break
+        if config:
+            break
+        if ctx_per > 2048:
+            ctx_per //= 2
+            ctx = ctx_per * sessions
+            kv_total = kv_cache_mb(meta, ctx, ctk, ctv)
+            notes.append(f"显存放不下，每会话上下文缩到 {ctx_per}")
+            continue
+        config = {"ngl": 0, "nmoe": 0}
+        break
+
+    ngl, nmoe = config["ngl"], config["nmoe"]
+    # GPU 份额：砍 ngl 时按层数比例；MoE 下把专家放 CPU 后只剩注意力/输出层
+    if experts and nmoe:
+        gpu_share = max(0.05, 1.0 - 0.9 * (nmoe / max(1, layers)))
+    elif ngl < layers:
+        gpu_share = max(0.02, ngl / layers)
+    else:
+        gpu_share = 1.0
+    if nmoe and experts:
+        notes.append(f"专家层放 CPU（--n-cpu-moe {nmoe}/{layers}）：显存换速度，注意力层仍全在 GPU")
+    if ngl < layers and not nmoe:
+        notes.append(f"显存只够 {ngl}/{layers} 层上 GPU，其余走 CPU")
+    if not offload_ok and ngl < layers:
+        notes.append("按「必须全上显存」放不下：最多只能 %d/%d 层。建议允许溢出到内存，或换更小的量化"
+                     % (ngl, layers))
+
+    if want_web and not web_cfg(values)["enabled"]:
+        notes.append("全局联网总开关是关的（[web] enabled=false）：卡上开了联网，还要在控制台把「联网」打开一次")
+
+    extra = _extra_without_nmoe(cur.get("extra_args") or "")
+    if nmoe:
+        extra = (extra + f" --n-cpu-moe {nmoe}").strip()
+
+    # 速度：优先用这张卡实测过的 tok/s（同量化、同 ctx 档）
+    bench = load_bench().get(role) or {}
+    weights_gb = max(0.1, weights_mb / 1024)
+    tps_src = ""
+    tps = 0.0
+    if bench.get("tps") and abs(int(bench.get("ctx") or 0) - ctx) <= max(4096, ctx // 4):
+        tps, tps_src = float(bench["tps"]), "实测（近似配置）"
+    else:
+        bw = 320.0 if "5060" in (hw["gpu_name"] or "") else 300.0
+        eff = 0.85 if (ngl >= layers and not nmoe) else 0.5
+        tps = round(bw / weights_gb * eff, 1)
+        tps_src = "按带宽粗估"
+        if nmoe:
+            tps = round(tps * 0.55, 1)
+            tps_src += "（含专家下 CPU）"
+
+    # 质量档：参数量 × 量化（经验值）
+    qtext = str(info.get("quant") or "").lower()
+    bpp = 0.58
+    for pref, v in QUANT_BPP:
+        if pref in qtext:
+            bpp = v
+            break
+    params_b = (weights_mb * 1024 * 1024) / (bpp * 1e9) if weights_mb else 0
+    if params_b >= 30:
+        tier = "高"
+    elif params_b >= 10:
+        tier = "中高"
+    elif params_b >= 4:
+        tier = "中"
+    elif params_b > 0:
+        tier = "低"
+    else:
+        tier = "未知"
+
+    peak = need_mb(ngl, nmoe)
+    vram_fits = bool(avail <= 0 or peak <= avail)
+    # 「必须全上显存」时，光 vram 装得下不算数，得真的每层都在 GPU 上
+    fits = bool(vram_fits and (offload_ok or ngl >= layers))
+
+    proposed = {
+        "n_gpu_layers": str(ngl),
+        "ctx_size": str(ctx),
+        "parallel": str(sessions),
+        "cache_type_k": ctk,
+        "cache_type_v": ctv,
+        "flash_attn": "on",
+        "max_tokens": str(profile["max_tokens"]),
+        "extra_args": extra,
+        "vision": "true" if vision else "false",
+        "web": "true" if want_web else "false",
+        "tools_level": tools_level,
+    }
+    proposed.update(profile["sampling"])
+
+    reasons = [
+        f"用途：{'/'.join(purposes)} → 采样偏向「{purpose}」，max_tokens {profile['max_tokens']}",
+        f"每会话 {ctx_per} × 并发 {sessions} = 总上下文 {ctx}（llama.cpp 的 -c 是总量）",
+        f"质量 {quality}% → KV 量化 {ctk}/{ctv}",
+    ]
+    if hw["vram_others_mb"]:
+        reasons.append(f"已扣除其它常驻实例占用的 {hw['vram_others_mb']} MiB")
+
+    return {
+        "role": role,
+        "label": info.get("label") or role,
+        "answers": {"purposes": purposes, "quality": quality, "ctx_per": ctx_per,
+                    "sessions": sessions, "offload": offload_ok,
+                    "vision": vision, "web": want_web, "tools_level": tools_level},
+        "hardware": hw,
+        "gguf": meta,
+        "current": {
+            "n_gpu_layers": str(info.get("ngl")),
+            "ctx_size": str(info.get("ctx")),
+            "parallel": str(cur["parallel"]),
+            "cache_type_k": info.get("ctk"),
+            "cache_type_v": info.get("ctv"),
+            "flash_attn": "on" if cur["flash_attn"] else "off",
+            "max_tokens": str(info.get("max_tokens")),
+            "extra_args": cur.get("extra_args") or "",
+            "vision": "true" if cur["vision"] else "false",
+            "web": "true" if cur["web"] else "false",
+            "tools_level": cur["tools_level"],
+            **{k: (info.get("sampling") or {}).get(k, "") for k in SAMPLING_KEYS},
+        },
+        "proposed": proposed,
+        "budget": {
+            "vram_total_mb": hw["vram_total_mb"],
+            "vram_others_mb": hw["vram_others_mb"],
+            "reserve_mb": 400,
+            "available_mb": round(avail),
+            "weights_mb": round(weights_mb),
+            "weights_gpu_mb": round(weights_mb * gpu_share),
+            "kv_mb": round(kv_total),
+            "kv_gpu_mb": round(kv_total * gpu_share),
+            "buffer_mb": round(compute_buffer_mb(ctx)),
+            "mmproj_mb": round(mmproj_mb),
+            "peak_mb": round(peak),
+            "gpu_share": round(gpu_share, 3),
+            "fits": fits,
+            "vram_fits": vram_fits,
+        },
+        "estimate": {"tps": tps, "tps_src": tps_src,
+                     "params_b": round(params_b, 1), "quality_tier": tier},
+        "reasons": reasons,
+        "notes": notes,
+    }
+
+
+def apply_recommend(payload: dict) -> dict:
+    """把建议值写回这张卡（只写配置，不重启）。"""
+    values = parse_conf()
+    role = str(payload.get("model") or "").strip().lower()
+    roles = all_roles(values)
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    section = "gpu" if role == "base" else role
+    p = payload.get("apply") or {}
+    if not isinstance(p, dict):
+        raise ValueError("apply 必须是对象")
+
+    def _int(key, lo, hi):
+        v = as_int(p.get(key), lo)
+        return max(lo, min(hi, v))
+
+    ngl = _int("n_gpu_layers", 0, 256)
+    ctx = _int("ctx_size", 512, 1048576)
+    parallel = _int("parallel", 1, 16)
+    max_tokens = _int("max_tokens", 16, 32768)
+    ctk = str(p.get("cache_type_k") or "q8_0").lower()
+    ctv = str(p.get("cache_type_v") or "q8_0").lower()
+    if ctk not in CACHE_TYPES or ctv not in CACHE_TYPES:
+        raise ValueError("KV cache 类型不支持")
+    fa = "on" if str(p.get("flash_attn") or "on").lower() in ("on", "true", "1", "yes") else "off"
+    vision = "true" if str(p.get("vision") or "false").lower() in ("true", "1", "yes", "on") else "false"
+    web = "true" if str(p.get("web") or "false").lower() in ("true", "1", "yes", "on") else "false"
+    tools_level = str(p.get("tools_level") or "off").lower()
+    if tools_level not in TOOL_LEVELS:
+        tools_level = "off"
+    if vision == "true" and not (build_models(values).get(role) or {}).get("vision_ok"):
+        raise ValueError("这张卡没有可用的 mmproj，不能开视觉")
+
+    updates = {section: {
+        "n_gpu_layers": str(ngl),
+        "ctx_size": str(ctx),
+        "cache_type_k": ctk,
+        "cache_type_v": ctv,
+        "flash_attn": fa,
+        "max_tokens": str(max_tokens),
+        "parallel": str(parallel),
+        "vision": vision,
+        "web": web,
+        "tools_level": tools_level,
+        "extra_args": str(p.get("extra_args") or "").replace("\n", " ").strip(),
+    }}
+    for key in SAMPLING_KEYS:
+        raw = p.get(key)
+        if raw in (None, ""):
+            continue
+        try:
+            float(str(raw))
+        except ValueError:
+            raise ValueError(f"采样参数 {key} 不是数字：{raw}") from None
+        updates[section][key] = str(raw).strip()
+    backup_conf()
+    update_conf(updates)
+    log(f"recommend applied: {role} ngl={ngl} ctx={ctx} parallel={parallel} kv={ctk}/{ctv} ")
+    return {"ok": True, "role": role, "written": updates[section]}
 
 
 def build_state() -> dict:
@@ -2385,6 +2953,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(exec_tool(payload))
                 except ValueError as exc:
                     return self._error(str(exc), 400)
+            if path == "/api/recommend":
+                try:
+                    return self._json(recommend_card(payload))
+                except ValueError as exc:
+                    return self._error(str(exc), 400)
+            if path == "/api/recommend/apply":
+                try:
+                    return self._json(apply_recommend(payload))
+                except ValueError as exc:
+                    return self._error(str(exc), 400)
             if path == "/api/apply":
                 return self._apply(payload)
             if path == "/api/restart":
@@ -2492,9 +3070,11 @@ class Handler(BaseHTTPRequestHandler):
                 "cache_type_k": ctk,
                 "cache_type_v": ctv,
                 "flash_attn": "on" if fa else "off",
+                # 并发槽和视觉改成按卡写（启动器按卡读、回落全局）
+                "parallel": str(parallel),
+                "vision": "true" if vision else "false",
             },
-            "server": {"threads": str(threads), "parallel": str(parallel)},
-            "vision": {"enabled": "true" if vision else "false"},
+            "server": {"threads": str(threads)},
         }
         # 记住这个模型对视觉投影的意愿（换模型再切回来时恢复）
         try:
@@ -2505,7 +3085,7 @@ class Handler(BaseHTTPRequestHandler):
         _info = build_models(values).get(role) or {}
         if not _info.get("vision_ok"):
             # 投影缺失或与模型名不匹配时不能开视觉，否则 llama-server 起不来
-            updates["vision"]["enabled"] = "false"
+            updates[section]["vision"] = "false"
             log(f"vision disabled for {role}: {_info.get('vision_reason') or '不可用'}")
 
         sampling = {}
@@ -2537,10 +3117,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error("max_tokens 需在 16..32768 之间")
             updates.setdefault(section, {})["max_tokens"] = str(max_tokens)
 
-        # threads/parallel 写在 [server] 段，是所有实例共用的全局项
+        # threads 是 [server] 里的全局项；并发/视觉已经按卡写，不再算全局变更
         old_threads = as_int(cfg_get(values, "server", "threads", "0"), 0)
-        old_parallel = as_int(cfg_get(values, "server", "parallel", "0"), 0)
-        global_changed = (old_threads != threads) or (old_parallel != parallel)
+        global_changed = (old_threads != threads)
 
         backup_conf()
         update_conf(updates)
@@ -2643,13 +3222,30 @@ class Handler(BaseHTTPRequestHandler):
                     content = "（思考过程）" + reasoning.strip()
         except (KeyError, IndexError, TypeError):
             pass
+        tps_val = round(timings.get("predicted_per_second")
+                        or (completion / elapsed if elapsed else 0), 1)
+        # 记下这张卡的实测速度，一键推荐里优先用它（比按带宽估的准）
+        bench_role = str(payload.get("role") or "").strip().lower()
+        if not bench_role:
+            for r, m in (build_models(values) or {}).items():
+                if m.get("alias") == loaded.get("id"):
+                    bench_role = r
+                    break
+        if not bench_role:
+            bench_role = cfg_get(values, "models", "active", "base")
+        try:
+            save_bench(bench_role, {"tps": tps_val,
+                                    "ctx": int(loaded.get("n_ctx") or 0),
+                                    "ts": int(time.time())})
+        except Exception:  # noqa: BLE001
+            pass
         return self._json({
             "ok": True,
             "model": loaded["id"],
             "elapsed_ms": round(elapsed * 1000),
             "completion_tokens": completion,
             "prompt_tokens": usage.get("prompt_tokens"),
-            "tps": round(timings.get("predicted_per_second") or (completion / elapsed if elapsed else 0), 1),
+            "tps": tps_val,
             "prompt_tps": round(timings.get("prompt_per_second") or 0, 1) or None,
             "text": content[:400],
         })
