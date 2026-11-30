@@ -26,3 +26,5 @@ panel/sessions/
 *.tmp
 # 编译用的 WebView2 托管 DLL（从本机安装目录拷进来，不入库）
 chat-app/lib/*.dll
+# 面板自动备份的 conf（运行时产物）
+panel/backups/
