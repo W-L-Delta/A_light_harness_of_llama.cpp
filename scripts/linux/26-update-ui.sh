@@ -143,7 +143,7 @@ fi
 
 say "6. 自检"
 python3 - <<'PY'
-import json, urllib.request
+import json, os, urllib.request
 def get(url, timeout=10):
     return json.loads(urllib.request.urlopen(url, timeout=timeout).read().decode())
 try:
@@ -159,6 +159,17 @@ try:
     else:
         print("   代码  : !! 面板还是旧进程（state 里没有 trust 字段）")
         print("           → 重启没成功，请执行： sudo systemctl restart llama-panel")
+    # 工作区检查：Linux 上最常见的坑是 conf 里还留着 Windows 路径，文件工具全落到奇怪的地方
+    t = get("http://127.0.0.1:8090/api/tools")
+    ws = t.get("workspace") or ""
+    note = t.get("workspace_note") or ""
+    if ws and os.path.isdir(ws):
+        print(f"   工作区: ok  {ws}")
+    else:
+        print(f"   工作区: !! 不可用 {ws}")
+    if note:
+        print(f"           {note}")
+        print("           → 改 ~/llama-ui/scripts/llama.conf.ini 的 [tools] workspace，不用重启面板")
 except Exception as e:
     print("   面板 API 读取失败:", e)
 PY

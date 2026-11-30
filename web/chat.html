@@ -2706,6 +2706,7 @@ function syncSkinCfg() {
       ? "关闭：新会话默认不带工具"
       : "新会话默认 " + PERM_LABEL[toolCfg.level] + "（" + on.join(" / ") + "）";
     $("toolHint").textContent = base + " · 沙箱根 " + (toolCfg.workspace || "—") +
+      (toolCfg.workspace_note ? "（⚠ " + toolCfg.workspace_note + "）" : "") +
       " · 单个会话的权限在输入框左边的 🔒 按钮里改";
   }
   // 设置弹窗是后来注入的，用事件委托避免绑定时机问题
