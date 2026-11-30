@@ -175,6 +175,16 @@
     border-radius:6px;background:#0d131b;color:var(--dim);font:inherit;padding:2px 8px;cursor:pointer}
   .amsg-meta .copy:hover{color:var(--accent);border-color:var(--accent)}
   .amsg-meta .copy.ok{color:#2fbf8f;border-color:rgba(47,191,143,.55)}
+  .amsg-meta .act{display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;
+    border-radius:6px;background:none;color:var(--dim2);font:inherit;padding:2px 6px;cursor:pointer}
+  .amsg-meta .act:hover{color:var(--accent);border-color:var(--line2);background:#0d131b}
+  /* 代码块右上角的复制按钮（hover 才出现，不抢视线） */
+  .bub pre{position:relative}
+  .code-copy{position:absolute;top:6px;right:6px;font:11px/1 ui-monospace,Consolas,monospace;
+    color:var(--dim);background:rgba(10,14,20,.88);border:1px solid var(--line2);border-radius:5px;
+    padding:3px 7px;cursor:pointer;opacity:.35;transition:opacity .12s;z-index:2}
+  .bub pre:hover .code-copy{opacity:1}
+  .code-copy.ok{color:#2fbf8f;border-color:rgba(47,191,143,.55)}
   .empty{margin:auto;text-align:center;color:var(--dim2);font-size:13px;padding:40px 20px}
   .empty b{display:block;color:var(--dim);font-size:15px;margin-bottom:8px}
 
@@ -1062,6 +1072,7 @@ function syncSkinCfg() {
       + '">' + esc(label) + '</div><div class="bub"></div>';
     const bub = row.querySelector(".bub");
     bub.innerHTML = md(text || "");
+    enhanceCode(bub);   // 代码块加复制按钮
     // 思考过程：只用于显示，绝不回传给模型（见 toApiMessage）
     if (role === "assistant" && reasoning) {
       bub.insertAdjacentHTML("afterbegin", buildThink(reasoning));
@@ -1149,7 +1160,7 @@ function syncSkinCfg() {
       return !!ok;
     } catch (e) { return false; }
   }
-  function appendMsgMeta(bub, meta, text) {
+  function appendMsgMeta(bub, meta, text, isLast) {
     if (!bub || !meta) return;
     const tok = Math.max(0, Number(meta.t) || 0);
     const ms = Math.max(0, Number(meta.ms) || 0);
@@ -1158,6 +1169,9 @@ function syncSkinCfg() {
     box.className = "amsg-meta";
     box.innerHTML =
       '<button class="copy" type="button" title="复制这条回答的原文">⧉ 复制</button>'
+      // 只有最后一条回答能重新生成/删除：中间的轮次一改，后面的对话和工具调用就接不上了
+      + (isLast ? '<button class="act regen" type="button" title="重新生成这条回答">↻ 重新生成</button>'
+                + '<button class="act del" type="button" title="删除这一轮（提问+回答）">✕ 删除本轮</button>' : "")
       + (tok ? '<span class="tok" title="prompt ' + (Number(meta.p) || 0)
               + " · completion " + (Number(meta.c) || 0) + '">⚡ ' + fmtTok(tok) + " tok</span>" : "")
       + (speed ? '<span class="spd" title="completion ÷ 本轮耗时">' + speed.toFixed(1) + " tok/s</span>" : "")
@@ -1173,7 +1187,75 @@ function syncSkinCfg() {
         btn._t = setTimeout(() => { btn.textContent = "⧉ 复制"; btn.classList.remove("ok"); }, 1500);
       });
     }
+    const regen = box.querySelector(".regen");
+    if (regen) regen.addEventListener("click", () => regenerateAnswer());
+    const del = box.querySelector(".del");
+    if (del) del.addEventListener("click", () => deleteRound());
     bub.appendChild(box);
+  }
+
+  // 给渲染出来的代码块加「复制」按钮（hover 出现；innerHTML 重绘后要重新加）
+  function enhanceCode(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll("pre").forEach((pre) => {
+      if (pre.querySelector(".code-copy")) return;
+      const code = pre.querySelector("code");
+      if (!code || !code.textContent.trim()) return;
+      const btn = document.createElement("button");
+      btn.className = "code-copy";
+      btn.type = "button";
+      btn.textContent = "复制";
+      btn.title = "复制这段代码";
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const ok = await copyText(code.textContent.replace(/\n$/, ""));
+        btn.classList.toggle("ok", ok);
+        btn.textContent = ok ? "已复制" : "失败";
+        clearTimeout(btn._t);
+        btn._t = setTimeout(() => { btn.textContent = "复制"; btn.classList.remove("ok"); }, 1400);
+      });
+      pre.appendChild(btn);
+    });
+  }
+
+  // 单轮工具输出总预算：小模型上下文有限，工具结果堆太多会把问题和历史挤掉
+  let toolBudgetLeft = 20000;
+  function clipToolOutput(text) {
+    const cap = Math.min(8000, Math.max(0, toolBudgetLeft));
+    if (text.length <= cap) { toolBudgetLeft -= text.length; return text; }
+    toolBudgetLeft -= cap;
+    return text.slice(0, cap) + "\n…（本轮工具输出已达上限，需要细节请缩小范围再查）";
+  }
+
+  // 「重新生成」和「删除本轮」都只作用于最后一轮：中间的轮次一动，后面的 tool_calls 配对就断了
+  function lastUserIndex(c) {
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === "user") return i;
+    }
+    return -1;
+  }
+  async function regenerateAnswer() {
+    if (busy) return;
+    const c = conv();
+    const ui = lastUserIndex(c);
+    if (ui < 0) return;
+    c.messages.splice(ui + 1);      // 丢掉这轮的回答（含工具消息），提问保留
+    save();
+    renderChat();
+    await send({ regen: true });
+  }
+  async function deleteRound() {
+    if (busy) return;
+    const c = conv();
+    const ui = lastUserIndex(c);
+    if (ui < 0) return;
+    const ok = await confirmDlg("删除这一轮", "删掉这一轮的提问和回答？此操作不可撤销。");
+    if (!ok) return;
+    c.messages.splice(ui);
+    save();
+    renderChat();
+    updateTotalUsage();
+    toast("已删除这一轮");
   }
 
   // 这个会话里参与过的模型（去重，含当前选中的）
@@ -1214,8 +1296,10 @@ function syncSkinCfg() {
       const hasText = !!(m.content && m.content.trim());
       const bub = (m.tool_calls && !hasText && !m.reasoning)
         ? null : addRow(m.role, m.content, m.images, m.files, m.reasoning, m.model || c.model || "");
-      // 历史回答：用量条跟思考过程一样从消息里恢复
-      if (bub && m.role === "assistant" && m.meta) appendMsgMeta(bub, m.meta, m.content);
+      // 历史回答：用量条跟思考过程一样从消息里恢复（只有最后一条显示重新生成/删除）
+      if (bub && m.role === "assistant" && m.meta) {
+        appendMsgMeta(bub, m.meta, m.content, i === c.messages.length - 1);
+      }
       if (m.role === "assistant" && Array.isArray(m.created)) m.created.forEach((f) => renderFilePill($("thread"), f));
       if (m.tool_calls) {
         m.tool_calls.forEach((tc) => {
@@ -2122,18 +2206,20 @@ function syncSkinCfg() {
     answer = sanitizeAnswer(answer);
     if (reasoning || answer) {
       bub.innerHTML = (reasoning ? buildThink(reasoning) : "") + md(answer);
+      enhanceCode(bub);
     }
     return { answer, reasoning, finishReason, usage, ms: Math.max(1, performance.now() - r0),
              toolCalls: calls.filter(Boolean) };
   }
 
   async function send(opts) {
-    const text = $("input").value.trim();
-    const atts = pendingAtts.slice();
+    const regen = !!(opts && opts.regen);   // 重新生成：提问已经在会话里了，只重跑这一轮
+    const text = regen ? "" : $("input").value.trim();
+    const atts = regen ? [] : pendingAtts.slice();
     const imgs = atts.filter((a) => a.kind === "image");
     const txts = atts.filter((a) => a.kind === "text");
     if (busy) return;
-    if (!text && !atts.length) return;
+    if (!regen && !text && !atts.length) return;
     if (!modelId) { await connect(); if (!modelId) return; }
     // 先上锁再做任何 await：否则 buildSystem/maybeSummarize 期间用户能再发一条，
     // 两个流会互相覆盖 ctrl / streamingConv
@@ -2162,7 +2248,7 @@ function syncSkinCfg() {
         if (!go) return;          // 取消：不发送、不清空输入
       }
     }
-    $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach();
+    if (!regen) { $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach(); }
 
     let content = text;
     for (const a of txts) {
@@ -2171,7 +2257,7 @@ function syncSkinCfg() {
     }
 
     const convRef = conv();
-    if (true) {
+    if (!regen) {
       const umsg = { role: "user", content: content };
       if (imgs.length) umsg.images = imgs.map((x) => x.url);
       if (txts.length) umsg.files = txts.map((a) => ({ name: a.name, chars: a.text.length }));
@@ -2201,6 +2287,7 @@ function syncSkinCfg() {
 
     try {
       const toolUse = { web_search: 0, web_fetch: 0 };
+      toolBudgetLeft = 20000;   // 每轮重置工具输出预算
       const turnMsgs = [];   // 仅本轮请求使用，不写进会话、不显示
       const turnFiles = [];   // 本轮生成的文件，回答后显示气泡
       const WEB_SEARCH_CAP = 3;
@@ -2237,22 +2324,28 @@ function syncSkinCfg() {
             let args = {};
             try { args = JSON.parse(tc.function.arguments || "{}"); } catch (e) {}
             const meta = toolMeta(tc.function.name);
-            let out = "";
+            let r = null;
             if (!meta) {
-              out = "错误：未知工具 " + tc.function.name;
+              r = { ok: false, error: "未知工具 " + tc.function.name,
+                    hint: "可用工具见系统提示词里的 tools 列表" };
             } else if (needsApproval(tc.function.name, args) && !autoApproved(tc.function.name)) {
               const ans = await approveTool(tc.function.name, args);
               if (!ans || !ans.ok) {
-                out = "错误：用户拒绝执行";
+                r = { ok: false, error: "用户拒绝执行", hint: "换一种不需要批准的做法，或请用户在弹窗里点允许" };
               } else {
                 if (ans.remember) rememberApproval(tc.function.name);
-                try { const r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: convPerm() }); out = r.ok ? r.output : ("错误：" + r.error); }
-                catch (e) { out = "错误：" + e.message; }
+                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: convPerm() }); }
+                catch (e) { r = { ok: false, error: String(e.message || e) }; }
               }
             } else {
-              try { const r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: convPerm() }); out = r.ok ? r.output : ("错误：" + r.error); }
-              catch (e) { out = "错误：" + e.message; }
+              try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: convPerm() }); }
+              catch (e) { r = { ok: false, error: String(e.message || e) }; }
             }
+            // 失败统一成「❌ 工具 失败：原因 + 提示」，成功保持原样（read/grep 自带行号与路径）
+            let out = r && r.ok ? String(r.output || "")
+              : ("❌ " + tc.function.name + " 失败：" + ((r && r.error) || "未知错误")
+                 + (r && r.hint ? "\n提示：" + r.hint : ""));
+            out = clipToolOutput(out);
             renderTrace(bub, tc, out);
             trimWrittenArgs(tc, args, out);   // 正文已落盘，上下文里只留路径和字数
             { const cp = createdPath(tc, out); if (cp) turnFiles.push({ path: cp, name: cp.split(/[\\/]/).pop() }); }
@@ -2290,7 +2383,7 @@ function syncSkinCfg() {
         if (turnFiles.length) finalMsg.created = turnFiles;
         convRef.messages.push(finalMsg);
         if (turnFiles.length) turnFiles.forEach((f) => renderFilePill($("thread"), f));
-        appendMsgMeta(bub, finalMsg.meta, res.answer);
+        appendMsgMeta(bub, finalMsg.meta, res.answer, true);
         usage = res.usage;
         convRef.ctxUsed = usage
           ? (usage.prompt_tokens || 0) + (usage.completion_tokens || 0)
