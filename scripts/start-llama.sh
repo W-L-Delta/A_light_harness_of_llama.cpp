@@ -147,7 +147,7 @@ build_args() {
   port="$(gv server port 8080)"
   if [ -n "$INSTANCE_PORT" ]; then port="$INSTANCE_PORT"; fi
   threads="$(gv server threads 0)"
-  parallel="$(gv server parallel 1)"
+  parallel="$(gvr "$section" server parallel 1)"
   ngl="$(gvr "$section" gpu n_gpu_layers 99)"
   ctx="$(gvr "$section" gpu ctx_size 32768)"
   CTX_SIZE="$ctx"
@@ -174,8 +174,10 @@ build_args() {
     ARGS+=(-fa on)
   fi
 
-  # 视觉投影
-  if [ "$(gv vision enabled false)" = "true" ]; then
+  # 视觉投影：卡段 vision 优先，没写回落 [vision] enabled
+  local vision_on; vision_on="$(gv "$section" vision '')"
+  [ -z "$vision_on" ] && vision_on="$(gv vision enabled false)"
+  case "$vision_on" in true|1|yes|on)
     mmproj="$(gvr "$section" model mmproj '')"
     if [ -n "$mmproj" ]; then
       if resolved="$(resolve_model "$mmproj")"; then
@@ -183,8 +185,7 @@ build_args() {
       else
         warn "视觉投影文件不存在：$mmproj（已尝试多种路径）"
       fi
-    fi
-  fi
+    fi ;; esac
 
   # 采样参数（角色段优先，其次 [sampling]）
   local k flag v
