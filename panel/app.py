@@ -750,30 +750,40 @@ def save_vram_cache(data: dict) -> None:
         pass
 
 
-def gpu_process_mem() -> dict:
-    """每个 PID 的显存占用（MiB）。取不到就返回空字典。"""
+def gpu_process_mem(force: bool = False) -> dict:
+    """每个 PID 的显存占用（MiB）。取不到就返回空字典。同样缓存，避免轮询时反复拉 nvidia-smi。"""
+    now = time.time()
+    if not force and _GPUP_CACHE["at"] and (now - _GPUP_CACHE["at"]) < GPU_TTL:
+        return _GPUP_CACHE["data"]
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
             capture_output=True, timeout=6, creationflags=CREATE_NO_WINDOW)
     except Exception:  # noqa: BLE001
-        return {}
+        out = None
     mem = {}
-    for line in decode_bytes(out.stdout).splitlines():
-        parts = [x.strip() for x in line.split(",")]
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            mem[int(parts[0])] = int(parts[1])
+    if out is not None:
+        for line in decode_bytes(out.stdout).splitlines():
+            parts = [x.strip() for x in line.split(",")]
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                mem[int(parts[0])] = int(parts[1])
+    _GPUP_CACHE["at"] = now
+    _GPUP_CACHE["data"] = mem
     return mem
 
 
 def pool_instance_info(values: dict) -> dict:
+    cfg = pool_cfg(values)
+    enabled = bool(cfg["enabled"])
     ports = pool_port_map(values)
     models = build_models(values)
-    mem = gpu_process_mem()      # 只查一次：以前放在循环里，每个角色跑一遍 nvidia-smi
+    # 常驻关着就不做任何端口探测：以前每次 /api/state 都会对 8081 这类没监听的端口
+    # 做连接尝试，白等几百毫秒。仍返回条目（running=False），前端显示逻辑不变。
+    mem = gpu_process_mem() if enabled else {}
     out = {}
     for role, port in ports.items():
         info = models.get(role) or {}
-        alive = health(port)
+        alive = health(port) if enabled else False
         pid = 0
         try:
             raw = (PANEL_DIR.parent / "logs" / f"llama-server-{port}.pid")
@@ -791,8 +801,8 @@ def pool_instance_info(values: dict) -> dict:
             "vram_measured_mb": int((load_vram_cache().get(str(port)) or {}).get("vram") or 0),
             "ram_est_mb": estimate_ram_mb(values, role, info),
             "ram_measured_mb": int((load_vram_cache().get(str(port)) or {}).get("ram") or 0),
-            "port_busy": (not alive) and port_in_use(port),
-            "port_owner": "" if alive else (port_owner_hint(port) if port_in_use(port) else ""),
+            "port_busy": bool(enabled and (not alive) and port_in_use(port)),
+            "port_owner": "" if (alive or not enabled) else (port_owner_hint(port) if port_in_use(port) else ""),
             "label": info.get("label") or role,
             "alias": info.get("alias") or role,
             "size": info.get("size") or 0,
@@ -1134,7 +1144,14 @@ def memory_info(pid: int = 0):
             pass
     return info
 
-def gpu_info():
+def gpu_info(force: bool = False):
+    """GPU 名称/总显存/已用显存。缓存 2.5s：面板每 2.5s 轮询，不缓存等于一直拉 nvidia-smi。
+
+    需要精确读数的地方（测显存增量、一键推荐）传 force=True。
+    """
+    now = time.time()
+    if not force and _GPU_CACHE["at"] and (now - _GPU_CACHE["at"]) < GPU_TTL:
+        return _GPU_CACHE["data"]
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
@@ -1142,29 +1159,29 @@ def gpu_info():
         )
         line = out.stdout.strip().splitlines()[0]
         parts = [p.strip() for p in line.split(",")]
-        return {"name": parts[0], "total_mb": int(float(parts[1])), "used_mb": int(float(parts[2]))}
+        data = {"name": parts[0], "total_mb": int(float(parts[1])), "used_mb": int(float(parts[2]))}
     except Exception:
-        return None
+        data = None
+    _GPU_CACHE["at"] = now
+    _GPU_CACHE["data"] = data
+    return data
+
+_GPU_CACHE = {"at": 0.0, "data": None}
+_GPUP_CACHE = {"at": 0.0, "data": {}}
+GPU_TTL = 2.5
 
 KEEPALIVE_TASK = "llama-keepalive"
-_KA_CACHE = {"at": 0.0, "data": None}
-KA_TTL = 8.0
+_KA_CACHE = {"at": 0.0, "data": None, "busy": False}
+KA_TTL = 30.0
 
-def keepalive_state(force: bool = False) -> dict:
-    """查询计划任务 llama-keepalive（每 3 分钟 ensure-running）。
 
-    PowerShell 冷启动约 0.4s，所以结果缓存几秒，避免面板轮询把它打成重负载。
-    """
-    now = time.time()
-    if not force and _KA_CACHE["data"] is not None and (now - _KA_CACHE["at"]) < KA_TTL:
-        return _KA_CACHE["data"]
+def _keepalive_query() -> dict:
+    """真正去查一次计划任务（PowerShell 冷启动实测 2s 左右，别放在轮询路径上）。"""
     if not IS_WIN:
         data = keepalive_state_linux()
         # Linux 下服务是系统级 systemd 单元，面板无权切换，界面据此置灰
         data["readonly"] = True
         data.setdefault("note", "Linux 下由 systemd 管理：sudo systemctl enable/disable llama-server")
-        _KA_CACHE["at"] = now
-        _KA_CACHE["data"] = data
         return data
 
     script = r"""
@@ -1197,7 +1214,41 @@ if ($i.NextRunTime -and $i.NextRunTime.Year -gt 2000) { $next = $i.NextRunTime.T
             data = parsed
     except Exception as exc:  # noqa: BLE001
         data = {"exists": None, "enabled": None, "error": str(exc)}
+    return data
 
+
+def _keepalive_refresh_async() -> None:
+    if _KA_CACHE.get("busy"):
+        return
+    _KA_CACHE["busy"] = True
+
+    def work():
+        try:
+            data = _keepalive_query()
+            _KA_CACHE["data"] = data
+            _KA_CACHE["at"] = time.time()
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            _KA_CACHE["busy"] = False
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def keepalive_state(force: bool = False) -> dict:
+    """查询计划任务 llama-keepalive（每 3 分钟 ensure-running）。
+
+    缓存过期后返回旧值、后台刷新：PowerShell 查询要 2s，直接放在 /api/state 里
+    会让面板轮询每隔几十秒卡一次。切换开关时用 force=True 同步拿最新值。
+    """
+    now = time.time()
+    cached = _KA_CACHE["data"]
+    if not force and cached is not None and (now - _KA_CACHE["at"]) < KA_TTL:
+        return cached
+    if not force and cached is not None:
+        _keepalive_refresh_async()
+        return cached
+    data = _keepalive_query()
     _KA_CACHE["at"] = now
     _KA_CACHE["data"] = data
     return data
@@ -1675,6 +1726,8 @@ def gguf_meta(path_str: str) -> dict:
 
     def read_str(fh) -> str:
         n, = struct.unpack("<Q", fh.read(8))
+        if int(n) > 64 * 1024 * 1024:
+            raise ValueError("string too large")
         return fh.read(int(n)).decode("utf-8", "replace")
 
     def skip_val(fh, vtype) -> None:
@@ -1915,7 +1968,7 @@ def hardware_snapshot(exclude_role: str = "") -> dict:
     常驻模式下要把其它实例已经占的显存扣掉，否则推荐会按满显存算、一开就 OOM。
     """
     values = parse_conf()
-    gpu = gpu_info() or {}
+    gpu = gpu_info(force=True) or {}
     mem = memory_info(0) or {}
     total = int(gpu.get("total_mb") or 0)
     others = 0
@@ -2041,6 +2094,42 @@ def recommend_card(payload: dict) -> dict:
         ctk, ctv = "q4_0", "q4_0"
 
     hw = hardware_snapshot(exclude_role=role)
+    if hw["vram_total_mb"] <= 0:
+        # 探测不到 NVIDIA 显存（没独显 / 驱动没装 / nvidia-smi 不在 PATH）：
+        # 不要瞎给一套更差的参数（以前会一路缩到 ngl=0、ctx=2048），保留当前值并说明
+        keep = {
+            "n_gpu_layers": str(info.get("ngl", "")),
+            "ctx_size": str(info.get("ctx", "")),
+            "parallel": str(cur["parallel"]),
+            "cache_type_k": info.get("ctk") or "q8_0",
+            "cache_type_v": info.get("ctv") or "q8_0",
+            "flash_attn": "on" if cur["flash_attn"] else "off",
+            "max_tokens": str(info.get("max_tokens", "")),
+            "extra_args": cur.get("extra_args") or "",
+            "vision": "true" if cur["vision"] else "false",
+            "web": "true" if cur["web"] else "false",
+            "tools_level": cur["tools_level"],
+        }
+        return {
+            "role": role,
+            "label": info.get("label") or role,
+            "answers": {"purposes": purposes, "quality": quality, "ctx_per": ctx_per,
+                        "sessions": sessions, "offload": offload_ok,
+                        "vision": want_vision, "web": want_web, "tools_level": tools_level},
+            "hardware": hw,
+            "gguf": meta,
+            "current": dict(keep),
+            "proposed": keep,
+            "budget": {"vram_total_mb": 0, "vram_others_mb": 0, "reserve_mb": 400,
+                       "available_mb": 0, "weights_mb": 0, "weights_gpu_mb": 0,
+                       "kv_mb": 0, "kv_gpu_mb": 0, "buffer_mb": 0, "mmproj_mb": 0,
+                       "peak_mb": 0, "gpu_share": 1, "fits": False, "vram_fits": False},
+            "estimate": {"tps": 0, "tps_src": "探测不到显存", "params_b": 0, "quality_tier": "未知"},
+            "reasons": [],
+            "notes": ["探测不到 NVIDIA 显存（nvidia-smi 不可用 / 没有可用的独显驱动），算不出预算。"
+                      "已保留当前参数、不做改动；装好驱动后重试，或手动调 CPU 参数。"],
+            "gpu_missing": True,
+        }
     avail = hw["vram_free_mb"]
     weights_mb = (info.get("size") or 0) / (1024 * 1024)
     layers = int(meta.get("layers") or 0) or 99
@@ -2880,7 +2969,7 @@ class Handler(BaseHTTPRequestHandler):
                         owner = port_owner_hint(port) or "未知程序"
                         return self._error(
                             f"端口 {port} 已被占用：{owner}。请先停掉它，或在配置里给 [pool] 换一个 port_base。", 409)
-                before_gpu = (gpu_info() or {}).get("used_mb") or 0
+                before_gpu = (gpu_info(force=True) or {}).get("used_mb") or 0
                 before_ram = (memory_info(0) or {}).get("used_gb") or 0
                 log(f"pool instance {action}: {role} -> {' '.join(command[-3:])}")
                 # 输出重定向到文件而不是管道：llama-server 是被 Start-Process 拉起的孙进程，
@@ -2915,7 +3004,7 @@ class Handler(BaseHTTPRequestHandler):
                 ok = done.returncode == 0
                 if ok and action == "start":
                     # 用「启动前后总量差值」作为实测占用（WDDM 下拿不到每进程显存）
-                    after_v = (gpu_info() or {}).get("used_mb") or 0
+                    after_v = (gpu_info(force=True) or {}).get("used_mb") or 0
                     after_r = (memory_info(0) or {}).get("used_gb") or 0
                     dv = after_v - before_gpu
                     dr = int(round((after_r - before_ram) * 1024))
@@ -3304,7 +3393,7 @@ class Handler(BaseHTTPRequestHandler):
                 steps.append(pool_instance_cmd(r, "stop"))
                 steps.append(pool_instance_cmd(r, "start"))
                 targets.append(f"{labels.get(r, r)}:{ports[r]}")
-            message = ("配置已写入。threads/parallel 是全局项，正在重启全部 "
+            message = ("配置已写入。threads 是全局项，正在重启全部 "
                        + str(len(targets)) + " 个运行中的实例：" + "、".join(targets))
         elif role in ports and role in running:
             steps = [pool_instance_cmd(role, "stop"), pool_instance_cmd(role, "start")]
@@ -3443,6 +3532,8 @@ def main():
 
     httpd.daemon_threads = True
     SERVER = httpd
+    # 后台先查一次保活状态：PowerShell 要 2s，别让第一个 /api/state 干等
+    _keepalive_refresh_async()
     log(f"配置: {CONF}")
     log(f"服务: {url}")
     log("Ctrl+C 停止")
