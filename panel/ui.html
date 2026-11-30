@@ -2277,8 +2277,8 @@
 
   // ---------------- 信任等级 ----------------
   const TRUST_META = {
-    conservative: { label: "保守", ask: "always", steps: 3, desc: "每次调用都要确认" },
-    standard: { label: "标准", ask: "kind", steps: 8, desc: "同类操作只问一次" },
+    conservative: { label: "保守", ask: "always", steps: 3, desc: "每次写 / 删 / 执行都确认（读取不弹）" },
+    standard: { label: "标准", ask: "kind", steps: 8, desc: "写 / 删 / 执行每类第一次问（读取不弹）" },
     lenient: { label: "宽松", ask: "risk", steps: 15, desc: "只有执行命令 / 删除 / 工作区外写才问" },
     custom: { label: "自定义", ask: "kind", steps: 8, desc: "自己定询问策略和步数" },
   };
