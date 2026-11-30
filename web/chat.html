@@ -1972,10 +1972,11 @@ function syncSkinCfg() {
     const perm = effectivePerm();
     if (perm === "off") return null;
     const card = cardOf(modelId) || {};
-    const allowWeb = card.web !== false;
+    const webOff = !!(toolCfg.web && toolCfg.web.enabled === false);
     const list = (toolCfg.tools || []).filter((t) => {
       if (PERM_RANK[t.level] > PERM_RANK[perm]) return false;
-      if (!allowWeb && (t.name === "web_search" || t.name === "web_fetch")) return false;
+      // 联网工具：卡上没开、或者全局 [web] 总开关关着，都不下发（否则模型调了必失败，白费一步）
+      if ((t.name === "web_search" || t.name === "web_fetch") && (card.web === false || webOff)) return false;
       return true;
     });
     if (!list.length) return null;
@@ -1988,6 +1989,7 @@ function syncSkinCfg() {
   function updatePermChip() {
     const btn = $("btnPerm");
     if (!btn) return;
+    if (!state || !ws()) return;   // 会话还没加载完时别让这里把整页渲染打断
     const perm = effectivePerm();
     const raw = convPerm();
     btn.textContent = "🔒 " + (PERM_LABEL[perm] || "关闭");
@@ -2104,16 +2106,21 @@ function syncSkinCfg() {
               '<pre style="white-space:pre-wrap;word-break:break-all;background:#0b1018;border:1px solid var(--line2);' +
               'border-radius:8px;padding:10px;font-size:12px;max-height:200px;overflow:auto">' +
               esc(shortJson(args, 1200)) + "</pre>" +
-              '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--dim);cursor:pointer">' +
-              '<input type="checkbox" id="apRemember" style="width:auto;margin:0"' +
-              (pol.ask === "always" ? "" : " checked") + "> 本会话内「" + kindText + "」不再询问</label>" +
+              (pol.ask === "always"
+                ? '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--dim);cursor:pointer">' +
+                  '<input type="checkbox" id="apRemember" style="width:auto;margin:0"> 本会话内「' + kindText + '」不再询问</label>'
+                : '<div class="hintx" style="margin-top:10px">本等级固定：本会话内「' + kindText +
+                  '」只问一次，之后同类自动放行（🔒 菜单可清除已记住的批准）</div>') +
               '<div class="hintx">信任等级：' + (TRUST_LABEL[pol.level] || pol.level) +
               " · " + (ASK_LABEL[pol.ask] || pol.ask) + " · 最多 " + pol.steps +
-              " 步（🔒 菜单可清除已记住的批准）<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步</div>",
+              " 步<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步</div>",
         ok: "允许", cancel: "拒绝", danger: risk === "high",
         onOpen(box, close) {
           const yes = box.querySelector("[data-yes]");
-          yes.onclick = () => close({ ok: true, remember: !!box.querySelector("#apRemember").checked });
+          yes.onclick = () => {
+            const rb = box.querySelector("#apRemember");
+            close({ ok: true, remember: rb ? !!rb.checked : true });
+          };
         },
       }).then((v) => resolve(v));
     });
@@ -2461,6 +2468,38 @@ function syncSkinCfg() {
       const trust = trustPolicy();
       let stepsLeft = trust.steps;
       let stepsWarned = false;
+      let answered = false;
+
+      // 收尾统一走这里：正常最终回答、以及步数用尽后的兜底轮都用它
+      const settle = (res, bub) => {
+        if (!res.answer && !res.reasoning) {
+          bub.innerHTML = '<span style="color:var(--dim2)">（空回复，可能是 max_tokens 太小被思考吃光）</span>';
+        }
+        if (res.finishReason === "length") {
+          const warn = document.createElement("div");
+          warn.style.cssText = "color:var(--amber);font-size:11.5px;margin-top:8px";
+          warn.textContent = "⚠ 达到 max_tokens 上限被截断（当前 " + maxtokFor(modelId) + "），可在设置里调大";
+          bub.appendChild(warn);
+        }
+        const pTok = res.usage ? (Number(res.usage.prompt_tokens) || 0) : 0;
+        const cTok = res.usage ? (Number(res.usage.completion_tokens) || 0) : 0;
+        const finalMsg = {
+          role: "assistant", content: res.answer, model: modelId,
+          meta: { p: pTok, c: cTok, t: pTok + cTok,
+                  ms: Math.round(res.ms || 0), at: Date.now() },
+        };
+        if (res.reasoning) finalMsg.reasoning = capReasoning(res.reasoning);
+        if (turnFiles.length) finalMsg.created = turnFiles;
+        convRef.messages.push(finalMsg);
+        if (turnFiles.length) turnFiles.forEach((f) => renderFilePill($("thread"), f));
+        appendMsgMeta(bub, finalMsg.meta, res.answer, true);
+        usage = res.usage;
+        convRef.ctxUsed = usage
+          ? (usage.prompt_tokens || 0) + (usage.completion_tokens || 0)
+          : estimateTokens(convRef);
+        save();
+        answered = true;
+      };
 
       for (let round = 0; round <= trust.steps; round++) {
         // 联网工具用够次数就收走，避免小模型无限搜索
@@ -2553,31 +2592,23 @@ function syncSkinCfg() {
         }
 
         // 没有工具调用 → 这就是最终回答
-        if (!res.answer && !res.reasoning) bub.innerHTML = '<span style="color:var(--dim2)">（空回复，可能是 max_tokens 太小被思考吃光）</span>';
-        if (res.finishReason === "length") {
-          const warn = document.createElement("div");
-          warn.style.cssText = "color:var(--amber);font-size:11.5px;margin-top:8px";
-          warn.textContent = "⚠ 达到 max_tokens 上限被截断（当前 " + maxtokFor(modelId) + "），可在设置里调大";
-          bub.appendChild(warn);
-        }
-        const pTok = res.usage ? (Number(res.usage.prompt_tokens) || 0) : 0;
-        const cTok = res.usage ? (Number(res.usage.completion_tokens) || 0) : 0;
-        const finalMsg = {
-          role: "assistant", content: res.answer, model: modelId,
-          meta: { p: pTok, c: cTok, t: pTok + cTok,
-                  ms: Math.round(res.ms || 0), at: Date.now() },
-        };
-        if (res.reasoning) finalMsg.reasoning = capReasoning(res.reasoning);
-        if (turnFiles.length) finalMsg.created = turnFiles;
-        convRef.messages.push(finalMsg);
-        if (turnFiles.length) turnFiles.forEach((f) => renderFilePill($("thread"), f));
-        appendMsgMeta(bub, finalMsg.meta, res.answer, true);
-        usage = res.usage;
-        convRef.ctxUsed = usage
-          ? (usage.prompt_tokens || 0) + (usage.completion_tokens || 0)
-          : estimateTokens(convRef);
-        save();
+        settle(res, bub);
         break;
+      }
+
+      if (!answered && !aborted) {
+        // 步数用尽后模型还在调工具：强制一轮「不带工具」的收尾，保证一定有回答
+        turnMsgs.push({
+          role: "system",
+          content: "工具预算已经用完，这一轮不允许再调用工具。请直接用已经拿到的信息回答用户；信息不足就明说。",
+        });
+        const sysParts2 = [];
+        if (sys) sysParts2.push({ role: "system", content: sys });
+        if (summaryText) sysParts2.push({ role: "system", content: "【较早对话的摘要】\n" + summaryText });
+        const msgs2 = sysParts2.concat(turnMsgs).concat(convRef.messages.map((m) => toApiMessage(m, null)));
+        const bub2 = addRow("assistant", "", null, null, null, modelId);
+        const res2 = await streamRound(msgs2, bub2, null);
+        settle(res2, bub2);
       }
 
       refreshCtx();
