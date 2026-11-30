@@ -1398,6 +1398,7 @@ def build_models(values: dict) -> dict:
             cfg_get(values, section, "parallel", cfg_get(values, "server", "parallel", "1")), 1)))
         fa_card = cfg_get(values, section, "flash_attn",
                           cfg_get(values, "gpu", "flash_attn", "on")).strip().lower()
+        tp = trust_policy(values, role)
         models[role] = {
             "role": role,
             "builtin": bool(_info.get("builtin", True)),
@@ -1430,6 +1431,11 @@ def build_models(values: dict) -> dict:
             "parallel": par_card,
             "flash_attn": fa_card in ("on", "true", "1", "yes"),
             "extra_args": cfg_get(values, section, "extra_args", ""),
+            # 信任等级：问不问 / 问多细 / 能连用几步
+            "trust": tp["level"],
+            "trust_ask": tp["ask"],
+            "trust_steps": tp["steps"],
+            "trust_explicit": tp["explicit"],
         }
     return models
 
@@ -1649,7 +1655,7 @@ def gguf_meta(path_str: str) -> dict:
     读失败返回空结构，调用方退回经验公式。
     """
     empty = {"ok": False, "arch": "", "layers": 0, "heads": 0, "heads_kv": 0,
-             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0}
+             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0, "has_tools": False}
     try:
         path = Path(path_str)
         st = path.stat()
@@ -1660,7 +1666,7 @@ def gguf_meta(path_str: str) -> dict:
         return empty
 
     out = dict(empty)
-    wanted = ("general.architecture", "general.file_type")
+    wanted = ("general.architecture", "general.file_type", "tokenizer.chat_template")
     wanted_suffix = (".block_count", ".head_count_kv", ".head_count",
                      ".embedding_length", ".context_length", ".expert_count")
 
@@ -1727,6 +1733,9 @@ def gguf_meta(path_str: str) -> dict:
                     out["arch"] = val
                 elif name == "general.file_type":
                     out["file_type"] = int(val or 0)
+                elif name == "tokenizer.chat_template" and isinstance(val, str):
+                    low = val.lower()
+                    out["has_tools"] = ("tools" in low) or ("tool_call" in low) or ("tool-call" in low)
                 elif name.endswith(".block_count"):
                     out["layers"] = int(val or 0)
                 elif name.endswith(".head_count_kv"):
@@ -1744,6 +1753,121 @@ def gguf_meta(path_str: str) -> dict:
         out = dict(empty)
     _GGUF_CACHE[cache_key] = out
     return out
+
+
+# --------------------------------------------------------------------------
+# 模型信任等级：问不问 / 问多细 / 能连用几步（和工具权限是两回事）
+# --------------------------------------------------------------------------
+TRUST_LEVELS = ("conservative", "standard", "lenient", "custom")
+TRUST_ASK_MODES = ("always", "kind", "risk", "never")
+TRUST_PRESETS = {
+    "conservative": {"ask": "always", "steps": 3},
+    "standard": {"ask": "kind", "steps": 8},
+    "lenient": {"ask": "risk", "steps": 15},
+}
+TRUST_LABELS = {"conservative": "保守", "standard": "标准", "lenient": "宽松", "custom": "自定义"}
+TRUST_ASK_LABELS = {"always": "每次都问", "kind": "同类问一次", "risk": "只问高危", "never": "从不询问"}
+# 已知工具调用比较稳的家族（只用于「自动判定」，不参与安全边界）
+KNOWN_TOOL_FAMILIES = ("qwen", "llama", "deepseek", "mistral", "glm", "gemma",
+                       "granite", "phi", "minicpm", "internlm")
+
+
+def trust_policy(values: dict, role: str) -> dict:
+    """读这张卡的信任等级；没写默认「标准」。"""
+    section = "gpu" if role == "base" else role
+    raw = cfg_get(values, section, "trust", "").strip().lower()
+    level = raw if raw in TRUST_LEVELS else "standard"
+    if level == "custom":
+        ask = cfg_get(values, section, "trust_ask", "kind").strip().lower()
+        if ask not in TRUST_ASK_MODES:
+            ask = "kind"
+        steps = max(1, min(50, as_int(cfg_get(values, section, "trust_steps", "8"), 8)))
+    else:
+        ask, steps = TRUST_PRESETS[level]["ask"], TRUST_PRESETS[level]["steps"]
+    return {"level": level, "ask": ask, "steps": steps,
+            "label": TRUST_LABELS[level], "ask_label": TRUST_ASK_LABELS[ask],
+            "explicit": bool(raw)}
+
+
+def _trust_judge(meta: dict, size_bytes: int, quant: str, family: str, rel: str) -> dict:
+    """按模型能力给「自动判定」：模板支持工具 + 参数量 + 家族。
+
+    自动判定最多给到「标准」；宽松只能用户自己选（lenient_ok 只用来提示）。
+    """
+    has_tools = bool(meta.get("has_tools"))
+    bpp = 0.58
+    for pref, v in QUANT_BPP:
+        if pref in str(quant or "").lower():
+            bpp = v
+            break
+    params_b = (size_bytes / (bpp * 1e9)) if size_bytes else 0.0
+    name = ((family or "") + " " + (rel or "")).lower()
+    known = any(k in name for k in KNOWN_TOOL_FAMILIES)
+    reasons = []
+    if not has_tools:
+        level = "conservative"
+        reasons.append("模型模板里没找到工具调用支持")
+    elif params_b and params_b < 4:
+        level = "conservative"
+        reasons.append("模板支持工具，但只有约 %.1fB，工具调用容易跑偏" % params_b)
+    else:
+        level = "standard"
+        reasons.append("模板支持工具调用")
+        if known:
+            reasons.append("主流家族，工具调用相对稳定")
+        if params_b:
+            reasons.append("约 %.1fB" % params_b)
+    return {
+        "level": level,
+        "label": TRUST_LABELS[level],
+        "lenient_ok": bool(has_tools and known and params_b >= 10),
+        "has_tools": has_tools,
+        "params_b": round(params_b, 1),
+        "reasons": reasons,
+    }
+
+
+def trust_suggestion(values: dict, role: str) -> dict:
+    info = build_models(values).get(role) or {}
+    rel = info.get("file") or ""
+    return _trust_judge(gguf_meta(info.get("path") or ""), info.get("size") or 0,
+                        quant_of(rel), info.get("family") or "", rel)
+
+
+def trust_from_file(rel: str) -> dict:
+    """建卡时还没写配置，直接按文件判。"""
+    try:
+        path = resolve_path(rel)
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    return _trust_judge(gguf_meta(str(resolve_path(rel)) if rel else ""), size,
+                        quant_of(rel), family_of(rel), rel)
+
+
+def set_trust(payload: dict) -> dict:
+    values = parse_conf()
+    role = str(payload.get("model") or "").strip().lower()
+    roles = all_roles(values)
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    level = str(payload.get("trust") or "").strip().lower()
+    if level not in TRUST_LEVELS:
+        raise ValueError("信任等级只能是 conservative / standard / lenient / custom")
+    section = "gpu" if role == "base" else role
+    update = {"trust": level}
+    if level == "custom":
+        ask = str(payload.get("ask") or "kind").strip().lower()
+        if ask not in TRUST_ASK_MODES:
+            raise ValueError("询问策略只能是 always / kind / risk / never")
+        steps = max(1, min(50, as_int(payload.get("steps"), 8)))
+        update["trust_ask"] = ask
+        update["trust_steps"] = str(steps)
+    backup_conf()
+    update_conf({section: update})
+    log(f"trust set: {role} -> {level}"
+        + (f" ask={update.get('trust_ask')} steps={update.get('trust_steps')}" if level == "custom" else ""))
+    return {"ok": True, "role": role, **trust_policy(parse_conf(), role)}
 
 
 def kv_cache_mb(meta: dict, ctx: int, ctk: str, ctv: str) -> float:
@@ -2508,6 +2632,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"exists": True, "data": data, "file": str(SESS_FILE)})
             if path == "/api/models/scan":
                 return self._json(scan_models(parse_conf()))
+            if path == "/api/trust/suggest":
+                role = str((query.get("model") or [""])[0]).strip().lower()
+                file_rel = str((query.get("file") or [""])[0]).strip()
+                if file_rel:
+                    if not file_rel.lower().endswith(".gguf"):
+                        return self._error("file 必须是 .gguf 文件", 400)
+                    return self._json({"ok": True, "file": file_rel, **trust_from_file(file_rel)})
+                values = parse_conf()
+                if role not in all_roles(values):
+                    return self._error(f"未知模型：{role}", 400)
+                return self._json({"ok": True, "role": role, **trust_suggestion(values, role)})
             if path == "/api/skins":
                 target = SKIN_DIR / "skins.json"
                 if not target.exists():
@@ -2825,6 +2960,11 @@ class Handler(BaseHTTPRequestHandler):
                 if "mmproj" in low or "projector" in low:
                     return self._error("这是视觉投影文件，不能当主模型", 400)
                 norm = str(rel).replace("/", os.sep).replace("\\", os.sep)
+                # 信任等级：没传就按模型能力自动判定（建卡时前端也会显示这个值）
+                suggestion = trust_from_file(rel)
+                trust_level = str(payload.get("trust") or "").strip().lower()
+                if trust_level not in TRUST_LEVELS:
+                    trust_level = suggestion["level"]
                 updates = {
                     "model": {key: norm},
                     "server": {"alias_" + key: label or key},
@@ -2834,8 +2974,15 @@ class Handler(BaseHTTPRequestHandler):
                         "cache_type_k": "q4_0",
                         "cache_type_v": "q4_0",
                         "flash_attn": "on",
+                        "trust": trust_level,
                     },
                 }
+                if trust_level == "custom":
+                    ask = str(payload.get("trust_ask") or "kind").strip().lower()
+                    if ask not in TRUST_ASK_MODES:
+                        ask = "kind"
+                    updates[key]["trust_ask"] = ask
+                    updates[key]["trust_steps"] = str(max(1, min(50, as_int(payload.get("trust_steps"), 8))))
                 if mm_rel_in:
                     mm_target = resolve_path(mm_rel_in)
                     if not mm_target.is_file():
@@ -2850,7 +2997,8 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._error(str(exc), 400)
                 log(f"model card created: {key} <- {norm}")
-                return self._json({"ok": True, "key": key,
+                return self._json({"ok": True, "key": key, "trust": trust_level,
+                                   "suggestion": suggestion,
                                    "roles": list(all_roles(parse_conf()).keys())})
             if path == "/api/models/assign":
                 role = str(payload.get("role") or "").strip().lower()
@@ -2956,6 +3104,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recommend":
                 try:
                     return self._json(recommend_card(payload))
+                except ValueError as exc:
+                    return self._error(str(exc), 400)
+            if path == "/api/trust":
+                try:
+                    return self._json(set_trust(payload))
                 except ValueError as exc:
                     return self._error(str(exc), 400)
             if path == "/api/recommend/apply":
