@@ -1462,9 +1462,11 @@ def build_models(values: dict) -> dict:
                   else cfg_get(values, "web", "enabled", "false").strip().lower() == "true")
         tlevel = cfg_get(values, section, "tools_level", "").strip().lower()
         if tlevel not in TOOL_LEVELS:
-            tlevel = cfg_get(values, "tools", "level", "off").strip().lower()
+            # 卡上没写上限时，用「本机允许的上限」而不是「默认权限」：
+            # 默认权限（level=read）只决定新会话从哪一档起步，不该把菜单夹死
+            tlevel = cfg_get(values, "tools", "ceiling", "full").strip().lower()
         if tlevel not in TOOL_LEVELS:
-            tlevel = "off"
+            tlevel = "full"
         par_card = max(1, min(16, as_int(
             cfg_get(values, section, "parallel", cfg_get(values, "server", "parallel", "1")), 1)))
         fa_card = cfg_get(values, section, "flash_attn",
