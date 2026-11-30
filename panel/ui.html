@@ -252,6 +252,18 @@
   .rec-notes { font-size: 11.5px; line-height: 1.7; color: var(--amber); margin-top: 8px; }
   .rec-why { font-size: 11.5px; line-height: 1.7; color: var(--dim); margin-top: 8px; }
 
+  /* ---------- 信任等级 ---------- */
+  .trust-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .trust-pills button { padding: 5px 14px; border-radius: 999px; font-size: 12px; }
+  .trust-pills button.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .trust-line { font-size: 12px; color: var(--dim); margin: 9px 0 2px; line-height: 1.7; }
+  .trust-line b { color: var(--text); font-weight: 500; }
+  #trustCustom { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0 4px; font-size: 12px; color: var(--dim); }
+  #trustCustom select, #trustCustom input { width: 150px; }
+  #trustCustom input { width: 80px; }
+  .trust-auto { font-size: 11.5px; color: var(--dim2); margin-top: 6px; line-height: 1.6; }
+  .trust-note { font-size: 11.5px; color: var(--dim2); margin-top: 6px; line-height: 1.6; }
+
   /* ---------- status ---------- */
   .stat-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
   .loaded-name { font-size: 16px; font-weight: 650; line-height: 1.3; word-break: break-word; }
@@ -569,6 +581,37 @@
   </div>
 
   <div class="rightcol">
+  <!-- 信任等级 -->
+  <section class="card" id="trustCard">
+    <div class="card-head">
+      <h2>模型信任等级</h2>
+      <span class="hint" id="trustWho">—</span>
+    </div>
+    <div class="trust-pills" id="trustPills">
+      <button type="button" data-trust="conservative">保守</button>
+      <button type="button" data-trust="standard">标准</button>
+      <button type="button" data-trust="lenient">宽松</button>
+      <button type="button" data-trust="custom">自定义</button>
+    </div>
+    <div class="trust-line" id="trustLine">—</div>
+    <div id="trustCustom" style="display:none">
+      <label>询问
+        <select id="trustAsk">
+          <option value="always">每次都问</option>
+          <option value="kind">同类问一次</option>
+          <option value="risk">只问高危</option>
+          <option value="never">从不询问</option>
+        </select>
+      </label>
+      <label>最多步数
+        <input id="trustSteps" type="number" min="1" max="50" step="1" value="8">
+      </label>
+      <button class="btn" id="trustSave" type="button">保存</button>
+    </div>
+    <div class="trust-auto" id="trustAuto"></div>
+    <div class="trust-note">这不是权限：权限决定能不能用工具，信任等级决定用的时候问不问、能连用几步。</div>
+  </section>
+
   <!-- 状态 -->
   <section class="card" id="statusCard">
     <div class="card-head">
@@ -1331,6 +1374,25 @@
               <input id="nmNgl" type="number" value="99" min="0" max="256" style="width:100%;margin-top:3px">
             </label>
           </div>
+          <label>模型信任等级
+            <select id="nmTrust" style="width:100%;margin-top:3px">
+              <option value="conservative">保守 · 每次必问，最多 3 步</option>
+              <option value="standard">标准 · 同类问一次，最多 8 步</option>
+              <option value="lenient">宽松 · 只问高危，最多 15 步</option>
+              <option value="custom">自定义</option>
+            </select>
+          </label>
+          <div class="hint" id="nmTrustAuto" style="margin:-4px 0 2px"></div>
+          <div id="nmTrustCustom" style="display:none;gap:8px;align-items:center">
+            <select id="nmTrustAsk" style="flex:1">
+              <option value="always">每次都问</option>
+              <option value="kind">同类问一次</option>
+              <option value="risk">只问高危</option>
+              <option value="never">从不询问</option>
+            </select>
+            <input id="nmTrustSteps" type="number" min="1" max="50" value="8" style="width:90px">
+          </div>
+          <div class="hint" id="nmTrustHint" style="margin:-4px 0 2px"></div>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
           <button class="btn ghost" id="nmCancel" type="button">取消</button>
@@ -1400,9 +1462,72 @@
     labelInput.addEventListener("input", () => {
       if (!keyInput.value.trim()) { keyInput.value = softSlug(labelInput.value); syncKeyHint(); }
     });
-    fileSel.addEventListener("change", () => { pathInput.value = ""; autoPickMm(); });
-    pathInput.addEventListener("change", autoPickMm);
+    fileSel.addEventListener("change", () => { pathInput.value = ""; autoPickMm(); syncTrust(); });
+    pathInput.addEventListener("change", () => { autoPickMm(); syncTrust(); });
     mmSel.addEventListener("change", syncMmHint);
+
+    // ---- 信任等级：按模型能力自动填充，改了就警告 ----
+    const trustSel = mask.querySelector("#nmTrust");
+    const trustAutoEl = mask.querySelector("#nmTrustAuto");
+    const trustHint = mask.querySelector("#nmTrustHint");
+    const trustCustomEl = mask.querySelector("#nmTrustCustom");
+    const trustAskEl = mask.querySelector("#nmTrustAsk");
+    const trustStepsEl = mask.querySelector("#nmTrustSteps");
+    let autoTrust = "standard", autoInfo = null, trustTouched = false;
+
+    const syncTrustHint = () => {
+      const cur = trustSel.value;
+      trustCustomEl.style.display = cur === "custom" ? "flex" : "none";
+      if (autoInfo) {
+        trustAutoEl.innerHTML = "自动判定：<b>" + esc(autoInfo.label || autoInfo.level) + "</b>（"
+          + esc((autoInfo.reasons || []).join(" · ")) + "）"
+          + (autoInfo.lenient_ok ? "<br>这个模型能力足以用「宽松」，但宽松等于基本不设防。" : "");
+      } else {
+        trustAutoEl.textContent = "";
+      }
+      if (cur !== autoTrust) {
+        trustHint.style.color = "var(--amber)";
+        trustHint.textContent = "⚠ 已偏离自动判定（" + (TRUST_META[autoTrust] || {}).label + "）："
+          + (TRUST_META[cur] || {}).desc;
+      } else {
+        trustHint.style.color = "";
+        trustHint.textContent = "";
+      }
+    };
+
+    const syncTrust = async () => {
+      const f = currentModel();
+      if (!f) return;
+      try {
+        const r = await fetch("/api/trust/suggest?file=" + encodeURIComponent(f), { cache: "no-store" });
+        const j = await r.json();
+        if (!r.ok) return;
+        autoInfo = j;
+        autoTrust = j.level;
+        if (!trustTouched) trustSel.value = j.level;
+        syncTrustHint();
+      } catch (e) { /* 判定失败就用默认 */ }
+    };
+
+    trustSel.addEventListener("change", () => {
+      const v = trustSel.value;
+      if (v !== autoTrust) {
+        const wider = (TRUST_RANK[v] || 0) > (TRUST_RANK[autoTrust] || 0) || v === "custom";
+        const msg = wider
+          ? "自动判定是「" + (TRUST_META[autoTrust] || {}).label + "」，你要改成「" + (TRUST_META[v] || {}).label
+            + "」。\n\n" + (TRUST_META[v] || {}).desc
+            + "\n\n放宽后模型连续误操作的机会会变大（尤其小模型/工具调用不稳的）。确定改吗？"
+          : "自动判定是「" + (TRUST_META[autoTrust] || {}).label + "」，收紧成「" + (TRUST_META[v] || {}).label
+            + "」：\n\n" + (TRUST_META[v] || {}).desc + "\n\n会更频繁打断你。确定改吗？";
+        if (!confirm(msg)) {
+          trustSel.value = autoTrust;
+          syncTrustHint();
+          return;
+        }
+      }
+      trustTouched = true;
+      syncTrustHint();
+    });
 
     const close = () => mask.remove();
     mask.querySelector("#nmCancel").onclick = close;
@@ -1424,7 +1549,10 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ key, label, file, mmproj: mmSel.value,
             ctx: Number(mask.querySelector("#nmCtx").value) || 32768,
-            ngl: Number(mask.querySelector("#nmNgl").value) || 99 }),
+            ngl: Number(mask.querySelector("#nmNgl").value) || 99,
+            trust: trustSel.value,
+            trust_ask: trustAskEl.value,
+            trust_steps: Number(trustStepsEl.value) || 8 }),
         });
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
@@ -1438,6 +1566,7 @@
 
     syncKeyHint();
     autoPickMm();
+    syncTrust();
   }
 
   document.addEventListener("click", async (e) => {
@@ -1508,6 +1637,7 @@
       }
       renderModels();
       renderStatus();
+      renderTrust();
     } catch (e) {
       toast("无法连接面板后端: " + e.message, true);
     }
@@ -2130,6 +2260,103 @@
   }
 
   $("#btnRecommend").addEventListener("click", openRecommend);
+
+  // ---------------- 信任等级 ----------------
+  const TRUST_META = {
+    conservative: { label: "保守", ask: "always", steps: 3, desc: "每次调用都要确认" },
+    standard: { label: "标准", ask: "kind", steps: 8, desc: "同类操作只问一次" },
+    lenient: { label: "宽松", ask: "risk", steps: 15, desc: "只有执行命令 / 删除 / 工作区外写才问" },
+    custom: { label: "自定义", ask: "kind", steps: 8, desc: "自己定询问策略和步数" },
+  };
+  const TRUST_ASK_TEXT = { always: "每次都问", kind: "同类问一次", risk: "只问高危", never: "从不询问" };
+  const TRUST_RANK = { conservative: 0, standard: 1, lenient: 2, custom: 1 };
+  const trustSuggestCache = {};
+
+  function trustCard() {
+    const ms = (state.data && state.data.models) || {};
+    return ms[state.selected] || {};
+  }
+
+  function renderTrust() {
+    const m = trustCard();
+    const level = m.trust || "standard";
+    $("#trustWho").textContent = m.label ? "当前卡片：" + m.label : "—";
+    document.querySelectorAll("#trustPills button").forEach((b) => {
+      b.classList.toggle("on", b.dataset.trust === level);
+    });
+    const ask = m.trust_ask || (TRUST_META[level] || {}).ask || "kind";
+    const steps = m.trust_steps || (TRUST_META[level] || {}).steps || 8;
+    $("#trustLine").innerHTML = "询问：<b>" + esc(TRUST_ASK_TEXT[ask] || ask)
+      + "</b> · 最多 <b>" + steps + "</b> 步"
+      + (level === "custom" ? "" : "（" + esc((TRUST_META[level] || {}).desc || "") + "）");
+    $("#trustCustom").style.display = level === "custom" ? "flex" : "none";
+    if (level === "custom") {
+      $("#trustAsk").value = ask;
+      $("#trustSteps").value = steps;
+    }
+    renderTrustAuto(m.role, m);
+  }
+
+  async function renderTrustAuto(role, m) {
+    if (!role) return;
+    let j = trustSuggestCache[role];
+    if (!j) {
+      try {
+        const r = await fetch("/api/trust/suggest?model=" + encodeURIComponent(role), { cache: "no-store" });
+        j = await r.json();
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        trustSuggestCache[role] = j;
+      } catch (e) {
+        $("#trustAuto").textContent = "";
+        return;
+      }
+    }
+    const reasons = (j.reasons || []).join(" · ");
+    const manual = m && m.trust_explicit && m.trust !== j.level;
+    $("#trustAuto").innerHTML = "自动判定：<b>" + esc(j.label || j.level) + "</b>（" + esc(reasons) + "）"
+      + (manual ? " · 当前为手动选择" : "")
+      + (j.lenient_ok ? "<br>这个模型能力足以用「宽松」——但宽松等于基本不设防，想清楚再选。" : "");
+  }
+
+  async function setTrust(level, ask, steps) {
+    const m = trustCard();
+    if (!m || !m.exists) { toast("先选一张有模型文件的卡", true); return; }
+    const payload = { model: state.selected, trust: level };
+    if (level === "custom") {
+      payload.ask = ask || $("#trustAsk").value;
+      payload.steps = steps != null ? steps : Number($("#trustSteps").value);
+    }
+    try {
+      await api("/api/trust", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      trustSuggestCache[state.selected] = null;
+      await refresh();
+      toast("信任等级已改：" + ((TRUST_META[level] || {}).label || level));
+    } catch (e) { toast(e.message, true); }
+  }
+
+  document.querySelectorAll("#trustPills button").forEach((b) => {
+    b.addEventListener("click", () => {
+      const level = b.dataset.trust;
+      if (level === "custom") {
+        $("#trustCustom").style.display = "flex";
+        $("#trustAsk").value = trustCard().trust_ask || "kind";
+        $("#trustSteps").value = trustCard().trust_steps || 8;
+        document.querySelectorAll("#trustPills button").forEach((x) => x.classList.toggle("on", x === b));
+        return;
+      }
+      const cur = trustCard().trust || "standard";
+      if (TRUST_RANK[level] > TRUST_RANK[cur]
+        && !confirm("放宽到「" + TRUST_META[level].label + "」：" + TRUST_META[level].desc
+          + "\n\n模型误操作的机会会变大，确定改吗？")) return;
+      setTrust(level);
+    });
+  });
+  $("#trustSave").addEventListener("click", () => {
+    setTrust("custom", $("#trustAsk").value, Number($("#trustSteps").value));
+  });
 
   // ---------------- 启动 ----------------
   (async () => {
