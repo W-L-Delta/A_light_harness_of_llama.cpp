@@ -762,7 +762,7 @@ function syncSkinCfg() {
   }
 
   // ---------------- 状态 ----------------
-  function newConv(title) { return { id: uid(), title: title || "新会话", createdAt: Date.now(), perm: null, autoApprove: [], ctxUsed: 0, messages: [] }; }
+  function newConv(title) { return { id: uid(), title: title || "新会话", createdAt: Date.now(), perm: null, autoApprove: [], trustAsked: [], ctxUsed: 0, messages: [] }; }
   function newWs(name, folder) {
     return { id: uid(), name: name || "工作区", folder: folder || "", includeListing: false, convs: [newConv()] };
   }
@@ -780,6 +780,7 @@ function syncSkinCfg() {
       convs: (Array.isArray(w.convs) ? w.convs : []).map((c) => ({
         id: c.id || uid(), title: c.title || "新会话", createdAt: c.createdAt || Date.now(), perm: c.perm || null,
   autoApprove: Array.isArray(c.autoApprove) ? c.autoApprove : [],
+  trustAsked: Array.isArray(c.trustAsked) ? c.trustAsked : [],
   model: c.model || "",
   userPick: !!c.userPick,     // 用户是否在右上角下拉框里主动选过模型
   ctxUsed: Number(c.ctxUsed) || 0,
@@ -1445,6 +1446,7 @@ function syncSkinCfg() {
       }
       window.__modelHints = list.map((m) => m.id).concat([modelId]).filter(Boolean);
       if (modelId) sel.value = modelId;
+      updatePermChip();   // modelId 定了之后按这张卡刷新权限/信任提示
       // 常驻实例知道自己真实的 ctx，比从 /v1/models 猜更准
       const instCtx = ((poolCfg.instances || {})[roleOfAlias(modelId)] || {}).ctx;
       const ctx = instCtx || (cur.meta || {}).n_ctx;
@@ -1488,6 +1490,7 @@ function syncSkinCfg() {
   let poolCfg = { enabled: false, models: [], instances: {} };
   let cfgNames = {};      // 模型 id → 控制台里设置的显示名
   let modelCatalog = [];  // 所有配置过的模型：[{id, label}]，不区分是否已载入
+  let trustSig = "";      // 信任等级签名：变了就清空本会话「已问过」
   let loadedIds = new Set(); // 服务端当前真的载入了哪些
   let chatCfg = { summarize: true, sum_threshold: 0.5, sum_keep: 4 };
   async function loadPanelDefaults() {
@@ -1514,9 +1517,18 @@ function syncSkinCfg() {
         if (!m || !m.alias) return;
         cat.push({ id: m.alias, label: m.label || m.alias, role: k, exists: !!m.exists,
                    vision: !!m.vision, web: m.web !== false,
-                   tools_level: m.tools_level || "off", parallel: m.parallel || 1 });
+                   tools_level: m.tools_level || "off", parallel: m.parallel || 1,
+                   trust: m.trust || "standard", trust_ask: m.trust_ask || "kind",
+                   trust_steps: Number(m.trust_steps) || 8 });
       });
+      // 信任等级变了（可能改了卡）→ 本会话「已问过」记录作废，免得上一条的批准沿用到新等级
+      const sig = cat.map((c) => c.id + ":" + c.trust + ":" + c.trust_ask + ":" + c.trust_steps).join("|");
+      if (sig !== trustSig) {
+        trustSig = sig;
+        if (conv()) conv().trustAsked = [];
+      }
       modelCatalog = cat;
+      updatePermChip();   // 卡信息（信任/上限/联网）到位后重刷一次
       if (j.chat) chatCfg = j.chat;
     } catch (e) {}
   }
@@ -1859,7 +1871,6 @@ function syncSkinCfg() {
   function toolMeta(name) { return (toolCfg.tools || []).find((t) => t.name === name); }
 
   // 只有这些工具会碰文件系统；它们才可能触发「工作区外」询问
-  const PATH_TOOLS = new Set(["list", "read", "glob", "grep", "write", "edit", "delete"]);
 
   function normPath(p) {
     return String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -1876,14 +1887,56 @@ function syncSkinCfg() {
     return !(t === ws || t.indexOf(ws + "\\") === 0);
   }
 
-  // 新的批准规则：可写（含完全）权限 + 文件类工具 + 目标是工作区外
-  function needsApproval(name, args) {
-    const meta = toolMeta(name);
-    if (!meta) return false;
-    if (PERM_RANK[convPerm()] < PERM_RANK.write) return false;
-    if (!PATH_TOOLS.has(name)) return false;
+  // ---------------- 信任等级：问不问 / 问多细 / 能连用几步 ----------------
+  const TOOL_KIND = {
+    list: "read", read: "read", glob: "read", grep: "read",
+    write: "write", edit: "write", delete: "delete",
+    shell: "exec", web_search: "web", web_fetch: "web",
+  };
+  const KIND_LABEL = { read: "读取", write: "写入", delete: "删除", exec: "执行命令", web: "联网", other: "其它" };
+  const KIND_RISK = { read: "low", write: "mid", delete: "high", exec: "high", web: "mid", other: "mid" };
+  const RISK_LABEL = { high: "高危", mid: "中等风险", low: "低风险" };
+  const TRUST_LABEL = { conservative: "保守", standard: "标准", lenient: "宽松", custom: "自定义" };
+  const ASK_LABEL = { always: "每次都问", kind: "同类问一次", risk: "只问高危", never: "从不询问" };
+
+  function trustPolicy() {
+    const c = cardOf(modelId) || {};
+    return {
+      level: c.trust || "standard",
+      ask: c.trust_ask || "kind",
+      steps: Math.max(1, Math.min(50, Number(c.trust_steps) || 8)),
+    };
+  }
+
+  function toolKind(name) { return TOOL_KIND[name] || "other"; }
+
+  function riskOf(name, args) {
+    const kind = toolKind(name);
     const a = args || {};
-    return outsideWorkspace(a.path || a.file || a.dir || a.rel);
+    if (kind === "write" && outsideWorkspace(a.path || a.file || a.dir || a.rel)) return "high";
+    return KIND_RISK[kind] || "mid";
+  }
+
+  function askedKinds() { return (conv() && conv().trustAsked) || []; }
+
+  function markAsked(kind) {
+    const c = conv();
+    if (!c) return;
+    const list = (c.trustAsked || []).slice();
+    if (!list.includes(kind)) list.push(kind);
+    c.trustAsked = list;
+    save();
+  }
+
+  function shouldAsk(name, args) {
+    const pol = trustPolicy();
+    if (autoApproved(name)) return false;          // 手动永久批准优先
+    if (pol.ask === "never") return false;
+    if (pol.ask === "always") return true;
+    if (askedKinds().includes(toolKind(name))) return false;
+    if (pol.ask === "kind") return true;           // 同类第一次问
+    if (pol.ask === "risk") return riskOf(name, args) === "high";
+    return false;
   }
 
   const PERM_RANK = { off: 0, read: 1, write: 2, full: 3 };
@@ -1941,9 +1994,12 @@ function syncSkinCfg() {
     btn.classList.toggle("on", perm !== "off");
     btn.classList.toggle("warn", perm === "full");
     const auto = (conv().autoApprove || []);
+    const pol = trustPolicy();
     const clamp = PERM_RANK[raw] > PERM_RANK[perm]
       ? "（这张卡上限 " + (PERM_LABEL[cardCeiling()] || "关闭") + "，已按上限收着）" : "";
     btn.title = "本会话的工具权限：" + (PERM_LABEL[perm] || "关闭") + clamp +
+      " · 信任等级：" + (TRUST_LABEL[pol.level] || pol.level) + "（" + (ASK_LABEL[pol.ask] || pol.ask) +
+      "，最多 " + pol.steps + " 步）" +
       (auto.length ? " · 自动批准：" + auto.join(" / ") : "") + "（点击修改）";
   }
 
@@ -2033,19 +2089,28 @@ function syncSkinCfg() {
   }
 
   function approveTool(name, args) {
+    const pol = trustPolicy();
+    const kind = toolKind(name);
+    const risk = riskOf(name, args);
+    const kindText = KIND_LABEL[kind] || "工具";
+    const outside = risk === "high" && kind === "write";
+    const detail = outside
+      ? "模型想用 <b>" + esc(name) + "</b> 动<b>工作区之外</b>的内容"
+      : "模型想执行一次" + RISK_LABEL[risk] + "的 <b>" + esc(name) + "</b>（" + kindText + "）";
     return new Promise((resolve) => {
       dialog({
-        title: "允许操作工作区外的文件？",
-        body: '<div style="font-size:12.5px;line-height:1.7">模型想用 <b>' + esc(name) + "</b> 操作<b>工作区之外</b>的内容</div>" +
+        title: RISK_LABEL[risk] + "操作：" + kindText + "（" + name + "）",
+        body: '<div style="font-size:12.5px;line-height:1.7">' + detail + "</div>" +
               '<pre style="white-space:pre-wrap;word-break:break-all;background:#0b1018;border:1px solid var(--line2);' +
               'border-radius:8px;padding:10px;font-size:12px;max-height:200px;overflow:auto">' +
               esc(shortJson(args, 1200)) + "</pre>" +
               '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--dim);cursor:pointer">' +
-              '<input type="checkbox" id="apRemember" style="width:auto;margin:0"> 本会话内 <b>' + esc(name) +
-              "</b> 同类操作不再询问</label>" +
-              '<div class="hintx">工作区：' + esc(toolCfg.workspace || "（未设置）") +
-              " · 允许后本次会话内同类操作可不再询问（🔒 菜单可清除）</div>",
-        ok: "允许", cancel: "拒绝", danger: true,
+              '<input type="checkbox" id="apRemember" style="width:auto;margin:0"' +
+              (pol.ask === "always" ? "" : " checked") + "> 本会话内「" + kindText + "」不再询问</label>" +
+              '<div class="hintx">信任等级：' + (TRUST_LABEL[pol.level] || pol.level) +
+              " · " + (ASK_LABEL[pol.ask] || pol.ask) + " · 最多 " + pol.steps +
+              " 步（🔒 菜单可清除已记住的批准）<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步</div>",
+        ok: "允许", cancel: "拒绝", danger: risk === "high",
         onOpen(box, close) {
           const yes = box.querySelector("[data-yes]");
           yes.onclick = () => close({ ok: true, remember: !!box.querySelector("#apRemember").checked });
@@ -2057,14 +2122,6 @@ function syncSkinCfg() {
   function autoApproved(name) {
     const c = conv();
     return ((c && c.autoApprove) || []).includes(name);
-  }
-
-  function rememberApproval(name) {
-    const c = conv();
-    const list = (c.autoApprove || []).slice();
-    if (!list.includes(name)) list.push(name);
-    c.autoApprove = list;
-    save();
   }
 
   function parseSearchResults(text) {
@@ -2400,12 +2457,18 @@ function syncSkinCfg() {
       const WEB_SEARCH_CAP = 3;
       const WEB_FETCH_CAP = 4;
       let nudged = false;
+      // 信任等级：步数按「一条用户消息」重置，一次工具调用算一步
+      const trust = trustPolicy();
+      let stepsLeft = trust.steps;
+      let stepsWarned = false;
 
-      for (let round = 0; round < (toolCfg.max_rounds || 8); round++) {
+      for (let round = 0; round <= trust.steps; round++) {
         // 联网工具用够次数就收走，避免小模型无限搜索
+        // 注意：步数用尽也不要收走 tools —— 否则模型会把 <tool_call> 当正文吐出来；
+        //       留着工具、在执行前拒绝，能看到「步数已用尽」的干净提示
         let roundTools = tools;
-        if (tools) {
-          roundTools = tools.filter((t) => {
+        if (roundTools) {
+          roundTools = roundTools.filter((t) => {
             const n = t.function.name;
             if (n === "web_search" && toolUse.web_search >= WEB_SEARCH_CAP) return false;
             if (n === "web_fetch" && toolUse.web_fetch >= WEB_FETCH_CAP) return false;
@@ -2435,18 +2498,28 @@ function syncSkinCfg() {
             if (!meta) {
               r = { ok: false, error: "未知工具 " + tc.function.name,
                     hint: "可用工具见系统提示词里的 tools 列表" };
-            } else if (needsApproval(tc.function.name, args) && !autoApproved(tc.function.name)) {
-              const ans = await approveTool(tc.function.name, args);
-              if (!ans || !ans.ok) {
-                r = { ok: false, error: "用户拒绝执行", hint: "换一种不需要批准的做法，或请用户在弹窗里点允许" };
+            } else if (stepsLeft <= 0) {
+              // 信任等级给的步数用完了：不执行，直接把「没步数了」回给模型让它收尾
+              r = { ok: false,
+                    error: "工具步数已用尽（信任等级：" + (TRUST_LABEL[trust.level] || trust.level)
+                           + "，最多 " + trust.steps + " 步）",
+                    hint: "直接用已经拿到的信息回答，不要再调用工具" };
+            } else {
+              stepsLeft -= 1;
+              if (shouldAsk(tc.function.name, args)) {
+                const ans = await approveTool(tc.function.name, args);
+                if (!ans || !ans.ok) {
+                  r = { ok: false, error: "用户拒绝执行", hint: "换一种不需要批准的做法，或请用户在弹窗里点允许" };
+                } else {
+                  // 「同类问一次」「只问高危」的语义：批准过一次就记住这一类
+                  if (ans.remember || trust.ask !== "always") markAsked(toolKind(tc.function.name));
+                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId) }); }
+                  catch (e) { r = { ok: false, error: String(e.message || e) }; }
+                }
               } else {
-                if (ans.remember) rememberApproval(tc.function.name);
                 try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId) }); }
                 catch (e) { r = { ok: false, error: String(e.message || e) }; }
               }
-            } else {
-              try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId) }); }
-              catch (e) { r = { ok: false, error: String(e.message || e) }; }
             }
             // 失败统一成「❌ 工具 失败：原因 + 提示」，成功保持原样（read/grep 自带行号与路径）
             let out = r && r.ok ? String(r.output || "")
@@ -2458,6 +2531,14 @@ function syncSkinCfg() {
             { const cp = createdPath(tc, out); if (cp) turnFiles.push({ path: cp, name: cp.split(/[\\/]/).pop() }); }
             if (toolUse[tc.function.name] !== undefined) toolUse[tc.function.name] += 1;
             convRef.messages.push({ role: "tool", tool_call_id: tc.id, content: out });
+          }
+          if (stepsLeft <= 0 && !stepsWarned) {
+            stepsWarned = true;
+            turnMsgs.push({
+              role: "system",
+              content: "工具步数已用尽（信任等级：" + (TRUST_LABEL[trust.level] || trust.level)
+                       + "，最多 " + trust.steps + " 步）。不要再调用工具，直接根据已有信息回答用户。",
+            });
           }
           if (!nudged && toolUse.web_search >= WEB_SEARCH_CAP) {
             nudged = true;
