@@ -1,4 +1,4 @@
-#requires -version 5.1
+﻿#requires -version 5.1
 <#
     start-llama.ps1 —— llama.cpp 服务启动 / 模型切换 / 保活
     ------------------------------------------------------------------
