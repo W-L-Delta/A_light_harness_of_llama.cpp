@@ -2196,24 +2196,38 @@
       + "</div>";
     const why = (r.reasons || []).length ? '<div class="rec-why">' + r.reasons.map(esc).join("<br>") + "</div>" : "";
     const notes = (r.notes || []).length ? '<div class="rec-notes">' + r.notes.map(esc).join("<br>") + "</div>" : "";
+    if (r.gpu_missing) {
+      // 探测不到显存：不给建议、不给写入，只解释原因
+      $("#recBody").innerHTML = '<div class="rec-notes" style="margin-top:0">'
+        + (r.notes || []).map(esc).join("<br>") + "</div>"
+        + '<div class="rec-budget" style="margin-top:10px">当前配置保持不变：GPU 层数 '
+        + esc(((r.current || {}).n_gpu_layers) || "—") + " · 上下文 " + esc(((r.current || {}).ctx_size) || "—")
+        + "</div>";
+      $("#recFoot").innerHTML = '<button class="btn ghost" id="recBack">返回修改</button>'
+        + '<span class="spacer"></span><span class="hint">没有可写入的建议</span>';
+      $("#recBack").addEventListener("click", recBackToForm);
+      return;
+    }
     $("#recBody").innerHTML = table + budget + why + notes;
     $("#recFoot").innerHTML = '<button class="btn ghost" id="recBack">返回修改</button>'
       + '<span class="spacer"></span>'
       + '<span class="hint">只写配置，不重启</span>'
       + '<button class="primary" id="recApply">写入这张卡</button>';
-    $("#recBack").addEventListener("click", () => {
-      const cur = recLast || {
-        purposes: ["chat"], quality: 60, ctx_per: 32768, sessions: 1, offload: true,
-        vision: false, web: false, tools_level: "read", kv: "auto", extra: "",
-      };
-      $("#recBody").innerHTML = recFormHtml(cur, recCard());
-      bindRecForm();
-      $("#recFoot").innerHTML = '<span class="hint">只写这张卡，不动别的卡；不会自动重启</span>'
-        + '<span class="spacer"></span><button class="btn" id="recNext">生成建议</button>';
-      $("#recNext").addEventListener("click", recAsk);
-      $("#recTitle").textContent = (recCard().label || state.selected);
-    });
+    $("#recBack").addEventListener("click", recBackToForm);
     $("#recApply").addEventListener("click", recApply);
+  }
+
+  function recBackToForm() {
+    const cur = recLast || {
+      purposes: ["chat"], quality: 60, ctx_per: 32768, sessions: 1, offload: true,
+      vision: false, web: false, tools_level: "read", kv: "auto", extra: "",
+    };
+    $("#recBody").innerHTML = recFormHtml(cur, recCard());
+    bindRecForm();
+    $("#recFoot").innerHTML = '<span class="hint">只写这张卡，不动别的卡；不会自动重启</span>'
+      + '<span class="spacer"></span><button class="btn" id="recNext">生成建议</button>';
+    $("#recNext").addEventListener("click", recAsk);
+    $("#recTitle").textContent = (recCard().label || state.selected);
   }
 
   async function recAsk() {
