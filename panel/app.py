@@ -1731,7 +1731,25 @@ def exec_tool(payload: dict) -> dict:
                     "hint": "在这张卡的一键配置里打开联网，或换一张允许联网的卡"}
     if local_tools.LEVELS[level] > local_tools.LEVELS[st["ceiling"]]:
         raise ValueError(f"超出本机允许的上限（{st['ceiling']}）")
-    result = local_tools.run(name, args, level, st["workspace"], web_ok=web_ok)
+    # 会话按自己的工作区文件夹指定沙箱根；没传才用 [tools] workspace 的默认值。
+    # 只接受绝对、存在、是目录的路径，避免相对路径在面板进程 cwd 下解析出歧义。
+    workspace = st["workspace"]
+    ws_param = str(payload.get("workspace") or "").strip()
+    if ws_param:
+        p = Path(ws_param).expanduser()
+        if not p.is_absolute():
+            return {"ok": False, "tool": name, "error": "工作区必须是绝对路径",
+                    "hint": "点聊天顶栏的文件夹重新选一个目录"}
+        try:
+            p = p.resolve()
+        except OSError as exc:  # noqa: BLE001
+            return {"ok": False, "tool": name, "error": f"工作区路径无法解析：{exc}",
+                    "hint": "点聊天顶栏的文件夹重新选一个目录"}
+        if not p.is_dir():
+            return {"ok": False, "tool": name, "error": f"工作区目录不存在：{p}",
+                    "hint": "点聊天顶栏的文件夹重新选一个存在的目录"}
+        workspace = str(p)
+    result = local_tools.run(name, args, level, workspace, web_ok=web_ok)
     log(f"tool {name} level={level} role={role or '-'} ceiling={st['ceiling']} ok={result.get('ok')}")
     return result
 
