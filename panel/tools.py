@@ -314,7 +314,12 @@ def _err(name: str, message: str, hint: str = "") -> dict:
     return out
 
 
-def run(name: str, args: dict, level: str, workspace: str) -> dict:
+def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None = None) -> dict:
+    """执行一个工具。
+
+    ``web_ok``：这次调用所在模型卡是否允许联网。None = 用全局 [web] enabled。
+    卡上显式开了联网时，即使全局总开关是关的也放行（全局只是默认值）。
+    """
     meta = BY_NAME.get(name)
     if not meta:
         return _err(name, f"未知工具：{name}", "可用工具见系统提示词里的 tools 列表")
@@ -456,13 +461,15 @@ def run(name: str, args: dict, level: str, workspace: str) -> dict:
             out = f"已删除 {target}"
 
         elif name == "web_search":
-            if not WEB.get("enabled"):
-                return _err(name, "联网未开启（[web] enabled = false）", "请用户先在控制台打开联网")
+            if not (web_ok if web_ok is not None else WEB.get("enabled")):
+                return _err(name, "联网未开启（这张卡没开联网，[web] enabled 也是 false）",
+                            "请用户在控制台这张卡里打开联网，或把全局联网开关打开")
             out = web_search(args.get("query") or "", args.get("count") or 5)
 
         elif name == "web_fetch":
-            if not WEB.get("enabled"):
-                return _err(name, "联网未开启（[web] enabled = false）", "请用户先在控制台打开联网")
+            if not (web_ok if web_ok is not None else WEB.get("enabled")):
+                return _err(name, "联网未开启（这张卡没开联网，[web] enabled 也是 false）",
+                            "请用户在控制台这张卡里打开联网，或把全局联网开关打开")
             out = web_fetch(args.get("url") or "")
 
         elif name == "shell":

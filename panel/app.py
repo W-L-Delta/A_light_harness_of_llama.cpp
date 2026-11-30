@@ -1670,10 +1670,12 @@ def exec_tool(payload: dict) -> dict:
     if level not in local_tools.LEVELS:
         raise ValueError("level 非法")
     role = str(payload.get("role") or "").strip().lower()
+    web_ok = None
     if role and role in all_roles(values):
         # 按卡上限：会话里选得再高，也不能越过这张卡自己的上限
         card = card_settings(values, role)
         card_ceiling = card.get("tools_level") or "off"
+        web_ok = bool(card.get("web"))
         if local_tools.LEVELS[level] > local_tools.LEVELS.get(card_ceiling, 0):
             raise ValueError(f"「{role}」这张卡的工具上限是 {card_ceiling}，不能按 {level} 执行")
         if name in ("web_search", "web_fetch") and not card.get("web"):
@@ -1681,7 +1683,7 @@ def exec_tool(payload: dict) -> dict:
                     "hint": "在这张卡的一键配置里打开联网，或换一张允许联网的卡"}
     if local_tools.LEVELS[level] > local_tools.LEVELS[st["ceiling"]]:
         raise ValueError(f"超出本机允许的上限（{st['ceiling']}）")
-    result = local_tools.run(name, args, level, st["workspace"])
+    result = local_tools.run(name, args, level, st["workspace"], web_ok=web_ok)
     log(f"tool {name} level={level} role={role or '-'} ceiling={st['ceiling']} ok={result.get('ok')}")
     return result
 
@@ -2198,7 +2200,7 @@ def recommend_card(payload: dict) -> dict:
                      % (ngl, layers))
 
     if want_web and not web_cfg(values)["enabled"]:
-        notes.append("全局联网总开关是关的（[web] enabled=false）：卡上开了联网，还要在控制台把「联网」打开一次")
+        notes.append("全局联网默认是关的；这张卡会单独打开（全局只是默认值，卡上写了就按卡走）")
 
     extra = _extra_without_nmoe(cur.get("extra_args") or "")
     if nmoe:
