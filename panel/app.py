@@ -885,9 +885,29 @@ def control_cmd(action: str, role: str = "") -> list:
     return ["sudo", "-n", "systemctl", verb, "llama-server"]
 
 
+def ensure_ps1_bom(path: Path) -> None:
+    """PS 5.1 只有看到 UTF-8 BOM 才把脚本当 UTF-8 读；编辑/同步可能把 BOM 吃掉。
+
+    BOM 一丢，脚本里的中文行就会被按 GBK 解析，直接报 ParserError（表现为
+    「应用并重启」1 秒失败）。这里在每次调用启动脚本前兜底补一次。
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return
+    if data[:3] == b"\xef\xbb\xbf" or not any(b > 127 for b in data):
+        return
+    try:
+        path.write_bytes(b"\xef\xbb\xbf" + data)
+        log(f"已补 UTF-8 BOM：{path}")
+    except OSError as exc:  # noqa: BLE001
+        log(f"补 BOM 失败 {path}: {exc}")
+
+
 def launcher_cmd(args) -> list:
     """跨平台调用启动脚本：Windows 走 PowerShell，Linux 走 bash。"""
     if IS_WIN:
+        ensure_ps1_bom(LAUNCHER)
         return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                 "-File", str(LAUNCHER), *args]
     return ["bash", str(LAUNCHER), *args]
