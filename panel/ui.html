@@ -323,7 +323,7 @@
       <span class="track"></span>
       <span class="lbl">保活</span>
     </label>
-    <button class="ghost" id="btnApp" title="打开 llama.cpp 对话程序">对话</button>
+    <button class="ghost" id="btnApp" title="切换到对话面板">对话</button>
     <button class="ghost" id="btnRestart">重启</button>
     <button class="ghost danger" id="btnStop">停止</button>
   </div>
@@ -1778,13 +1778,14 @@
   $("#vision").addEventListener("change", () => { $("#visionLbl").textContent = $("#vision").checked ? "开启" : "关闭"; });
 
   $("#btnApply").addEventListener("click", doApply);
-  $("#btnApp").addEventListener("click", async () => {
+  // 「对话」：外壳里切回聊天面板；普通浏览器里开新标签（不动当前页）
+  $("#btnApp").addEventListener("click", () => {
     try {
-      const r = await api("/api/open-app", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      toast(r && r.started ? "已启动对话程序" : "对话程序已在运行");
-    } catch (e) {
-      toast("启动失败：" + e.message);
-    }
+      if (window.__llamaShell) { window.__llamaShell({ type: "open-chat" }); return; }
+      const wv = window.chrome && window.chrome.webview;
+      if (wv) { wv.postMessage(JSON.stringify({ type: "open-chat" })); return; }
+    } catch (e) { /* 退回浏览器方式 */ }
+    window.open("/chat", "_blank", "noopener");
   });
 
   $("#btnRestart").addEventListener("click", doRestart);
