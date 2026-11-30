@@ -762,7 +762,7 @@ function syncSkinCfg() {
   }
 
   // ---------------- 状态 ----------------
-  function newConv(title) { return { id: uid(), title: title || "新会话", createdAt: Date.now(), perm: null, autoApprove: [], trustAsked: [], ctxUsed: 0, messages: [] }; }
+  function newConv(title) { return { id: uid(), title: title || "新会话", createdAt: Date.now(), perm: null, autoApprove: [], trustAsked: [], ctxUsed: 0, messages: [], draft: "" }; }
   function newWs(name, folder) {
     return { id: uid(), name: name || "工作区", folder: folder || "", includeListing: false, convs: [newConv()] };
   }
@@ -781,6 +781,7 @@ function syncSkinCfg() {
         id: c.id || uid(), title: c.title || "新会话", createdAt: c.createdAt || Date.now(), perm: c.perm || null,
   autoApprove: Array.isArray(c.autoApprove) ? c.autoApprove : [],
   trustAsked: Array.isArray(c.trustAsked) ? c.trustAsked : [],
+  draft: typeof c.draft === "string" ? c.draft : "",
   model: c.model || "",
   userPick: !!c.userPick,     // 用户是否在右上角下拉框里主动选过模型
   ctxUsed: Number(c.ctxUsed) || 0,
@@ -893,10 +894,12 @@ function syncSkinCfg() {
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
         if (w.id === state.activeWs) return;
+        saveDraft();
         stopStream();
         state.activeWs = w.id;
         state.activeConv = w.convs[0].id;
-        save(); renderAll();
+        save(); renderAll(); applyDraft();
+        $("input").focus();
       });
       el.querySelector(".ren").addEventListener("click", (e) => {
         e.stopPropagation();
@@ -916,7 +919,7 @@ function syncSkinCfg() {
           state.activeWs = state.workspaces[0].id;
           state.activeConv = state.workspaces[0].convs[0].id;
         }
-        save(); renderAll();
+        save(); renderAll(); applyDraft();
       });
       box.appendChild(el);
     });
@@ -960,6 +963,17 @@ function syncSkinCfg() {
     save(); renderWs(); renderConvs(); renderHeader();
   }
 
+  // 每个会话自己的草稿：切走时存，切回时恢复
+  function saveDraft() {
+    const c = conv();
+    if (c) c.draft = $("input").value;
+  }
+  function applyDraft() {
+    const c = conv();
+    $("input").value = (c && typeof c.draft === "string") ? c.draft : "";
+    autoGrow();
+  }
+
   function renderConvs() {
     const box = $("convList");
     box.innerHTML = "";
@@ -972,9 +986,11 @@ function syncSkinCfg() {
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
         if (c.id === state.activeConv) return;
+        saveDraft();
         stopStream();
         state.activeConv = c.id;
-        save(); renderAll();
+        save(); renderAll(); applyDraft();
+        $("input").focus();
       });
       // 双击标题也能改名
       el.addEventListener("dblclick", (e) => {
@@ -991,7 +1007,7 @@ function syncSkinCfg() {
         w.convs = w.convs.filter((x) => x.id !== c.id);
         if (!w.convs.length) w.convs.push(newConv());
         if (!w.convs.some((x) => x.id === state.activeConv)) state.activeConv = w.convs[0].id;
-        save(); renderAll();
+        save(); renderAll(); applyDraft();
       });
       box.appendChild(el);
     });
@@ -1959,7 +1975,8 @@ function syncSkinCfg() {
   }
   function cardCeiling() {
     const c = cardOf(modelId);
-    return (c && c.tools_level) || toolCfg.level || "off";
+    // 卡上没写 tools_level 时，用本机上限兜底（不是默认权限 level）
+    return (c && c.tools_level) || toolCfg.ceiling || toolCfg.level || "off";
   }
   // 会话里选得再高，也不能越过这张卡的上限
   function effectivePerm() {
@@ -2418,7 +2435,10 @@ function syncSkinCfg() {
         if (!go) return;          // 取消：不发送、不清空输入
       }
     }
-    if (!regen) { $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach(); }
+    if (!regen) {
+      $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach();
+      const c0 = conv(); if (c0) c0.draft = "";
+    }
 
     let content = text;
     for (const a of txts) {
@@ -2890,7 +2910,12 @@ function syncSkinCfg() {
     // Enter = 换行（方便写代码）；Ctrl/Cmd+Enter = 发送
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-  $("input").addEventListener("input", autoGrow);
+  $("input").addEventListener("input", () => {
+    autoGrow();
+    // 草稿跟着会话走：实时记到当前会话上，切走/刷新都不会串
+    const c = conv();
+    if (c) { c.draft = $("input").value; save(); }
+  });
   $("model").addEventListener("change", async (e) => {
     const next = e.target.value;
     const prev = conv().model || modelId;
@@ -2998,10 +3023,11 @@ function syncSkinCfg() {
   });
 
   $("convNew").addEventListener("click", () => {
+    saveDraft();
     const c = newConv();
     ws().convs.unshift(c);
     state.activeConv = c.id;
-    save(); renderAll(); $("input").focus();
+    save(); renderAll(); applyDraft(); $("input").focus();
   });
 
   $("chipFolder").addEventListener("click", async () => {
@@ -3152,6 +3178,7 @@ function syncSkinCfg() {
     await loadTools();
     syncSkinCfg();          // 启动时把外观设置交给皮肤引擎
     renderAll();
+    applyDraft();          // 恢复上次没发出的草稿（按会话存）
     connect();
     setInterval(() => { if (!busy) connect(); }, 8000);
     // 信任等级/卡设置改了要尽快生效：20s 轮询 + 切回标签页时立刻刷新一次
