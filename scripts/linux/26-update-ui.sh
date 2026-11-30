@@ -84,11 +84,41 @@ fi
 say "4. 重启外壳与面板"
 pkill -f 'llama-ui/shell/llama_chat.py' 2>/dev/null && ok "已关闭旧的 GTK 窗口" || true
 rm -f "$DEST/shell/shell.lock" 2>/dev/null || true
-if systemctl --user restart llama-panel 2>/dev/null; then
-  ok "已重启用户级 llama-panel"
+
+panel_restarted=0
+# 09-systemd.sh 装的是系统级单元 /etc/systemd/system/llama-panel.service，
+# 所以先看系统单元；--user 只适用于手工装成用户单元的机器。
+if systemctl list-unit-files llama-panel.service 2>/dev/null | grep -q '^llama-panel\.service'; then
+  if sudo -n systemctl restart llama-panel 2>/dev/null; then
+    ok "已重启系统级 llama-panel"
+    panel_restarted=1
+  elif [ -t 0 ]; then
+    # 没有免密 sudo：在交互终端里直接提示输入密码
+    if sudo systemctl restart llama-panel; then
+      ok "已重启系统级 llama-panel（sudo）"
+      panel_restarted=1
+    else
+      warn "sudo systemctl restart llama-panel 失败"
+    fi
+  else
+    warn "需要 sudo 才能重启系统级 llama-panel，请手动执行： sudo systemctl restart llama-panel"
+  fi
+elif systemctl --user list-unit-files llama-panel.service 2>/dev/null | grep -q '^llama-panel\.service'; then
+  if systemctl --user restart llama-panel 2>/dev/null; then
+    ok "已重启用户级 llama-panel"
+    panel_restarted=1
+  else
+    warn "用户级 llama-panel 重启失败，请手动： systemctl --user restart llama-panel"
+  fi
+elif pgrep -f 'panel/app\.py' >/dev/null 2>&1; then
+  # 没有 systemd 单元：裸进程部署，杀掉重起
+  pkill -f 'panel/app\.py' 2>/dev/null || true
+  sleep 1
+  ( cd "$DEST" && nohup /usr/bin/python3 panel/app.py --port 8090 >>"$DEST/panel/panel.log" 2>&1 & )
+  ok "没有 systemd 单元，已用裸进程重启面板"
+  panel_restarted=1
 else
-  sudo -n systemctl restart llama-panel 2>/dev/null && ok "已重启系统级 llama-panel" \
-    || warn "两种方式都没能重启面板，请手动：systemctl --user restart llama-panel"
+  warn "没找到 llama-panel 服务和面板进程，请手动启动： cd $DEST && python3 panel/app.py --port 8090 &"
 fi
 for i in $(seq 1 20); do
   sleep 1
@@ -123,6 +153,12 @@ try:
     w = st.get("web") or {}
     print(f"   联网  : enabled={w.get('enabled')} jina={w.get('jina')} proxy={w.get('use_system_proxy')}")
     print(f"   引擎  : {json.dumps(w.get('engines'), ensure_ascii=False)}")
+    m = next(iter((st.get("models") or {}).values()), {})
+    if "trust" in m:
+        print(f"   代码  : ok  新面板已生效（trust={m.get('trust')}, steps={m.get('trust_steps')}）")
+    else:
+        print("   代码  : !! 面板还是旧进程（state 里没有 trust 字段）")
+        print("           → 重启没成功，请执行： sudo systemctl restart llama-panel")
 except Exception as e:
     print("   面板 API 读取失败:", e)
 PY
@@ -137,7 +173,8 @@ say "完成"
 cat <<EOT
    下一步：
      · 重新打开 GTK 窗口（桌面图标或 ~/llama-ui/scripts/launch.sh）
-     · 控制台里应该能看到模型卡、联网开关、引擎状态
-     · 这次更新的重点：--jinja（工具调用）、SSRF 加固、公式渲染、空卡槽、可删模型卡
+     · 先看自检里的「代码」一行：ok 才说明新面板真的生效了
+     · 控制台右列应有「模型信任等级」卡，模型参数表头应有「一键推荐」
+     · 对话页顶栏应有「控制台」按钮；设置弹窗里不应再有控制台入口
    回滚：把 $BAK 里的文件拷回去，再重启面板即可
 EOT
