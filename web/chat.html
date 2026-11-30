@@ -1972,11 +1972,10 @@ function syncSkinCfg() {
     const perm = effectivePerm();
     if (perm === "off") return null;
     const card = cardOf(modelId) || {};
-    const webOff = !!(toolCfg.web && toolCfg.web.enabled === false);
     const list = (toolCfg.tools || []).filter((t) => {
       if (PERM_RANK[t.level] > PERM_RANK[perm]) return false;
-      // 联网工具：卡上没开、或者全局 [web] 总开关关着，都不下发（否则模型调了必失败，白费一步）
-      if ((t.name === "web_search" || t.name === "web_fetch") && (card.web === false || webOff)) return false;
+      // 联网工具按卡走：卡上没写时面板已经回落到全局默认值
+      if ((t.name === "web_search" || t.name === "web_fetch") && card.web === false) return false;
       return true;
     });
     if (!list.length) return null;
@@ -3155,7 +3154,12 @@ function syncSkinCfg() {
     renderAll();
     connect();
     setInterval(() => { if (!busy) connect(); }, 8000);
-    setInterval(() => { loadPanelDefaults(); }, 60000);
+    // 信任等级/卡设置改了要尽快生效：20s 轮询 + 切回标签页时立刻刷新一次
+    setInterval(() => { loadPanelDefaults(); }, 20000);
+    window.addEventListener("focus", () => { loadPanelDefaults(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") loadPanelDefaults();
+    });
     $("input").focus();
   })();
 })();
