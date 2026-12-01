@@ -344,3 +344,8 @@
                 --accent .85s ease, --accent-soft .85s ease,
                 --user-bg .85s ease, --user-line .85s ease;
   }
+
+  .profile-box{border:1px solid var(--line);border-radius:12px;padding:12px 14px 6px;margin-bottom:14px;background:rgba(255,255,255,.015)}
+  .profile-head{font-size:12px;font-weight:600;color:var(--dim);letter-spacing:.3px;margin-bottom:8px}
+  .profile-note{margin:-2px 0 8px;line-height:1.5}
+  .dlg-sep{border:0;border-top:1px solid var(--line);margin:2px 0 16px}
