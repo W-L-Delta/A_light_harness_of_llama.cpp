@@ -170,6 +170,7 @@
       warn.style.display = "none";
     }
     updatePermChip();   // 换模型后工具上限/联网跟着这张卡变
+    updateMaxtokInfo();
   }
   // ---------------- 上下文占用环 ----------------
   let ctxLimit = 0;
@@ -600,6 +601,7 @@
       window.__modelHints = list.map((m) => m.id).concat([modelId]).filter(Boolean);
       if (modelId) sel.value = modelId;
       updatePermChip();   // modelId 定了之后按这张卡刷新权限/信任提示
+      updateMaxtokInfo();
       // 常驻实例知道自己真实的 ctx，比从 /v1/models 猜更准
       const instCtx = ((poolCfg.instances || {})[roleOfAlias(modelId)] || {}).ctx;
       const ctx = instCtx || (cur.meta || {}).n_ctx;
