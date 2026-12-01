@@ -27,10 +27,6 @@
         e.stopPropagation();
         renameWs(w);
       });
-      el.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-        renameWs(w);
-      });
       el.querySelector(".del").addEventListener("click", async (e) => {
         e.stopPropagation();
         const ok = await confirmDlg("删除工作区", `删除「${w.name}」及其 ${w.convs.length} 个会话？此操作不可撤销。`);
