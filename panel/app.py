@@ -38,6 +38,10 @@ from pathlib import Path
 
 import tools as local_tools
 from core.gguf import gguf_meta
+from core.recommend import (
+    compute_buffer_mb, estimate_tps, gpu_share, kv_cache_mb, need_mb as gpu_need_mb,
+    params_b as estimate_params_b, pick_offload, quality_tier, quant_bpp,
+)
 from core.workspace import normalize_workspace
 
 # --------------------------------------------------------------------------
@@ -65,6 +69,7 @@ BIND_HOST = "127.0.0.1"            # main() 里按 --host 覆盖
 # --------------------------------------------------------------------------
 DATA_DIR = Path(os.environ.get("LLAMA_PANEL_DATA", str(PANEL_DIR / "data")))
 SESS_FILE = DATA_DIR / "chat-sessions.json"
+BENCH_FILE = DATA_DIR / "bench.json"
 FS_LIMIT = 400
 APP_EXE = ROOT / "chat-app" / "llama-chat.exe"
 SKIN_DIR = ROOT / "web" / "skins"
@@ -1776,11 +1781,7 @@ def _trust_judge(meta: dict, size_bytes: int, quant: str, family: str, rel: str)
     自动判定最多给到「标准」；宽松只能用户自己选（lenient_ok 只用来提示）。
     """
     has_tools = bool(meta.get("has_tools"))
-    bpp = 0.58
-    for pref, v in QUANT_BPP:
-        if pref in str(quant or "").lower():
-            bpp = v
-            break
+    bpp = quant_bpp(quant)
     params_b = (size_bytes / (bpp * 1e9)) if size_bytes else 0.0
     name = ((family or "") + " " + (rel or "")).lower()
     known = any(k in name for k in KNOWN_TOOL_FAMILIES)
@@ -1849,25 +1850,6 @@ def set_trust(payload: dict) -> dict:
     log(f"trust set: {role} -> {level}"
         + (f" ask={update.get('trust_ask')} steps={update.get('trust_steps')}" if level == "custom" else ""))
     return {"ok": True, "role": role, **trust_policy(parse_conf(), role)}
-
-
-def kv_cache_mb(meta: dict, ctx: int, ctk: str, ctv: str) -> float:
-    """KV cache 显存：ctx × 层数 × KV头 × 头维 × (K字节 + V字节)。"""
-    layers = int(meta.get("layers") or 0)
-    heads = int(meta.get("heads") or 0)
-    embd = int(meta.get("embd") or 0)
-    hkv = int(meta.get("heads_kv") or heads)
-    if not (layers and heads and embd):
-        # 退回经验公式：0.45 MiB /（1024 ctx × 1 层）
-        return (ctx / 1024.0) * max(1, layers or 32) * 0.45
-    head_dim = embd / heads
-    per_token = hkv * head_dim * (KV_BYTES.get(ctk, 1.0) + KV_BYTES.get(ctv, 1.0))
-    return ctx * layers * per_token / (1024 * 1024)
-
-
-def compute_buffer_mb(ctx: int) -> float:
-    """计算缓冲（batch/ubatch/graph）：ctx 越大留得越多，经验值。"""
-    return 320.0 + (ctx / 1024.0) * 6.0
 
 
 def card_settings(values: dict, role: str) -> dict:
@@ -2078,26 +2060,14 @@ def recommend_card(payload: dict) -> dict:
 
     def need_mb(ngl: int, nmoe: int) -> float:
         """GPU 侧占用：权重（按上卡比例）+ 对应层 KV + 计算缓冲 + 投影。"""
-        share = 1.0
-        if experts and nmoe:
-            share = max(0.05, 1.0 - 0.9 * (nmoe / max(1, layers)))
-        elif ngl < layers:
-            share = max(0.02, ngl / layers)
-        return weights_mb * share + kv_total * share + compute_buffer_mb(ctx) + mmproj_mb
+        return gpu_need_mb(weights_mb, kv_total, ngl, layers, nmoe=nmoe,
+                           experts=experts, buffer_mb=compute_buffer_mb(ctx),
+                           mmproj_mb=mmproj_mb)
 
     config: dict = {}
     while True:
-        # MoE 优先「专家放 CPU」：注意力层全留 GPU 比砍 ngl 快得多
-        if experts and offload_ok:
-            for nmoe_try in range(1, layers + 1):
-                if need_mb(layers, nmoe_try) <= avail:
-                    config = {"ngl": layers, "nmoe": nmoe_try}
-                    break
-        if not config:
-            for ngl_try in range(layers, -1, -1):
-                if need_mb(ngl_try, 0) <= avail:
-                    config = {"ngl": ngl_try, "nmoe": 0}
-                    break
+        config = pick_offload(weights_mb, kv_total, layers, experts, avail,
+                              compute_buffer_mb(ctx), mmproj_mb, offload_ok)
         if config:
             break
         if ctx_per > 2048:
@@ -2111,12 +2081,7 @@ def recommend_card(payload: dict) -> dict:
 
     ngl, nmoe = config["ngl"], config["nmoe"]
     # GPU 份额：砍 ngl 时按层数比例；MoE 下把专家放 CPU 后只剩注意力/输出层
-    if experts and nmoe:
-        gpu_share = max(0.05, 1.0 - 0.9 * (nmoe / max(1, layers)))
-    elif ngl < layers:
-        gpu_share = max(0.02, ngl / layers)
-    else:
-        gpu_share = 1.0
+    share = gpu_share(ngl, layers, nmoe=nmoe, experts=experts)
     if nmoe and experts:
         notes.append(f"专家层放 CPU（--n-cpu-moe {nmoe}/{layers}）：显存换速度，注意力层仍全在 GPU")
     if ngl < layers and not nmoe:
@@ -2134,38 +2099,16 @@ def recommend_card(payload: dict) -> dict:
 
     # 速度：优先用这张卡实测过的 tok/s（同量化、同 ctx 档）
     bench = load_bench().get(role) or {}
-    weights_gb = max(0.1, weights_mb / 1024)
     tps_src = ""
     tps = 0.0
     if bench.get("tps") and abs(int(bench.get("ctx") or 0) - ctx) <= max(4096, ctx // 4):
         tps, tps_src = float(bench["tps"]), "实测（近似配置）"
     else:
-        bw = 320.0 if "5060" in (hw["gpu_name"] or "") else 300.0
-        eff = 0.85 if (ngl >= layers and not nmoe) else 0.5
-        tps = round(bw / weights_gb * eff, 1)
-        tps_src = "按带宽粗估"
-        if nmoe:
-            tps = round(tps * 0.55, 1)
-            tps_src += "（含专家下 CPU）"
+        tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe)
 
     # 质量档：参数量 × 量化（经验值）
-    qtext = str(info.get("quant") or "").lower()
-    bpp = 0.58
-    for pref, v in QUANT_BPP:
-        if pref in qtext:
-            bpp = v
-            break
-    params_b = (weights_mb * 1024 * 1024) / (bpp * 1e9) if weights_mb else 0
-    if params_b >= 30:
-        tier = "高"
-    elif params_b >= 10:
-        tier = "中高"
-    elif params_b >= 4:
-        tier = "中"
-    elif params_b > 0:
-        tier = "低"
-    else:
-        tier = "未知"
+    pb = estimate_params_b(weights_mb, info.get("quant"))
+    tier = quality_tier(pb)
 
     peak = need_mb(ngl, nmoe)
     vram_fits = bool(avail <= 0 or peak <= avail)
@@ -2224,18 +2167,18 @@ def recommend_card(payload: dict) -> dict:
             "reserve_mb": 400,
             "available_mb": round(avail),
             "weights_mb": round(weights_mb),
-            "weights_gpu_mb": round(weights_mb * gpu_share),
+            "weights_gpu_mb": round(weights_mb * share),
             "kv_mb": round(kv_total),
-            "kv_gpu_mb": round(kv_total * gpu_share),
+            "kv_gpu_mb": round(kv_total * share),
             "buffer_mb": round(compute_buffer_mb(ctx)),
             "mmproj_mb": round(mmproj_mb),
             "peak_mb": round(peak),
-            "gpu_share": round(gpu_share, 3),
+            "gpu_share": round(share, 3),
             "fits": fits,
             "vram_fits": vram_fits,
         },
         "estimate": {"tps": tps, "tps_src": tps_src,
-                     "params_b": round(params_b, 1), "quality_tier": tier},
+                     "params_b": round(pb, 1), "quality_tier": tier},
         "reasons": reasons,
         "notes": notes,
     }
