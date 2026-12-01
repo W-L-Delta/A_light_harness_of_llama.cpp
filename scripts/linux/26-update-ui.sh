@@ -17,8 +17,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SHARE="$(cd "$HERE/../../.." && pwd)"
-SRC_REPO="$SHARE/llama-local"        # Windows 上的 git 仓库（D:\llama-local）
-DEST="$HOME/llama-ui"
+SRC_REPO="${SRC_REPO:-$SHARE/llama-local}"   # Windows 仓库；可用 SRC_REPO=... 覆盖
+DEST="${DEST:-$HOME/llama-ui}"               # 安装目录；可用 DEST=... 覆盖
 TS="$(date +%Y%m%d-%H%M%S)"
 BAK="$DEST/.backup-$TS"
 

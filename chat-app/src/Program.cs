@@ -165,10 +165,39 @@ namespace LlamaChat
                 }
                 catch { }
             }
-            string known = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                @"Programs\Python\Python314\pythonw.exe");
-            return File.Exists(known) ? known : null;
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string pyRoot = Path.Combine(local, "Programs", "Python");
+            try
+            {
+                if (Directory.Exists(pyRoot))
+                {
+                    var dirs = Directory.GetDirectories(pyRoot, "Python*");
+                    Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                    for (int i = dirs.Length - 1; i >= 0; i--)
+                    {
+                        string candidate = Path.Combine(dirs[i], "pythonw.exe");
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                }
+            }
+            catch { }
+            // 兼容系统级安装（Program Files\Python*）
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            try
+            {
+                if (Directory.Exists(pf))
+                {
+                    var dirs = Directory.GetDirectories(pf, "Python*");
+                    Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                    for (int i = dirs.Length - 1; i >= 0; i--)
+                    {
+                        string candidate = Path.Combine(dirs[i], "pythonw.exe");
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
 
         internal static void OpenExternal(string url)

@@ -11,11 +11,11 @@
 #            用 python3 做健康检查与对话测试（不依赖 curl）
 # ============================================================
 set -u
-PORT=8080
-BIN="$HOME/llama.cpp/llama-b12681"
-MODEL="$HOME/WinD/llama.cpp/models/Qwen3.5-9B-Q4_K_M.gguf"
-LOG="$HOME/llama-server.log"
-PIDF="$HOME/llama-server.pid"
+PORT="${PORT:-8080}"
+BIN="${BIN:-$HOME/llama.cpp/llama-b12681}"
+MODEL="${MODEL:-$HOME/WinD/llama.cpp/models/Qwen3.5-9B-Q4_K_M.gguf}"
+LOG="${LOG:-$HOME/llama-server.log}"
+PIDF="${PIDF:-$HOME/llama-server.pid}"
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
 
 say "1. 检查工具"
