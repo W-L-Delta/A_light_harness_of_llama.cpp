@@ -1900,8 +1900,12 @@ function syncSkinCfg() {
 
   // 只有这些工具会碰文件系统；它们才可能触发「工作区外」询问
 
+  // 路径比较统一用 /；Windows 不分大小写，Linux 分
+  const IS_WINDOWS = /Windows/i.test(navigator.userAgent || "");
   function normPath(p) {
-    return String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+    let s = String(p || "").replace(/\\/g, "/");
+    if (IS_WINDOWS) s = s.toLowerCase();
+    return s.replace(/\/+$/, "");
   }
 
   // 当前会话的工具沙箱根：工作区文件夹优先，没设才回落到控制台的默认值
@@ -1915,10 +1919,12 @@ function syncSkinCfg() {
     const raw = String(p);
     // 相对路径一律视为工作区内（后端会按工作区解析）
     if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw)) return false;
-    const root = normPath(sandboxRoot());
-    if (!root) return true;
+    const base = sandboxRoot();
+    if (!base) return true;
+    const root = normPath(base);
+    if (!root) return false;   // 沙箱根就是 "/"：所有绝对路径都在内
     const t = normPath(raw);
-    return !(t === root || t.indexOf(root + "\\") === 0);
+    return !(t === root || t.indexOf(root + "/") === 0);
   }
 
   // ---------------- 信任等级：问不问 / 问多细 / 能连用几步 ----------------
@@ -3043,7 +3049,7 @@ function syncSkinCfg() {
     const box = await dialog({
       title: "新建工作区",
       body: fieldHTML({ id: "nwName", label: "名称", value: "工作区 " + (state.workspaces.length + 1) }) +
-            fieldHTML({ id: "nwFolder", label: "文件夹", placeholder: "D:\\…", button: { act: "pick", text: "浏览…" } }),
+            fieldHTML({ id: "nwFolder", label: "文件夹", placeholder: "选择或输入文件夹…", button: { act: "pick", text: "浏览…" } }),
       ok: "创建",
       onOpen(b, close) {
         b.querySelector('[data-act="pick"]').onclick = async () => {
