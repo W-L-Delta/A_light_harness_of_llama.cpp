@@ -27,6 +27,8 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
+from core.paths import resolve_path
+
 IS_WIN = os.name == "nt"   # 平台开关：Linux 分支用 bash / chromium
 
 LEVELS = {"off": 0, "read": 1, "write": 2, "full": 3}
@@ -268,22 +270,8 @@ def catalog(level: str) -> list[dict]:
     } for t in TOOLS]
 
 
-def _inside(root: Path, target: Path) -> bool:
-    try:
-        target.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
-
-
 def _resolve(workspace: str, rel: str, level: str) -> Path:
-    root = Path(workspace or ".").expanduser()
-    raw = (rel or ".").strip().strip('"')
-    p = Path(raw)
-    target = p if p.is_absolute() else (root / raw)
-    if level_of(level) < LEVELS["full"] and not _inside(root, target):
-        raise PermissionError(f"路径越界：{raw} 不在工作区 {root} 内")
-    return target
+    return resolve_path(workspace, rel, allow_outside=level_of(level) >= LEVELS["full"])
 
 
 def _clip(text: str, limit: int = MAX_OUTPUT) -> str:
