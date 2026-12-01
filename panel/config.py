@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +18,22 @@ BACKUP_DIR = PANEL_DIR / "backups"
 
 HEADER_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 KV_RE = re.compile(r"^(\s*)([A-Za-z0-9_.\-]+)(\s*=\s*)(.*)$")
+CONF_LOCK = threading.RLock()
+
+
+def write_conf_bytes(data: bytes) -> None:
+    """原子替换配置文件：同目录临时文件 + os.replace，失败保留原文件。"""
+    with CONF_LOCK:
+        CONF.parent.mkdir(parents=True, exist_ok=True)
+        tmp = CONF.with_name(f".{CONF.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, CONF)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def parse_conf(path: Path | None = None) -> dict:
@@ -35,7 +52,10 @@ def parse_conf(path: Path | None = None) -> dict:
             continue
         if "=" in text:
             key, val = text.split("=", 1)
-            val = val.split("#", 1)[0].strip()
+            hash_at = re.search(r"(?<=\s)#", val)
+            if hash_at:
+                val = val[:hash_at.start()]
+            val = val.strip()
             values.setdefault(section, {})[key.strip().lower()] = val
     return values
 
@@ -49,20 +69,26 @@ def cfg_get(values: dict, section: str, key: str, default=""):
 
 
 def backup_conf() -> None:
-    if not CONF.exists():
-        return
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    shutil.copy2(CONF, BACKUP_DIR / f"llama.conf.{stamp}.ini")
-    for old in sorted(BACKUP_DIR.glob("llama.conf.*.ini"))[:-20]:
-        try:
-            old.unlink()
-        except OSError:
-            pass
+    with CONF_LOCK:
+        if not CONF.exists():
+            return
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        shutil.copy2(CONF, BACKUP_DIR / f"llama.conf.{stamp}.ini")
+        for old in sorted(BACKUP_DIR.glob("llama.conf.*.ini"))[:-20]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
 
 
 def update_conf(updates: dict[str, dict[str, str]]) -> None:
     """按 section/key 就地改值，保留缩进、行内注释、BOM 与换行符。"""
+    with CONF_LOCK:
+        _update_conf_locked(updates)
+
+
+def _update_conf_locked(updates: dict[str, dict[str, str]]) -> None:
     raw = CONF.read_bytes()
     bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
@@ -121,7 +147,7 @@ def update_conf(updates: dict[str, dict[str, str]]) -> None:
     if text.endswith(("\n", "\r\n")):
         body += newline
     encoded = body.encode("utf-8")
-    CONF.write_bytes((b"\xef\xbb\xbf" + encoded) if bom else encoded)
+    write_conf_bytes((b"\xef\xbb\xbf" + encoded) if bom else encoded)
 
 
 def resolve_path(value: str) -> Path:

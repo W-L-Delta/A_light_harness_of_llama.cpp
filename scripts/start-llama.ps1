@@ -37,7 +37,11 @@ $Root         = Split-Path -Parent $ScriptDir
 $ConfPath     = Join-Path $ScriptDir 'llama.conf.ini'
 $Logs         = Join-Path $Root 'logs'
 $PidFile      = Join-Path $Logs 'llama-server.pid'
-$Exe          = Join-Path $Root 'bin\cuda\llama-server.exe'
+$Exe = @('cuda', 'vulkan', 'rocm', 'cpu') |
+    ForEach-Object { Join-Path $Root "bin\$_\llama-server.exe" } |
+    Where-Object { Test-Path $_ } |
+    Select-Object -First 1
+if (-not $Exe) { $Exe = Join-Path $Root 'bin\cuda\llama-server.exe' }
 $OutLog       = Join-Path $Logs 'llama-server.log'
 $ErrLog       = Join-Path $Logs 'llama-server.err.log'
 $GuardLog     = Join-Path $Logs 'guard.log'

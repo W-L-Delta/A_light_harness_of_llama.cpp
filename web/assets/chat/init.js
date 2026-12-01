@@ -3,22 +3,33 @@
 
   // ---------------- 启动 ----------------
   (async () => {
-    state = await loadState();
-    // 用上次持久化的信任签名做基线：没变就不要清「已批准」记录
-    trustSig = (state.settings && state.settings.trustSig) || "";
-    await ensureRootAndMigrate();
-    await loadPanelDefaults();
-    await loadTools();
-    syncSkinCfg();          // 启动时把外观设置交给皮肤引擎
-    renderAll();
-    applyDraft();          // 恢复上次没发出的草稿（按会话存）
-    connect();
-    setInterval(() => { if (!busy) connect(); }, 8000);
-    // 信任等级/卡设置改了要尽快生效：20s 轮询 + 切回标签页时立刻刷新一次
-    setInterval(() => { loadPanelDefaults(); }, 20000);
-    window.addEventListener("focus", () => { loadPanelDefaults(); });
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") loadPanelDefaults();
-    });
-    $("input").focus();
+    try {
+      state = await loadState();
+      // 用上次持久化的信任签名做基线：没变就不要清「已批准」记录
+      trustSig = (state.settings && state.settings.trustSig) || "";
+      const rooted = await ensureRootAndMigrate();
+      if (!rooted) setSync("未设置总工作区（可稍后在设置里补选）", true);
+      await loadPanelDefaults();
+      await loadTools();
+      syncSkinCfg();          // 启动时把外观设置交给皮肤引擎
+      renderAll();
+      applyDraft();          // 恢复上次没发出的草稿（按会话存）
+      connect();
+      setInterval(() => { if (!busy) connect(); }, 8000);
+      // 信任等级/卡设置改了要尽快生效：20s 轮询 + 切回标签页时立刻刷新一次
+      setInterval(() => { loadPanelDefaults(); }, 20000);
+      window.addEventListener("focus", () => { loadPanelDefaults(); });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") loadPanelDefaults();
+      });
+      $("input").focus();
+    } catch (e) {
+      console.error(e);
+      try { toast("启动失败：" + (e && e.message ? e.message : e)); } catch (_) {}
+      try { setSync("启动失败，请刷新或检查面板", true); } catch (_) {}
+      // 尽量把已有状态渲染出来，至少让设置/工作区还能操作
+      try {
+        if (state) { renderAll(); applyDraft(); connect(); }
+      } catch (_) {}
+    }
   })();

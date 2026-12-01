@@ -37,7 +37,8 @@
     const ws = workspaces.find((w) => w.id === activeWs);
     let activeConv = raw.activeConv;
     if (!ws.convs.some((c) => c.id === activeConv)) activeConv = ws.convs[0].id;
-    return { v: 3, settings: s, workspaces, activeWs, activeConv };
+    return { v: 3, settings: s, workspaces, activeWs, activeConv,
+             updatedAt: Number(raw.updatedAt) || 0 };
   }
   async function loadState() {
     let remote = null, err = null;
@@ -46,9 +47,7 @@
       if (j.exists && j.data) remote = j.data;
     } catch (e) { err = e; }
 
-    if (remote) { setSync("已从服务端加载"); return normalize(remote); }
-
-    // 服务端还没有：迁移旧数据（含上一版的 localStorage）
+    // 先读本地缓存：服务端写入失败时，本地可能比服务端新
     let local = null;
     try { local = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); } catch (e) {}
     if (!local) {
@@ -61,6 +60,21 @@
         if (v1) local = { settings: v1 };
       }
     }
+
+    if (remote) {
+      const r = normalize(remote);
+      const l = local ? normalize(local) : null;
+      if (l && (l.updatedAt || 0) > (r.updatedAt || 0)) {
+        state = l;
+        dirty = true;
+        setSync("已恢复本地较新会话，正在写回服务端…", false);
+        await flush(true);
+        return l;
+      }
+      setSync("已从服务端加载");
+      return r;
+    }
+
     const st = normalize(local || {});
     state = st;
     await flush(true);
@@ -72,14 +86,17 @@
     el.textContent = text;
     el.classList.toggle("bad", !!bad);
   }
+  let retryTimer = null;
   function save() {
     dirty = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => flush(), 500);
   }
   async function flush(immediate) {
+    if (!state) return;
     if (!dirty && !immediate) return;
     dirty = false;
+    state.updatedAt = Date.now();
     const snapshot = stateSnapshot();
     try { localStorage.setItem(CACHE_KEY, JSON.stringify(snapshot)); } catch (e) {}
     try {
@@ -88,8 +105,11 @@
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
       setSync("已保存 · " + new Date().toLocaleTimeString());
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     } catch (e) {
-      setSync("服务端写入失败，数据只在本地缓存", true);
+      dirty = true;
+      setSync("服务端写入失败，正在重试…", true);
+      if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; flush(); }, 3000);
     }
   }
   window.addEventListener("beforeunload", () => {

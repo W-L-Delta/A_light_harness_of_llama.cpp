@@ -27,7 +27,7 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-from core.paths import resolve_path
+from core.paths import inside, resolve_path
 
 IS_WIN = os.name == "nt"   # 平台开关：Linux 分支用 bash / chromium
 
@@ -377,7 +377,7 @@ def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None =
                     break
                 if not path.is_file():
                     continue
-                if not _inside(root, path):      # is_file() 会跟随符号链接
+                if not inside(root, path):      # is_file() 会跟随符号链接
                     continue
                 if not fnmatch.fnmatch(path.name, include):
                     continue

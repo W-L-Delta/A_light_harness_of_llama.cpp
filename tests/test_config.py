@@ -2,6 +2,7 @@
 """配置读写的单元测试（BOM / 注释 / 缩进 / CRLF / 新增 section）。"""
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -61,6 +62,32 @@ class ConfigTest(unittest.TestCase):
     def test_resolve_path(self):
         self.assertEqual(config.resolve_path(str(self.dir / "x")), self.dir / "x")
         self.assertEqual(config.resolve_path("scripts/x"), config.ROOT / "scripts" / "x")
+
+    def test_hash_inside_value_is_not_comment(self):
+        self._write("[tools]\nworkspace = \n")
+        config.update_conf({"tools": {"workspace": "C:\\ws#hash"}})
+        self.assertEqual(config.parse_conf()["tools"]["workspace"], "C:\\ws#hash")
+
+    def test_concurrent_updates_keep_all_sections(self):
+        self._write("[server]\nport = 8080\n")
+        errors = []
+
+        def worker(i):
+            try:
+                for n in range(20):
+                    config.update_conf({f"sec{i}": {"k": f"{n}"}})
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        values = config.parse_conf()
+        for i in range(8):
+            self.assertEqual(values[f"sec{i}"]["k"], "19")
 
     def test_backup_keeps_latest_20(self):
         self._write("[a]\nb = c\n")
