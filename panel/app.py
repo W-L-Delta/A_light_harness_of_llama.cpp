@@ -1912,6 +1912,30 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8")
 
+    def _asset(self, path: str):
+        """静态资源：/assets/* 来自 web/assets，/ui-assets/* 来自 panel/assets。"""
+        if path.startswith("/assets/"):
+            base = (ROOT / "web" / "assets").resolve()
+            rel = path[len("/assets/"):]
+        else:
+            base = (PANEL_DIR / "assets").resolve()
+            rel = path[len("/ui-assets/"):]
+        target = (base / urllib.parse.unquote(rel)).resolve()
+        try:
+            target.relative_to(base)
+        except ValueError:
+            return self._error("forbidden", 403)
+        if not target.is_file():
+            return self._error("not found", 404)
+        ctype = {
+            ".css": "text/css; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".png": "image/png",
+            ".svg": "image/svg+xml",
+            ".woff2": "font/woff2",
+        }.get(target.suffix.lower(), "application/octet-stream")
+        return self._send(200, target.read_bytes(), ctype)
+
     def _error(self, message: str, status: int = 400):
         self._json({"error": message}, status)
 
@@ -1965,15 +1989,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, body, "text/html; charset=utf-8")
         if path == "/favicon.ico":
             return self._send(204, b"", "image/x-icon")
+        if path.startswith("/assets/") or path.startswith("/ui-assets/"):
+            return self._asset(path)
 
         try:
             import api
             fn = api.GET_ROUTES.get(path)
             if fn:
-                return fn(self, query, sys.modules[__name__])
+                return fn(self, path, query, sys.modules[__name__])
             for prefix, fn in api.GET_PREFIXES:
                 if path.startswith(prefix):
-                    return fn(self, query, sys.modules[__name__])
+                    return fn(self, path, query, sys.modules[__name__])
             return self._error("not found", 404)
         except FileNotFoundError as exc:
             return self._error(str(exc), 500)
@@ -2005,7 +2031,7 @@ class Handler(BaseHTTPRequestHandler):
             import api
             fn = api.POST_ROUTES.get(path)
             if fn:
-                return fn(self, payload, sys.modules[__name__])
+                return fn(self, path, payload, sys.modules[__name__])
             return self._error("not found", 404)
         except Exception as exc:  # noqa: BLE001
             return self._error(f"{type(exc).__name__}: {exc}", 500)
