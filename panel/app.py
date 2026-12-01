@@ -37,6 +37,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import tools as local_tools
+from config import (ROOT, CONF, PANEL_DIR, BACKUP_DIR, parse_conf, cfg_get,
+                    backup_conf, update_conf, resolve_path)
 from core.gguf import gguf_meta
 from core.recommend import (
     compute_buffer_mb, estimate_tps, gpu_share, kv_cache_mb, need_mb as gpu_need_mb,
@@ -47,16 +49,12 @@ from core.workspace import normalize_workspace
 # --------------------------------------------------------------------------
 # 路径与常量
 # --------------------------------------------------------------------------
-ROOT = Path(os.environ.get("LLAMA_CPP_ROOT", str(Path(__file__).resolve().parent.parent)))
-CONF = Path(os.environ.get("LLAMA_PANEL_CONF", str(ROOT / "scripts" / "llama.conf.ini")))
 SCRIPTS = ROOT / "scripts"
 LOGS = ROOT / "logs"
 PID_FILE = LOGS / "llama-server.pid"
 IS_WIN = os.name == "nt"
 LAUNCHER = SCRIPTS / ("start-llama.ps1" if IS_WIN else "start-llama.sh")
-PANEL_DIR = Path(__file__).resolve().parent
 UI_FILE = PANEL_DIR / "ui.html"
-BACKUP_DIR = PANEL_DIR / "backups"
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 JOB_TIMEOUT = 300          # start-llama.ps1 自身最多等 240s 就绪
@@ -940,116 +938,6 @@ def image_size(path: Path):
         return path.stat().st_size
     except OSError:
         return 0
-
-# --------------------------------------------------------------------------
-# ini 读写（保注释、保 BOM、保换行风格）
-# --------------------------------------------------------------------------
-HEADER_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
-KV_RE = re.compile(r"^(\s*)([A-Za-z0-9_.\-]+)(\s*=\s*)(.*)$")
-
-def parse_conf(path: Path = CONF) -> dict:
-    values: dict[str, dict[str, str]] = {}
-    if not path.exists():
-        return values
-    section = "global"
-    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-        text = line.strip()
-        if not text or text[0] in "#;":
-            continue
-        header = HEADER_RE.match(text)
-        if header:
-            section = header.group(1).strip().lower()
-            continue
-        if "=" in text:
-            key, val = text.split("=", 1)
-            val = val.split("#", 1)[0].strip()
-            values.setdefault(section, {})[key.strip().lower()] = val
-    return values
-
-def cfg_get(values: dict, section: str, key: str, default=""):
-    section_values = values.get(section)
-    if not section_values:
-        return default
-    value = section_values.get(key)
-    return default if value in (None, "") else value
-
-def backup_conf() -> None:
-    if not CONF.exists():
-        return
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    shutil.copy2(CONF, BACKUP_DIR / f"llama.conf.{stamp}.ini")
-    for old in sorted(BACKUP_DIR.glob("llama.conf.*.ini"))[:-20]:
-        try:
-            old.unlink()
-        except OSError:
-            pass
-
-def update_conf(updates: dict[str, dict[str, str]]) -> None:
-    """按 section/key 就地改值，保留缩进、行内注释、BOM 与换行符。"""
-    raw = CONF.read_bytes()
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    text = raw.decode("utf-8-sig")
-    newline = "\r\n" if "\r\n" in text else "\n"
-
-    for section, items in updates.items():
-        for key, value in items.items():
-            text_v = str(value)
-            if any(ch in text_v for ch in ("\n", "\r")):
-                raise ValueError(f"配置值不能包含换行：{section}.{key}")
-    pending = {section: dict(items) for section, items in updates.items()}
-    out: list[str] = []
-    section = "global"
-
-    def flush(name: str) -> None:
-        items = pending.pop(name, None)
-        if items:
-            for key, value in items.items():
-                out.append(f"{key} = {value}")
-
-    for line in text.splitlines():
-        header = HEADER_RE.match(line)
-        if header:
-            flush(section)
-            section = header.group(1).strip().lower()
-            out.append(line)
-            continue
-        match = KV_RE.match(line)
-        if match and section in pending:
-            key = match.group(2).strip().lower()
-            if key in pending[section]:
-                value = pending[section].pop(key)
-                rest = match.group(4)
-                hash_at = rest.find("#")
-                if hash_at >= 0:
-                    body = rest[:hash_at]
-                    tail = rest[len(body.rstrip()):]
-                else:
-                    body, tail = rest, ""
-                if not body.strip():
-                    tail = rest
-                out.append(f"{match.group(1)}{match.group(2)}{match.group(3)}{value}{tail}")
-                if not pending[section]:
-                    del pending[section]
-                continue
-        out.append(line)
-
-    flush(section)
-    for name, items in pending.items():
-        out.append("")
-        out.append(f"[{name}]")
-        for key, value in items.items():
-            out.append(f"{key} = {value}")
-
-    body = newline.join(out)
-    if text.endswith(("\n", "\r\n")):
-        body += newline
-    encoded = body.encode("utf-8")
-    CONF.write_bytes((b"\xef\xbb\xbf" + encoded) if bom else encoded)
-
-def resolve_path(value: str) -> Path:
-    path = Path(value)
-    return path if path.is_absolute() else ROOT / path
 
 # --------------------------------------------------------------------------
 # 状态采集
