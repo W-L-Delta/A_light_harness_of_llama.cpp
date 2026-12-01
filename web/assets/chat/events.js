@@ -483,7 +483,7 @@
   });
   $("btnUserAvatarReset").onclick = () => {
     userAvatarDraft = "";
-    $("sUserAvatarImg").src = "/skins/icons/default.png";
+    $("sUserAvatarImg").src = "/assets/avatars/user.png";
   };
 
   $("openSettings").addEventListener("click", () => { fillSettings(); setMask.style.display = "flex"; });

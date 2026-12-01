@@ -78,7 +78,7 @@
     $("accentHint").textContent = s.accent ? "自定义颜色" : "未自定义";
     $("sSystem").value = s.system;
     $("sUserName").value = s.userName || "";
-    $("sUserAvatarImg").src = s.userAvatar || "/skins/icons/default.png";
+    $("sUserAvatarImg").src = s.userAvatar || "/assets/avatars/user.png";
     userAvatarDraft = s.userAvatar || "";
     const mp = (cfgPrompt[modelId] || "").trim();
     $("modelPromptHint").textContent = mp

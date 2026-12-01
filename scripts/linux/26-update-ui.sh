@@ -40,7 +40,7 @@ mkdir -p "$BAK"
 for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
-           web/assets/chat.css \
+           web/assets/chat.css web/assets/avatars/user.png \
            web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render.js \
            web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools.js \
            web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/skins.js \
@@ -66,7 +66,7 @@ copy_one() {
 for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
-           web/assets/chat.css \
+           web/assets/chat.css web/assets/avatars/user.png \
            web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render.js \
            web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools.js \
            web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/skins.js \
