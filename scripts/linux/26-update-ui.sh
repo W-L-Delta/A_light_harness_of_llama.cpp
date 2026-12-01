@@ -37,7 +37,7 @@ ok "目标：$DEST"
 
 say "1. 备份将被覆盖的文件"
 mkdir -p "$BAK"
-for rel in panel/app.py panel/tools.py panel/ui.html web/chat.html shell/llama_chat.py \
+for rel in panel/app.py panel/config.py panel/tools.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   if [ -f "$DEST/$rel" ]; then
@@ -55,7 +55,7 @@ copy_one() {
   cp -f "$SRC_REPO/$rel" "$DEST/$rel" || die "复制失败：$rel"
   ok "$rel"
 }
-for rel in panel/app.py panel/tools.py panel/ui.html web/chat.html shell/llama_chat.py \
+for rel in panel/app.py panel/config.py panel/tools.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   copy_one "$rel"
