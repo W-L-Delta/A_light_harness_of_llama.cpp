@@ -1,0 +1,96 @@
+# -*- coding: utf-8 -*-
+"""GGUF 头解析的单元测试：用合成的最小 GGUF，不依赖真实模型文件。"""
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel"))
+from core.gguf import gguf_meta  # noqa: E402
+
+
+def _kv_str(name, value):
+    raw = value.encode("utf-8")
+    return struct.pack("<Q", len(name)) + name.encode() + struct.pack("<I", 8) + struct.pack("<Q", len(raw)) + raw
+
+
+def _kv_u32(name, value):
+    return struct.pack("<Q", len(name)) + name.encode() + struct.pack("<I", 4) + struct.pack("<I", value)
+
+
+def _kv_i32(name, value):
+    return struct.pack("<Q", len(name)) + name.encode() + struct.pack("<I", 5) + struct.pack("<i", value)
+
+
+def _kv_str_array(name, items):
+    out = struct.pack("<Q", len(name)) + name.encode() + struct.pack("<I", 9)
+    out += struct.pack("<I", 8) + struct.pack("<Q", len(items))
+    for item in items:
+        raw = item.encode("utf-8")
+        out += struct.pack("<Q", len(raw)) + raw
+    return out
+
+
+def _build(pairs):
+    return (b"GGUF" + struct.pack("<I", 3) + struct.pack("<Q", 0)
+            + struct.pack("<Q", len(pairs)) + b"".join(pairs))
+
+
+class GgufMetaTest(unittest.TestCase):
+    def _write(self, data):
+        fd, name = tempfile.mkstemp(suffix=".gguf")
+        with open(fd, "wb") as fh:
+            fh.write(data)
+        self.addCleanup(lambda: Path(name).unlink(missing_ok=True))
+        return name
+
+    def test_parses_scalars_and_tools(self):
+        path = self._write(_build([
+            _kv_str("general.architecture", "qwen2"),
+            _kv_u32("general.file_type", 15),
+            _kv_u32("qwen2.block_count", 32),
+            _kv_u32("qwen2.attention.head_count", 32),
+            _kv_u32("qwen2.attention.head_count_kv", 8),
+            _kv_u32("qwen2.embedding_length", 4096),
+            _kv_u32("qwen2.context_length", 32768),
+            _kv_u32("qwen2.expert_count", 0),
+            _kv_str("tokenizer.chat_template", "{% if tools %}{{ x }}{% endif %}"),
+        ]))
+        meta = gguf_meta(path)
+        self.assertTrue(meta["ok"])
+        self.assertEqual(meta["arch"], "qwen2")
+        self.assertEqual(meta["file_type"], 15)
+        self.assertEqual(meta["layers"], 32)
+        self.assertEqual(meta["heads"], 32)
+        self.assertEqual(meta["heads_kv"], 8)
+        self.assertEqual(meta["embd"], 4096)
+        self.assertEqual(meta["ctx_train"], 32768)
+        self.assertEqual(meta["experts"], 0)
+        self.assertTrue(meta["has_tools"])
+
+    def test_skips_large_token_array(self):
+        path = self._write(_build([
+            _kv_str_array("tokenizer.ggml.tokens", ["a", "bb", "ccc"]),
+            _kv_u32("llama.block_count", 24),
+        ]))
+        meta = gguf_meta(path)
+        self.assertTrue(meta["ok"])
+        self.assertEqual(meta["layers"], 24)
+
+    def test_bad_magic(self):
+        path = self._write(b"NOPE" + b"\x00" * 32)
+        self.assertFalse(gguf_meta(path)["ok"])
+
+    def test_truncated(self):
+        data = _build([_kv_u32("qwen2.block_count", 32)])
+        path = self._write(data[:-2])
+        self.assertFalse(gguf_meta(path)["ok"])
+
+    def test_missing(self):
+        self.assertFalse(gguf_meta(str(Path(tempfile.gettempdir()) / "no-such-model.gguf"))["ok"])
+        self.assertFalse(gguf_meta("")["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
