@@ -10,8 +10,7 @@
     const s = Object.assign({}, DEF_SETTINGS, raw.settings || {});
     // base 是运行期算出来的（面板地址 / 常驻实例端口），旧版本存进会话文件的值直接丢掉
     delete s.base;
-    if (!s.maxtokFor || typeof s.maxtokFor !== "object") s.maxtokFor = {};
-    const list = Array.isArray(raw.workspaces) ? raw.workspaces : [];
+      const list = Array.isArray(raw.workspaces) ? raw.workspaces : [];
     const workspaces = list.map((w) => ({
       id: w.id || uid(),
       name: w.name || "工作区",

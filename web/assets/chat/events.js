@@ -439,7 +439,6 @@
         <input type="checkbox" id="sWsListing" style="width:auto"> 把目录清单放进上下文
       </label>
       <div class="fld"><label>系统提示词</label><textarea id="sSystem" rows="3" style="width:100%"></textarea></div>
-      <div class="fld"><label id="maxtokLbl">max_tokens</label><input id="sMaxtok" type="number" step="512" min="16" max="16384"></div>
       <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 10px">
         <input type="checkbox" id="sShowSpaces" style="width:auto"> 代码块里用「·」显示空格
       </label>
@@ -454,7 +453,7 @@
       </div>
       <div class="hintx" id="toolHint">—</div>
       <div class="hintx" id="modelPromptHint">—</div>
-      <div class="hintx">temperature / top_p / 重复惩罚等采样参数现在按模型存在控制台里；这里只管单次回答的长度上限。</div>
+      <div class="hintx">temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。</div>
     </div>
     <div class="dlg-f">
       <button class="danger" id="sDelete">删除当前工作区</button><span class="spacer"></span>
@@ -519,8 +518,6 @@
     s.skin = $("sSkin").value || "auto";
     s.accent = accentCustom ? ($("sAccent").value || "") : "";
 
-    const mt = Math.max(16, Number($("sMaxtok").value) || 4096);
-    if (modelId) { s.maxtokFor[modelId] = mt; } else { s.maxtok = mt; }
     const w = ws();
     w.name = ($("sWsName").value || "工作区").trim();
     w.folder = ($("sWsFolder").value || "").trim();

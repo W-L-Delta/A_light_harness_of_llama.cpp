@@ -349,3 +349,4 @@
   .profile-head{font-size:12px;font-weight:600;color:var(--dim);letter-spacing:.3px;margin-bottom:8px}
   .profile-note{margin:-2px 0 8px;line-height:1.5}
   .dlg-sep{border:0;border-top:1px solid var(--line);margin:2px 0 16px}
+  .maxtok-info{font-size:11px;color:var(--dim2);padding:2px 2px 0;text-align:right}

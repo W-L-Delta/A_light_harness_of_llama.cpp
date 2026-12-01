@@ -642,7 +642,7 @@
         if (res.finishReason === "length") {
           const warn = document.createElement("div");
           warn.style.cssText = "color:var(--amber);font-size:11.5px;margin-top:8px";
-          warn.textContent = "⚠ 达到 max_tokens 上限被截断（当前 " + maxtokFor(modelId) + "），可在设置里调大";
+          warn.textContent = "⚠ 达到 max_tokens 上限被截断（当前 " + maxtokFor(modelId) + "），可在控制台这张卡上改大";
           bub.appendChild(warn);
         }
         const pTok = res.usage ? (Number(res.usage.prompt_tokens) || 0) : 0;
