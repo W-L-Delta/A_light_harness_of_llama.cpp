@@ -268,6 +268,7 @@ def build_models(values: dict) -> dict:
     prompts = load_prompts()
     names = load_names()
     vision_wanted = load_vision()
+    avatars = load_avatars()
 
     # 视觉投影（mmproj）只对支持多模态的模型有意义，且必须真的存在投影文件
 
@@ -323,6 +324,7 @@ def build_models(values: dict) -> dict:
             "family": family,
             "system_prompt": prompts.get(role, ""),
             "display_name": names.get(role, ""),
+            "avatar": avatars.get(role, ""),
             "vision_wanted": bool(vision_wanted.get(role, False)),
             "label": label,
             "file": rel,
@@ -361,6 +363,7 @@ def build_models(values: dict) -> dict:
 PROMPTS_FILE = DATA_DIR / "model-prompts.json"
 NAMES_FILE = DATA_DIR / "model-names.json"
 VISION_FILE = DATA_DIR / "model-vision.json"
+AVATARS_FILE = DATA_DIR / "model-avatars.json"
 
 
 def load_prompts() -> dict:
@@ -416,6 +419,36 @@ def save_name(role: str, name: str) -> dict:
     tmp = NAMES_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(NAMES_FILE)
+    return data
+
+
+def load_avatars() -> dict:
+    try:
+        data = json.loads(AVATARS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_avatar(role: str, data_url: str) -> dict:
+    """保存/清除某个模型卡的自定义头像（data URL），返回全部头像表。"""
+    role = str(role or "").strip().lower()
+    if role not in all_roles(parse_conf()):
+        raise ValueError(f"未知模型：{role}")
+    url = str(data_url or "").strip()
+    data = load_avatars()
+    if not url:
+        data.pop(role, None)
+    else:
+        if not re.match(r"^data:image/(png|jpeg|jpg|webp);base64,", url, re.I):
+            raise ValueError("头像只支持 png/jpeg/webp 的 data URL")
+        if len(url) > 600_000:
+            raise ValueError("头像太大（压缩后应小于 450 KB）")
+        data[role] = url
+    AVATARS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = AVATARS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(AVATARS_FILE)
     return data
 
 

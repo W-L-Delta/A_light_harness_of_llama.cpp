@@ -51,7 +51,7 @@ from models import (SAMPLING_KEYS, TOOL_LEVELS, ROLES, ROLE_FILE_KEY, ROLE_ALIAS
                     ROLE_KEY_RE, RESERVED_SECTIONS, QUANT_RE, _norm_name, family_of,
                     base_family_of, strip_quant, model_base_name, mmproj_matches, conf_delete,
                     all_roles, as_int, image_size, quant_of, scan_models, build_models,
-                    load_prompts, load_names, load_vision, save_vision, save_name, save_prompt,
+                    load_prompts, load_names, load_vision, save_vision, save_name, save_prompt, save_avatar,
                     card_settings, PROMPTS_FILE, NAMES_FILE, VISION_FILE)
 
 # --------------------------------------------------------------------------
