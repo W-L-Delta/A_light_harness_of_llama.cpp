@@ -1,0 +1,124 @@
+"""GGUF 头解析（纯函数，便于单元测试）。
+
+只读 KV 段，不读 tensor；词表这类大数组只跳过不解析。
+"""
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+GGUF_TYPES = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
+              6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+
+_CACHE: dict = {}
+
+
+def gguf_meta(path_str: str) -> dict:
+    """只读 GGUF 头部的 KV 段：层数 / Q 头数 / KV 头数 / 隐层 / 训练上下文 / 专家数。
+
+    词表这类字符串数组只跳过不解析（15 万条会把启动拖死），只对需要的键取标量。
+    读失败返回空结构，调用方退回经验公式。
+    """
+    empty = {"ok": False, "arch": "", "layers": 0, "heads": 0, "heads_kv": 0,
+             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0, "has_tools": False}
+    if not path_str:
+        return empty
+    try:
+        path = Path(path_str)
+        st = path.stat()
+        cache_key = (str(path), int(st.st_mtime), int(st.st_size))
+        if cache_key in _CACHE:
+            return _CACHE[cache_key]
+    except OSError:
+        return empty
+
+    out = dict(empty)
+    wanted = ("general.architecture", "general.file_type", "tokenizer.chat_template")
+    wanted_suffix = (".block_count", ".head_count_kv", ".head_count",
+                     ".embedding_length", ".context_length", ".expert_count")
+
+    def is_wanted(name: str) -> bool:
+        return name in wanted or name.endswith(wanted_suffix)
+
+    def read_str(fh) -> str:
+        n, = struct.unpack("<Q", fh.read(8))
+        if int(n) > 64 * 1024 * 1024:
+            raise ValueError("string too large")
+        return fh.read(int(n)).decode("utf-8", "replace")
+
+    def skip_val(fh, vtype) -> None:
+        if vtype == 8:
+            n, = struct.unpack("<Q", fh.read(8))
+            fh.seek(int(n), 1)
+            return
+        if vtype == 9:
+            atype, = struct.unpack("<I", fh.read(4))
+            n, = struct.unpack("<Q", fh.read(8))
+            if int(n) > 2_000_000:
+                raise ValueError("array too big")
+            for _ in range(int(n)):
+                skip_val(fh, atype)
+            return
+        fmt = GGUF_TYPES.get(vtype)
+        if not fmt:
+            raise ValueError("bad value type")
+        fh.seek(struct.calcsize("<" + fmt), 1)
+
+    def read_val(fh, vtype):
+        if vtype == 8:
+            return read_str(fh)
+        if vtype == 9:
+            atype, = struct.unpack("<I", fh.read(4))
+            n, = struct.unpack("<Q", fh.read(8))
+            if int(n) > 2_000_000:
+                raise ValueError("array too big")
+            first = None
+            for i in range(int(n)):
+                if i == 0:
+                    first = read_val(fh, atype)
+                else:
+                    skip_val(fh, atype)
+            return first
+        fmt = GGUF_TYPES.get(vtype)
+        if not fmt:
+            raise ValueError("bad value type")
+        size = struct.calcsize("<" + fmt)
+        return struct.unpack("<" + fmt, fh.read(size))[0]
+
+    try:
+        with open(path_str, "rb") as fh:
+            if fh.read(4) != b"GGUF":
+                return empty
+            fh.seek(8)                       # 跳过 magic(4) + version(4)
+            _n_tensors, n_kv = struct.unpack("<QQ", fh.read(16))
+            for _ in range(int(n_kv)):
+                name = read_str(fh)
+                vtype, = struct.unpack("<I", fh.read(4))
+                if not is_wanted(name):
+                    skip_val(fh, vtype)
+                    continue
+                val = read_val(fh, vtype)
+                if name == "general.architecture" and isinstance(val, str):
+                    out["arch"] = val
+                elif name == "general.file_type":
+                    out["file_type"] = int(val or 0)
+                elif name == "tokenizer.chat_template" and isinstance(val, str):
+                    low = val.lower()
+                    out["has_tools"] = ("tools" in low) or ("tool_call" in low) or ("tool-call" in low)
+                elif name.endswith(".block_count"):
+                    out["layers"] = int(val or 0)
+                elif name.endswith(".head_count_kv"):
+                    out["heads_kv"] = int(val or 0)
+                elif name.endswith(".head_count"):
+                    out["heads"] = int(val or 0)
+                elif name.endswith(".embedding_length"):
+                    out["embd"] = int(val or 0)
+                elif name.endswith(".context_length"):
+                    out["ctx_train"] = int(val or 0)
+                elif name.endswith(".expert_count"):
+                    out["experts"] = int(val or 0)
+        out["ok"] = out["layers"] > 0
+    except Exception:  # noqa: BLE001
+        out = dict(empty)
+    _CACHE[cache_key] = out
+    return out

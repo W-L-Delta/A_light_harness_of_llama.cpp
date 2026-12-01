@@ -26,7 +26,6 @@ import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import threading
@@ -38,6 +37,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import tools as local_tools
+from core.gguf import gguf_meta
+from core.workspace import normalize_workspace
 
 # --------------------------------------------------------------------------
 # 路径与常量
@@ -1629,30 +1630,6 @@ def chat_cfg(values: dict) -> dict:
     }
 
 
-def normalize_workspace(raw: str) -> tuple[str, str]:
-    """把 [tools] workspace 规范成绝对路径，并返回一句人类可读的问题说明。
-
-    Linux 上最常见的事故：配置是从 Windows 抄过来的，workspace 还是 `D:\\llama工作区`。
-    这种路径在 Linux 上会被当成相对路径，文件工具全落到奇怪的地方，模型会一直试错。
-    """
-    text = str(raw or "").strip()
-    if not text:
-        return str(ROOT / "workspace"), ""
-    note = ""
-    if not IS_WIN and re.match(r"^[A-Za-z]:[\\/]", text):
-        note = f"配置里的工作区是 Windows 路径（{text}），当前系统是 Linux，文件工具会找不到它"
-    p = Path(text).expanduser()
-    if not p.is_absolute():
-        p = ROOT / p
-    try:
-        p = p.resolve()
-    except OSError:
-        pass
-    if not note and not p.is_dir():
-        note = f"工作区目录不存在或不可访问：{p}"
-    return str(p), note
-
-
 def tools_state() -> dict:
     values = parse_conf()
     local_tools.set_web_config(web_cfg(values))
@@ -1660,7 +1637,7 @@ def tools_state() -> dict:
     if level not in local_tools.LEVELS:
         level = "off"
     workspace = cfg_get(values, "tools", "workspace", "") or str(ROOT / "workspace")
-    workspace, workspace_note = normalize_workspace(workspace)
+    workspace, workspace_note = normalize_workspace(workspace, ROOT, IS_WIN)
     rounds = as_int(cfg_get(values, "tools", "max_rounds", "8"), 8)
     ceiling = cfg_get(values, "tools", "ceiling", "full").strip().lower()
     if ceiling not in local_tools.LEVELS:
@@ -1755,125 +1732,8 @@ def exec_tool(payload: dict) -> dict:
 
 
 # --------------------------------------------------------------------------
-# 一键推荐：读 GGUF 头 + 按卡设置 + 硬件预算
+# 一键推荐：按卡设置 + 硬件预算（GGUF 解析见 core/gguf.py）
 # --------------------------------------------------------------------------
-GGUF_TYPES = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
-              6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
-KV_BYTES = {"f16": 2.0, "bf16": 2.0, "q8_0": 1.0625, "q5_1": 0.75, "q5_0": 0.6875,
-            "q4_1": 0.625, "q4_0": 0.5625, "iq4_nl": 0.5625}
-QUANT_BPP = (("q2", 0.36), ("q3", 0.45), ("q4", 0.58), ("q5", 0.72),
-             ("q6", 0.85), ("q8", 1.10), ("f16", 2.0), ("bf16", 2.0))
-BENCH_FILE = DATA_DIR / "bench.json"
-_GGUF_CACHE: dict = {}
-
-
-def gguf_meta(path_str: str) -> dict:
-    """只读 GGUF 头部的 KV 段：层数 / Q 头数 / KV 头数 / 隐层 / 训练上下文 / 专家数。
-
-    词表这类字符串数组只跳过不解析（15 万条会把启动拖死），只对需要的键取标量。
-    读失败返回空结构，调用方退回经验公式。
-    """
-    empty = {"ok": False, "arch": "", "layers": 0, "heads": 0, "heads_kv": 0,
-             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0, "has_tools": False}
-    try:
-        path = Path(path_str)
-        st = path.stat()
-        cache_key = (str(path), int(st.st_mtime), int(st.st_size))
-        if cache_key in _GGUF_CACHE:
-            return _GGUF_CACHE[cache_key]
-    except OSError:
-        return empty
-
-    out = dict(empty)
-    wanted = ("general.architecture", "general.file_type", "tokenizer.chat_template")
-    wanted_suffix = (".block_count", ".head_count_kv", ".head_count",
-                     ".embedding_length", ".context_length", ".expert_count")
-
-    def is_wanted(name: str) -> bool:
-        return name in wanted or name.endswith(wanted_suffix)
-
-    def read_str(fh) -> str:
-        n, = struct.unpack("<Q", fh.read(8))
-        if int(n) > 64 * 1024 * 1024:
-            raise ValueError("string too large")
-        return fh.read(int(n)).decode("utf-8", "replace")
-
-    def skip_val(fh, vtype) -> None:
-        if vtype == 8:
-            n, = struct.unpack("<Q", fh.read(8))
-            fh.seek(int(n), 1)
-            return
-        if vtype == 9:
-            atype, = struct.unpack("<I", fh.read(4))
-            n, = struct.unpack("<Q", fh.read(8))
-            if int(n) > 2_000_000:
-                raise ValueError("array too big")
-            for _ in range(int(n)):
-                skip_val(fh, atype)
-            return
-        fmt = GGUF_TYPES.get(vtype)
-        if not fmt:
-            raise ValueError("bad value type")
-        fh.seek(struct.calcsize("<" + fmt), 1)
-
-    def read_val(fh, vtype):
-        if vtype == 8:
-            return read_str(fh)
-        if vtype == 9:
-            atype, = struct.unpack("<I", fh.read(4))
-            n, = struct.unpack("<Q", fh.read(8))
-            if int(n) > 2_000_000:
-                raise ValueError("array too big")
-            first = None
-            for i in range(int(n)):
-                if i == 0:
-                    first = read_val(fh, atype)
-                else:
-                    skip_val(fh, atype)
-            return first
-        fmt = GGUF_TYPES.get(vtype)
-        if not fmt:
-            raise ValueError("bad value type")
-        size = struct.calcsize("<" + fmt)
-        return struct.unpack("<" + fmt, fh.read(size))[0]
-
-    try:
-        with open(path_str, "rb") as fh:
-            if fh.read(4) != b"GGUF":
-                return empty
-            fh.seek(8)                       # 跳过 magic(4) + version(4)
-            n_tensors, n_kv = struct.unpack("<QQ", fh.read(16))
-            for _ in range(int(n_kv)):
-                name = read_str(fh)
-                vtype, = struct.unpack("<I", fh.read(4))
-                if not is_wanted(name):
-                    skip_val(fh, vtype)
-                    continue
-                val = read_val(fh, vtype)
-                if name == "general.architecture" and isinstance(val, str):
-                    out["arch"] = val
-                elif name == "general.file_type":
-                    out["file_type"] = int(val or 0)
-                elif name == "tokenizer.chat_template" and isinstance(val, str):
-                    low = val.lower()
-                    out["has_tools"] = ("tools" in low) or ("tool_call" in low) or ("tool-call" in low)
-                elif name.endswith(".block_count"):
-                    out["layers"] = int(val or 0)
-                elif name.endswith(".head_count_kv"):
-                    out["heads_kv"] = int(val or 0)
-                elif name.endswith(".head_count"):
-                    out["heads"] = int(val or 0)
-                elif name.endswith(".embedding_length"):
-                    out["embd"] = int(val or 0)
-                elif name.endswith(".context_length"):
-                    out["ctx_train"] = int(val or 0)
-                elif name.endswith(".expert_count"):
-                    out["experts"] = int(val or 0)
-        out["ok"] = out["layers"] > 0
-    except Exception:  # noqa: BLE001
-        out = dict(empty)
-    _GGUF_CACHE[cache_key] = out
-    return out
 
 
 # --------------------------------------------------------------------------
