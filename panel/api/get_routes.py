@@ -1,0 +1,107 @@
+"""HTTP 路由（由 app.py 的 do_GET/do_POST 自动切分）。"""
+from __future__ import annotations
+
+def get_0_state(h, query, A):
+    return h._json(A.build_state())
+
+def get_1_job(h, query, A):
+    return h._json(A.JOB.snapshot())
+
+def get_2_logs(h, query, A):
+    which = (query.get("file") or ["err"])[0]
+    lines = max(20, min(1000, A.as_int((query.get("lines") or ["240"])[0], 240)))
+    mapping = {
+        "err": A.LOGS / "llama-server.err.log",
+        "server": A.LOGS / "llama-server.log",
+        "guard": A.LOGS / "guard.log",
+    }
+    target = mapping.get(which, mapping["err"])
+    text = A.tail_text(target)
+    tail = text.splitlines()[-lines:]
+    return h._json({"file": str(target), "exists": target.exists(), "lines": tail})
+
+def get_3_fs_attach(h, query, A):
+    try:
+        return h._json(A.fs_attach(str((query.get("path") or [""])[0])))
+    except (ValueError, FileNotFoundError, PermissionError) as exc:
+        return h._error(str(exc), 400)
+
+def get_4_sessions(h, query, A):
+    data = A.load_sessions()
+    if data is None:
+        return h._json({"exists": False, "data": None, "file": str(A.SESS_FILE)})
+    return h._json({"exists": True, "data": data, "file": str(A.SESS_FILE)})
+
+def get_5_models_scan(h, query, A):
+    return h._json(A.scan_models(A.parse_conf()))
+
+def get_6_trust_suggest(h, query, A):
+    role = str((query.get("model") or [""])[0]).strip().lower()
+    file_rel = str((query.get("file") or [""])[0]).strip()
+    if file_rel:
+        if not file_rel.lower().endswith(".gguf"):
+            return h._error("file 必须是 .gguf 文件", 400)
+        return h._json({"ok": True, "file": file_rel, **A.trust_from_file(file_rel)})
+    values = A.parse_conf()
+    if role not in A.all_roles(values):
+        return h._error(f"未知模型：{role}", 400)
+    return h._json({"ok": True, "role": role, **A.trust_suggestion(values, role)})
+
+def get_7_skins(h, query, A):
+    target = A.SKIN_DIR / "skins.json"
+    if not target.exists():
+        return h._json({"version": 0, "default": "night", "models": {}, "skins": {}})
+    try:
+        return h._json(A.json.loads(target.read_text(encoding="utf-8")))
+    except ValueError as exc:
+        return h._error(f"skins.json 解析失败: {exc}", 500)
+
+def get_8_vendor(h, query, A):
+    rel = A.urllib.parse.unquote(path[len("/vendor/"):])
+    try:
+        target = A.vendor_file(rel)
+    except PermissionError as exc:
+        return h._error(str(exc), 403)
+    if not target.is_file():
+        return h._error("not found", 404)
+    ctype = A.VENDOR_MIME.get(target.suffix.lower(), "application/octet-stream")
+    return h._send(200, target.read_bytes(), ctype)
+
+def get_9_skins(h, query, A):
+    rel = A.urllib.parse.unquote(path[len("/skins/"):])
+    try:
+        target = A.skin_file(rel)
+    except PermissionError as exc:
+        return h._error(str(exc), 403)
+    if not target.is_file():
+        return h._error("not found", 404)
+    ctype = A.SKIN_MIME.get(target.suffix.lower(), "application/octet-stream")
+    return h._send(200, target.read_bytes(), ctype)
+
+def get_10_tools(h, query, A):
+    return h._json(A.tools_state())
+
+def get_11_fs(h, query, A):
+    target = (query.get("path") or [""])[0]
+    try:
+        return h._json(A.fs_list(target))
+    except Exception as exc:  # noqa: BLE001
+        return h._json({"path": target, "entries": [], "roots": [], "error": str(exc)}, 400)
+
+ROUTES = {
+    "/api/state": get_0_state,
+    "/api/job": get_1_job,
+    "/api/logs": get_2_logs,
+    "/api/fs/attach": get_3_fs_attach,
+    "/api/sessions": get_4_sessions,
+    "/api/models/scan": get_5_models_scan,
+    "/api/trust/suggest": get_6_trust_suggest,
+    "/api/skins": get_7_skins,
+    "/api/tools": get_10_tools,
+    "/api/fs": get_11_fs,
+}
+
+PREFIXES = [
+    ("/vendor/", get_8_vendor),
+    ("/skins/", get_9_skins),
+]

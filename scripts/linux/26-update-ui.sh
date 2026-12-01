@@ -39,6 +39,7 @@ say "1. 备份将被覆盖的文件"
 mkdir -p "$BAK"
 for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
+           panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   if [ -f "$DEST/$rel" ]; then
     mkdir -p "$BAK/$(dirname "$rel")"
@@ -57,6 +58,7 @@ copy_one() {
 }
 for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
+           panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   copy_one "$rel"
 done
