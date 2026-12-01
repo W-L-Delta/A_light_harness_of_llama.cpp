@@ -12,7 +12,7 @@
 #     LLAMA_DIR    装到哪（默认 ~/llama-local）
 #     LLAMA_REPO   仓库地址
 #     LLAMA_BRANCH 分支（默认 linux）
-#     LLAMA_REF    固定到本仓库的某个 tag/commit（例如 v0.2.2，或分支名），
+#     LLAMA_REF    固定到本仓库的某个 tag/commit（例如 v0.2.3，或分支名），
 #                  默认等于 LLAMA_BRANCH。注意：b12681 之类是 llama.cpp 的
 #                  构建号，不是本仓库的 git ref，不要填在这里
 #                  （llama.cpp 版本由 setup-linux.sh 按显卡自动选择）。
