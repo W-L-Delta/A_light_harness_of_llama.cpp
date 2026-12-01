@@ -7,11 +7,11 @@
 # ============================================================
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-BIN="$HOME/llama.cpp/llama-b12681"
-MODEL="$HOME/WinD/llama.cpp/models/Qwen3.5-9B-Q4_K_M.gguf"
-LOG="$HOME/llama-server.log"
-PIDF="$HOME/llama-server.pid"
-PORT=8080
+BIN="${BIN:-$HOME/llama.cpp/llama-b12681}"
+MODEL="${MODEL:-$HOME/WinD/llama.cpp/models/Qwen3.5-9B-Q4_K_M.gguf}"
+LOG="${LOG:-$HOME/llama-server.log}"
+PIDF="${PIDF:-$HOME/llama-server.pid}"
+PORT="${PORT:-8080}"
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
 
 say "检查"

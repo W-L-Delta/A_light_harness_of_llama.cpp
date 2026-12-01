@@ -13,7 +13,7 @@
     python app.py --port 8095
 
 环境变量:
-    LLAMA_CPP_ROOT    默认 D:\\llama.cpp
+    LLAMA_CPP_ROOT    默认取 panel/app.py 的上两级目录（安装根目录）
     LLAMA_PANEL_CONF  覆盖 ini 路径（测试用）
 """
 
