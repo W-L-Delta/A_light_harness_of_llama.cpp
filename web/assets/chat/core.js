@@ -1,0 +1,333 @@
+// core.js —— 对话页模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  const $ = (id) => document.getElementById(id);
+  const CACHE_KEY = "llama-chat-cache-v3";
+  const DEF_SETTINGS = { base: "http://127.0.0.1:8080",
+                         system: "", temp: 0.7, topp: 0.8, maxtok: 4096, maxtokFor: {}, showSpaces: true, skin: "auto", accent: "", trustSig: "" };
+
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  let state = null, modelId = "", busy = false, ctrl = null;
+  // 服务地址在运行期算：单实例＝面板报告的 server.base，常驻＝本会话模型所在实例的端口。
+  // 以前把 base 存进 settings 并落盘，换个端口/关掉常驻后就成了死地址。
+  let panelBase = DEF_SETTINGS.base;
+let accentCustom = false;   // 用户是否手选了强调色（否则跟随皮肤）
+
+function currentAccent() {
+  const v = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  return /^#[0-9a-f]{6}$/i.test(v) ? v : "#4c8dff";
+}
+
+// 把外观设置交给皮肤引擎（它在另一个 script 作用域里）
+function syncSkinCfg() {
+  const st = state && state.settings ? state.settings : {};
+  window.__skinCfg = { skin: st.skin || "auto", accent: st.accent || "" };
+  if (typeof window.__skinRefresh === "function") window.__skinRefresh();
+}
+  let streamingConv = null;   // 正在流式输出的会话 id
+  let saveTimer = null, dirty = false;
+
+  // ---------------- 工具 ----------------
+  function toast(text) {
+    const t = $("toast");
+    t.textContent = text; t.classList.add("on");
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2200);
+  }
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  // ---- 数学公式：$...$ 行内，$$...$$ 块级 ----
+  const MATH_ENTITIES = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&#39;": "'" };
+  function unescMath(t) {
+    return t.replace(/&lt;|&gt;|&amp;|&quot;|&#39;/g, (m) => MATH_ENTITIES[m]);
+  }
+  function renderMath(tex, display) {
+    if (!window.katex) return null;
+    try {
+      return window.katex.renderToString(unescMath(tex), {
+        displayMode: !!display, throwOnError: false, strict: false,
+      });
+    } catch (e) { return null; }
+  }
+  function stashMath(h, stash) {
+    // 块级优先，避免 $$..$$ 被行内规则先吃掉
+    h = h.replace(/\$\$([\s\S]+?)\$\$/g, (all, tex) => {
+      const html = renderMath(tex, true);
+      return html ? stash(html) : all;
+    });
+    // 行内：开头 $ 后不是数字/空白，结尾 $ 前不是空白，结尾后不跟数字（避开 $5 这种金额）
+    // 行内：$ 后不能是空白、$ 前不能是空白；结尾后不跟数字（避开 $5 这种金额）。
+    // 注意：不能要求开头不是数字，否则 "$1 + x + \frac{...}$" 这种公式会被漏掉，
+    // 所以改成在回调里排除「纯金额」的情况。
+    h = h.replace(/(^|[^\\$])\$(?![\s])([^$\n]+?)(?<!\s)\$(?!\d)/g,
+      (all, pre, tex) => {
+        if (/^\d[\d.,]*\s*$/.test(tex)) return all;   // $5 / $1,200 当金额，不渲染
+        if (/^[A-Za-z_][A-Za-z0-9_]*:?$/.test(tex)) return all;   // $PATH: 这类环境变量
+        const html = renderMath(tex, false);
+        return html ? pre + stash(html) : all;
+      });
+    return h;
+  }
+
+  // 思考过程块的 HTML（Markdown + 公式）
+  function buildThink(text) {
+    return '<details class="think"><summary>思考过程（' + text.length + ' 字）</summary><div class="body">'
+      + md(text) + '</div></details>';
+  }
+
+  // 模型经常直接输出裸 LaTeX（没有 $ 包裹），这里按"片段像不像公式"自动补 $
+  // 规则收紧：只认白名单宏，且排除路径 / URL / $VAR / snake_case，避免把
+  // C:\Users\a_b\model.gguf、q4_K_M、export PATH=$PATH:$HOME/bin 当成公式
+  const LATEX_CMD = /\\\\?(frac|sum|int|iint|oint|sqrt|cdot|cdots|ldots|infty|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|omega|phi|partial|nabla|times|div|leq|geq|neq|approx|equiv|rightarrow|leftarrow|Rightarrow|left|right|begin|end|lim|log|ln|sin|cos|tan|exp|quad|qquad|mathbb|mathbf|mathrm|text|overline|underline|hat|vec|prod|binom)\b/;
+
+  function looksLikePath(seg) {
+    if (/^[A-Za-z]:[\\/]/.test(seg)) return true;              // C:\ 或 C:/
+    if (/[\\/][A-Za-z0-9_.-]+[\\/]/.test(seg)) return true;    // a\b\c 或 /a/b
+    if (/\\\\[A-Za-z]+\\\\/.test(seg)) return true;            // \Users\
+    if (/^(https?|ftp|file):/i.test(seg)) return true;
+    if (/\$[A-Za-z_{]/.test(seg)) return true;                 // $HOME / ${x}
+    if (/=[A-Za-z]:[\\/]/.test(seg)) return true;              // PATH=C:\...
+    return false;
+  }
+
+  function autoWrapBareMath(h, stash) {
+    if (!window.katex) return h;
+    const CJK = /[\u3400-\u9fff\u3000-\u303f\uff01-\uff60]/;
+    const tryWrap = (seg) => {
+      if (!seg || seg.indexOf("\u0000") >= 0) return seg;
+      if (/\*\*|__|\]\s*\(|<|&|`/.test(seg)) return seg;
+      if (looksLikePath(seg)) return seg;
+      const cmd = LATEX_CMD.test(seg);
+      const snake = /[A-Za-z0-9]_[A-Za-z0-9]/.test(seg);       // q4_K_M / n_ctx
+      const caret = /\^/.test(seg) && !snake && seg.length <= 24;
+      if (!cmd && !caret) return seg;
+      const html = renderMath(seg, false);
+      return html ? stash(html) : seg;
+    };
+    return h.split("\n").map((line) => {
+      if (!line.trim() || line.indexOf("\u0000") >= 0) return line;
+      // 整行都是公式：没有中文、不像路径、含强力命令或等号
+      const strong = /\\\\(frac|sum|int|sqrt|lim|begin)\b/.test(line);
+      if (!CJK.test(line) && !looksLikePath(line) && (strong || (LATEX_CMD.test(line) && /=/.test(line)))) {
+        const html = renderMath(line.trim(), true);
+        if (html) return stash(html);
+      }
+      const parts = line.split(/([\u3400-\u9fff\u3000-\u303f\uff01-\uff60]+)/);
+      return parts.map((seg, idx) => (idx % 2 === 1 ? seg : tryWrap(seg))).join("");
+    }).join("\n");
+  }
+
+  function md(s, opts) {
+    // 统一换行：CRLF 和单独的 CR 都归一成 LF，
+    // 否则块级正则（如标题的 (.*)$）不命中，而段落循环又不消费该行 → 死循环
+    let h = esc(String(s || "").replace(/\r\n?/g, "\n"));
+    const store = [];
+    const stash = (html) => { store.push(html); return "\u0000" + (store.length - 1) + "\u0000"; };
+
+    // 代码块（先抽出来，避免里面的 ** 被当成粗体）
+    h = h.replace(/```(\w*)\n([\s\S]*?)```/g, (_, l, code) => {
+      let body = code.replace(/\n$/, "").split("\t").join("    ");
+      const showSp = !(state && state.settings && state.settings.showSpaces === false);
+      if (showSp && body.length < 20000) body = body.replace(/ /g, '<span class="sp"> </span>');
+      return stash("<pre><code>" + body + "</code></pre>");
+    });
+    // 行内代码
+    h = h.replace(/`([^`\n]+)`/g, (_, c) => stash("<code>" + c + "</code>"));
+    // 数学公式（代码块与行内代码已抽走，所以 $HOME / $1 不会被误伤）
+    if (!(opts && opts.noMath)) {
+      h = stashMath(h, stash);
+      h = autoWrapBareMath(h, stash);   // 兜底：模型输出的裸 LaTeX
+    }
+
+    const inline = (t) => t
+      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/__([^_\n]+)__/g, "<strong>$1</strong>")
+      .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+      .replace(/(^|[^\w*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+
+    const isBlock = (l) => /^\s*(#{1,6}\s|>|&gt;|[-*+]\s|\d+\.\s)/.test(l) || /^\s*(---+|\*\*\*+|___+)\s*$/.test(l);
+    const lines = h.split("\n");
+    const isTableStart = (k) => {
+      const head = lines[k] || "";
+      const sep = lines[k + 1] || "";
+      return /^\s*\|.*\|\s*$/.test(head)
+        && /^\s*\|?[\s:\-|]+\|?\s*$/.test(sep)
+        && sep.indexOf("-") >= 0;
+    };
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      if (/^\u0000\d+\u0000$/.test(line.trim())) { out.push(line.trim()); i++; continue; }
+      if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+      let m = line.match(/^\s*(#{1,6})\s+(.*)$/);
+      if (m) {
+        const lv = Math.min(6, m[1].length);
+        out.push("<h" + lv + ">" + inline(m[2]) + "</h" + lv + ">");
+        i++; continue;
+      }
+      if (/^\s*(&gt;|>)\s?/.test(line)) {
+        const buf = [];
+        while (i < lines.length && /^\s*(&gt;|>)\s?/.test(lines[i])) {
+          buf.push(lines[i].replace(/^\s*(&gt;|>)\s?/, "")); i++;
+        }
+        out.push("<blockquote>" + inline(buf.join("<br>")) + "</blockquote>");
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          items.push(inline(lines[i].replace(/^\s*[-*+]\s+/, ""))); i++;
+        }
+        out.push("<ul>" + items.map((x) => "<li>" + x + "</li>").join("") + "</ul>");
+        continue;
+      }
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(inline(lines[i].replace(/^\s*\d+\.\s+/, ""))); i++;
+        }
+        out.push("<ol>" + items.map((x) => "<li>" + x + "</li>").join("") + "</ol>");
+        continue;
+      }
+      // 表格：| a | b | 且下一行是 |---|---|
+      if (isTableStart(i)) {
+        const splitRow = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "")
+          .split("|").map((c) => inline(c.trim()));
+        const head = splitRow(line);
+        i += 2;
+        const body = [];
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+          body.push(splitRow(lines[i])); i++;
+        }
+        out.push("<table><thead><tr>" + head.map((c) => "<th>" + c + "</th>").join("") + "</tr></thead><tbody>"
+          + body.map((r) => "<tr>" + r.map((c) => "<td>" + c + "</td>").join("") + "</tr>").join("")
+          + "</tbody></table>");
+        continue;
+      }
+      const buf = [];
+      while (i < lines.length && lines[i].trim() && !isBlock(lines[i])
+             && !isTableStart(i)
+             && !/^\u0000\d+\u0000$/.test(lines[i].trim())) {
+        buf.push(lines[i]); i++;
+      }
+      if (!buf.length) {
+        // 保险：任何分支谓词与 isBlock 不一致时，至少消费一行，绝不空转
+        out.push("<p>" + inline(line) + "</p>");
+        i++;
+        continue;
+      }
+      out.push("<p>" + inline(buf.join("<br>")) + "</p>");
+    }
+    let html = out.join("");
+    html = html.replace(/\u0000(\d+)\u0000/g, (_, n) => store[+n]);
+    return html;
+  }
+
+  async function apiGet(url) {
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) {
+      let msg = "HTTP " + r.status;
+      try { const j = await r.json(); if (j.error) msg = j.error; } catch (e) {}
+      throw new Error(msg);
+    }
+    return r.json();
+  }
+
+  // ---------------- 弹窗 ----------------
+  function dialog({ title, body, ok = "确定", cancel = "取消", danger = false, onOpen }) {
+    return new Promise((resolve) => {
+      const mask = document.createElement("div");
+      mask.className = "dlg-mask";
+      mask.innerHTML = `<div class="dlg"><div class="dlg-h">${esc(title)}</div>
+        <div class="dlg-b">${body}</div>
+        <div class="dlg-f">
+          <button class="ghost" data-no="1">${esc(cancel)}</button>
+          <button class="${danger ? "danger" : "primary"}" data-yes="1">${esc(ok)}</button>
+        </div></div>`;
+      document.body.appendChild(mask);
+      const box = mask.querySelector(".dlg");
+      let done = false;
+      const close = (v) => { if (done) return; done = true; mask.remove(); document.removeEventListener("keydown", onKey); resolve(v); };
+      const onKey = (e) => { if (e.key === "Escape") close(null); };
+      document.addEventListener("keydown", onKey);
+      mask.addEventListener("mousedown", (e) => { if (e.target === mask) close(null); });
+      box.querySelector("[data-no]").onclick = () => close(null);
+      const yes = box.querySelector("[data-yes]");
+      yes.onclick = () => close(box);
+      if (onOpen) onOpen(box, close);
+      const first = box.querySelector("input,textarea");
+      if (first) setTimeout(() => { first.focus(); first.select && first.select(); }, 30);
+    });
+  }
+  function fieldHTML(f) {
+    return `<div class="fld"><label>${esc(f.label)}</label>
+      <div class="rowline"><input id="${f.id}" value="${esc(f.value || "")}" placeholder="${esc(f.placeholder || "")}">
+      ${f.button ? `<button data-act="${f.button.act}">${esc(f.button.text)}</button>` : ""}</div>
+      ${f.hint ? `<div class="hintx">${esc(f.hint)}</div>` : ""}</div>`;
+  }
+  async function confirmDlg(title, text, danger = true) {
+    const box = await dialog({ title, body: `<div class="dlg-tip">${esc(text)}</div>`,
+                               ok: danger ? "删除" : "确定", danger });
+    return !!box;
+  }
+
+  // ---------------- 文件夹选择 ----------------
+  async function pickFolder(start) {
+    let cur = start || "";
+    let chosen = null;
+    const box = await dialog({
+      title: "选择工作区文件夹",
+      body: `<div class="pick-path"><input id="pkPath" value="${esc(start || "")}" placeholder="留空可浏览磁盘">
+               <button id="pkGo">转到</button></div>
+             <div class="pick-list" id="pkList"><div class="pick-empty">正在读取…</div></div>
+             <div class="hintx">只读浏览，不会修改目录内容。双击进入子目录。</div>`,
+      ok: "选择此文件夹",
+      onOpen(b, close) {
+        const list = b.querySelector("#pkList");
+        const input = b.querySelector("#pkPath");
+        const bind = (el, fn) => { el.onclick = fn; el.ondblclick = fn; };
+
+        async function show(p) {
+          list.innerHTML = '<div class="pick-empty">读取中…</div>';
+          try {
+            const j = await apiGet("/api/fs?path=" + encodeURIComponent(p || ""));
+            cur = j.path || "";
+            chosen = cur;
+            input.value = cur;
+            const rows = [];
+            if (!p) {
+              (j.roots || []).forEach((r) => rows.push({ label: r, go: r }));
+            } else {
+              if (j.parent) rows.push({ label: "..", go: j.parent });
+              // 分隔符跟随当前路径：POSIX 用 /，Windows 用 \
+              const sep = cur.startsWith("/") ? "/" : "\\";
+              (j.entries || []).filter((e) => e.dir).forEach((e) => {
+                const base = cur.replace(/[\\/]+$/, "");
+                rows.push({ label: e.name + sep, go: base + sep + e.name });
+              });
+            }
+            if (!rows.length) { list.innerHTML = '<div class="pick-empty">（没有子文件夹）</div>'; return; }
+            list.innerHTML = "";
+            rows.forEach((r) => {
+              const it = document.createElement("div");
+              it.className = "pick-item";
+              it.innerHTML = '<span class="ico">▸</span><span></span>';
+              it.querySelector("span:last-child").textContent = r.label;
+              bind(it, () => show(r.go));
+              list.appendChild(it);
+            });
+          } catch (e) {
+            list.innerHTML = `<div class="pick-err">${esc(e.message)}</div>`;
+          }
+        }
+        b.querySelector("#pkGo").onclick = () => show(input.value.trim());
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter") show(input.value.trim()); });
+        b.querySelector("[data-yes]").onclick = () => close(chosen ? { path: chosen } : null);
+        show(start || "");
+      },
+    });
+    return box && box.path ? box.path : null;
+  }

@@ -1,0 +1,94 @@
+// settings.js —— 对话页模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  // ---------------- 设置（工作区 + 全局）----------------
+  let cfgMaxTok = {};
+  let cfgVision = {};
+  let cfgPrompt = {};
+  let poolCfg = { enabled: false, models: [], instances: {} };
+  let cfgNames = {};      // 模型 id → 控制台里设置的显示名
+  let modelCatalog = [];  // 所有配置过的模型：[{id, label}]，不区分是否已载入
+  let trustSig = "";      // 信任等级签名：变了就清空本会话「已问过」
+  let loadedIds = new Set(); // 服务端当前真的载入了哪些
+  let chatCfg = { summarize: true, sum_threshold: 0.5, sum_keep: 4 };
+  async function loadPanelDefaults() {
+    try {
+      const j = await apiGet("/api/state");
+      // 服务端口可能被改过：以面板返回的 server.base 为准，别写死 8080
+      if (j && j.server && j.server.base) panelBase = j.server.base;
+      // 多模型常驻：base 由 currentBase() 按当前会话的模型现算，这里只刷新实例信息
+      poolCfg = (j && j.pool) || { enabled: false, models: [], instances: {} };
+      const map = {}, vis = {}, prompts = {}, names = {};
+      Object.keys(j.models || {}).forEach((k) => {
+        const m = j.models[k];
+        if (!m || !m.alias) return;
+        if (m.max_tokens) map[m.alias] = Number(m.max_tokens);
+        vis[m.alias] = !!m.vision;
+        prompts[m.alias] = m.system_prompt || "";
+        if (m.display_name) names[m.alias] = m.display_name;
+      });
+      cfgMaxTok = map; cfgVision = vis; cfgPrompt = prompts; cfgNames = names;
+      // 收集所有配置过的模型，供下拉框列全（已载入/未载入）
+      const cat = [];
+      Object.keys(j.models || {}).forEach((k) => {
+        const m = j.models[k];
+        if (!m || !m.alias) return;
+        cat.push({ id: m.alias, label: m.label || m.alias, role: k, exists: !!m.exists,
+                   vision: !!m.vision, web: m.web !== false,
+                   tools_level: m.tools_level || "off", parallel: m.parallel || 1,
+                   trust: m.trust || "standard", trust_ask: m.trust_ask || "kind",
+                   trust_steps: Number(m.trust_steps) || 8 });
+      });
+      // 信任等级变了（可能改了卡）→ 本会话「已问过」记录作废，免得上一条的批准沿用到新等级。
+      // 签名要持久化：只在内存里比较的话，每次刷新首次拉状态都会误判成“变了”，
+      // 把本会话已批准的记录清空（表现为“同类只问一次”刷新后就失效）。
+      const sig = cat.map((c) => c.id + ":" + c.trust + ":" + c.trust_ask + ":" + c.trust_steps).join("|");
+      if (sig !== trustSig) {
+        trustSig = sig;
+        if (conv()) conv().trustAsked = [];
+        if (state && state.settings) { state.settings.trustSig = sig; save(); }
+      }
+      modelCatalog = cat;
+      updatePermChip();   // 卡信息（信任/上限/联网）到位后重刷一次
+      if (j.chat) chatCfg = j.chat;
+    } catch (e) {}
+  }
+  function ownMaxTok(model) {
+    const m = state.settings.maxtokFor || {};
+    const v = Number(m[model]);
+    return v >= 16 ? v : 0;
+  }
+  function maxtokFor(model) {
+    const own = ownMaxTok(model);
+    if (own) return own;
+    const fromCfg = Number(cfgMaxTok[model]);
+    if (fromCfg >= 16) return fromCfg;
+    return state.settings.maxtok;
+  }
+
+  function fillSettings() {
+    const s = state.settings, w = ws();
+    accentCustom = !!(s.accent && s.accent.length);
+    $("sSkin").value = s.skin || "auto";
+    $("sAccent").value = s.accent || currentAccent();
+    $("accentHint").textContent = s.accent ? "自定义颜色" : "未自定义";
+    $("sSystem").value = s.system;
+    const mp = (cfgPrompt[modelId] || "").trim();
+    $("modelPromptHint").textContent = mp
+      ? "当前模型提示词：" + (mp.length > 60 ? mp.slice(0, 60) + "…" : mp) + "（在控制台改）"
+      : "当前模型没有专属提示词（可在控制台「模型提示词」里添加）";
+    $("sToolLevel").value = toolCfg.level || "off";
+    updateToolHint();
+    $("sMaxtok").value = maxtokFor(modelId);
+    $("sShowSpaces").checked = s.showSpaces !== false;
+    $("sumHint").textContent = chatCfg.summarize === false
+      ? "历史摘要：已关闭（在控制台开启）"
+      : "历史摘要：占用超过 " + Math.round((chatCfg.sum_threshold || 0.5) * 100) +
+        "% 时压缩旧对话，保留最近 " + (chatCfg.sum_keep || 4) + " 轮（在控制台调整）";
+    $("maxtokLbl").textContent = modelId
+      ? ("max_tokens（" + modelId + (ownMaxTok(modelId) ? "" : "，控制台默认") + "）")
+      : "max_tokens";
+    $("sWsName").value = w.name;
+    $("sWsFolder").value = w.folder || "";
+    $("sWsListing").checked = !!w.includeListing;
+  }
