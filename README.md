@@ -189,6 +189,10 @@ bash scripts/setup-linux.sh --dry-run
 
 装完：
 
+
+> `scripts/linux/` 里的编号脚本是开发/排障时按作者环境写的（`~/WinD`、`~/llama-ui`、固定模型名），
+> 普通用户不需要，也不建议直接跑；日常只用 `setup-linux.sh`、`open-panel.sh`、`start-llama.sh`。
+
 ```bash
 cd ~/llama-local
 ./scripts/start-llama.sh          # 起推理服务
@@ -282,7 +286,7 @@ llama-local/
 │   ├── start-llama.ps1  启动 / 切换 / 停止 / 保活检查
 │   ├── register-keepalive.ps1
 │   ├── llama.conf.example.ini
-│   └── linux/           Linux 安装与排障脚本
+│   └── linux/           Linux 历史/开发排障脚本（普通用户不用）
 ├── shell/               Linux GTK 外壳（双面板 + 浮出）
 ├── docs/                架构、配置说明、截图
 ├── bin/                 llama.cpp 二进制（自行下载）

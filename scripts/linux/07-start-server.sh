@@ -12,8 +12,9 @@
 # ============================================================
 set -u
 PORT="${PORT:-8080}"
-BIN="${BIN:-$HOME/llama.cpp/llama-b12681}"
-MODEL="${MODEL:-$HOME/WinD/llama.cpp/models/Qwen3.5-9B-Q4_K_M.gguf}"
+LLAMA_ROOT="${LLAMA_CPP_ROOT:-$HOME/llama.cpp}"
+BIN="${BIN:-$(ls -d "$LLAMA_ROOT"/llama-b* 2>/dev/null | sort -V | tail -1)}"
+MODEL="${MODEL:-$(find "$LLAMA_ROOT/models" -maxdepth 2 -name "*.gguf" ! -name "*mmproj*" 2>/dev/null | head -1)}"
 LOG="${LOG:-$HOME/llama-server.log}"
 PIDF="${PIDF:-$HOME/llama-server.pid}"
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
@@ -31,9 +32,9 @@ say "2. 停止旧进程"
 if [ -f "$PIDF" ]; then
   kill "$(cat "$PIDF")" 2>/dev/null && echo "  已停止 $(cat "$PIDF")"
 fi
-pkill -f 'llama-b12681/llama-server' 2>/dev/null
+pkill -f "$BIN/llama-server" 2>/dev/null
 sleep 2
-pgrep -af 'llama-server' || echo "  当前没有 llama-server 在跑"
+pgrep -af "$BIN/llama-server" || echo "  当前没有 llama-server 在跑"
 
 say "3. 完全脱离终端启动"
 cd "$BIN" || exit 1
@@ -43,7 +44,7 @@ setsid --fork env LD_LIBRARY_PATH="$BIN" "$BIN/llama-server" \
   -ngl 35 -c 32768 -ctk q4_0 -ctv q4_0 -fa on -t 8 \
   >> "$LOG" 2>&1
 sleep 3
-PID="$(pgrep -f 'llama-b12681/llama-server' | head -1)"
+PID="$(pgrep -f "$BIN/llama-server" | head -1)"
 if [ -n "${PID:-}" ]; then
   echo "$PID" > "$PIDF"
   echo "  PID: $PID（已脱离终端，关掉终端也不会停）"
@@ -97,7 +98,7 @@ PY
 
 say "6. 状态"
 nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null
-printf "  进程: "; pgrep -af 'llama-b12681/llama-server' | head -1
+printf "  进程: "; pgrep -af "$BIN/llama-server" | head -1
 
 say "完成"
 cat <<EOT
