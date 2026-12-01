@@ -44,7 +44,7 @@
         ? (inst.running
             ? ` · 端口 ${inst.port} · 显存 ${Math.round(inst.vram_measured_mb || inst.vram_mb || inst.vram_est_mb || 0)} MiB · 内存 ${Math.round(inst.ram_measured_mb || inst.ram_est_mb || 0)} MiB`
             : (inst.port_busy
-                ? ` · 端口 ${inst.port} 被占用${inst.port_owner ? "（" + inst.port_owner + "）" : ""}`
+                ? ` · 端口 ${inst.port} 被占用${inst.port_owner ? "（" + esc(inst.port_owner) + "）" : ""}`
                 : ((pool.models || []).includes(m.role) ? ` · 未启动（端口 ${inst.port}）` : "")))
         : "";
       return `<div class="model ${m.role === state.selected ? "selected" : ""} ${isEmpty ? "missing" : ""} ${isEmpty ? "empty-slot" : ""}" data-role="${esc(m.role)}" role="button" tabindex="0">
@@ -837,17 +837,22 @@
     const close = () => mask.remove();
     mask.querySelector("#nmCancel").onclick = close;
     mask.addEventListener("mousedown", (e) => { if (e.target === mask) close(); });
-    mask.querySelector("#nmOk").onclick = async () => {
+    const okBtn = mask.querySelector("#nmOk");
+    let creating = false;       // 连点「创建」/连按回车只提交一次
+    const submitCreate = async () => {
+      if (creating) return;
+      const hint = mask.querySelector("#nmHint");
       const key = hardSlug(keyInput.value);
       const label = labelInput.value.trim();
       const file = currentModel();
-      const hint = mask.querySelector("#nmHint");
       if (!/^[a-z0-9_]{2,32}$/.test(key)) { hint.style.color = "var(--red)"; hint.textContent = "槽位名不合法"; return; }
       if (!file) { hint.style.color = "var(--red)"; hint.textContent = "请选择或填写模型文件"; return; }
       const mmFile = (mmprojs.find((f) => f.rel === mmSel.value) || {}).name || "";
       if (mmSel.value && !mmMatches(file, mmFile || mmSel.value)) {
         if (!confirm("这个视觉投影和模型名对不上，加载大概率会失败。\n确定还要这样配置吗？")) return;
       }
+      creating = true;
+      if (okBtn) okBtn.disabled = true;
       hint.style.color = "var(--dim)"; hint.textContent = "创建中…";
       try {
         const r = await fetch("/api/models/new", {
@@ -866,8 +871,22 @@
       } catch (e) {
         hint.style.color = "var(--red)";
         hint.textContent = "失败：" + e.message;
+        creating = false;
+        if (okBtn) okBtn.disabled = false;
       }
     };
+    okBtn.onclick = submitCreate;
+    // 输入框里按回车直接创建；输入法（拼音等）选词回车不触发
+    mask.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      if (e.isComposing || e.keyCode === 229) return;
+      const tag = ((e.target && e.target.tagName) || "").toLowerCase();
+      if (tag !== "input") return;
+      const type = ((e.target.type || "text") + "").toLowerCase();
+      if (type !== "text") return;
+      e.preventDefault();
+      submitCreate();
+    });
 
     syncKeyHint();
     autoPickMm();

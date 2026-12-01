@@ -1010,12 +1010,16 @@ def _fetch_360_pool(query: str, pages: int) -> tuple[list[tuple[str, str, str]],
     seen: set[str] = set()
     pool: list[tuple[str, str, str]] = []
     final = ""
+    errors: list[str] = []
+    got = False
     for idx in range(max(1, int(pages))):
         url = f"https://www.so.com/s?q={q}&pn={idx + 1}"
         try:
             final_url, _ctype, body = _http_get(url)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{type(exc).__name__}: {exc}"[:160])
             continue
+        got = True
         if not final:
             final = final_url
         for row in _parse_360(body, 10):
@@ -1024,6 +1028,10 @@ def _fetch_360_pool(query: str, pages: int) -> tuple[list[tuple[str, str, str]],
                 continue
             seen.add(key)
             pool.append(row)
+    if not got and not pool:
+        # 全部分页都请求失败：必须抛出原因，调用方才能区分「网络故障」和「没有结果」
+        detail = "；".join(errors[-2:]) or "无响应"
+        raise RuntimeError(f"360 请求失败：{detail}")
     return pool, final
 
 
@@ -1072,8 +1080,17 @@ def engine_status() -> dict:
 
 
 def _fetch_pool(query: str, pages: int, engine: str | None = None,
-                note: bool = True) -> tuple[list[tuple[str, str, str]], str]:
-    """按引擎翻多页抓候选（每页 10 条），按 URL 去重。"""
+                note: bool = True, with_engine: bool = False):
+    """按引擎翻多页抓候选（每页 10 条），按 URL 去重。
+
+    默认返回 ``(rows, final_url)``；``with_engine=True`` 时多返回一个真实引擎名
+    （调用方需要显示来源时用，别再拿 final_url 当引擎名）。
+    """
+    def _ret(rows, final, name):
+        if with_engine:
+            return rows, final, name
+        return rows, final
+
     def _one(eng: str) -> tuple[list[tuple[str, str, str]], str]:
         if eng == "360":
             return _fetch_360_pool(query, pages)
@@ -1082,12 +1099,14 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
         rows: list[tuple[str, str, str]] = []
         final = ""
         got = False
+        last_error = ""
         for idx in range(max(1, int(pages))):
             url = f"https://cn.bing.com/search?format=rss&q={q}&first={1 + idx * 10}"
             try:
                 final_url, _ctype, body = _http_get(url)
             except Exception as exc:  # noqa: BLE001
-                last_error[0] = str(exc)[:120]
+                # 以前这里引用的是 web_search.scan() 里的局部 last_error，直接 NameError
+                last_error = f"{type(exc).__name__}: {exc}"[:160]
                 continue
             got = True
             if not final:
@@ -1099,7 +1118,7 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
                 seen.add(key)
                 rows.append(row)
         if not got and not rows:
-            raise RuntimeError(f"{eng} 请求失败")
+            raise RuntimeError(f"{eng} 请求失败：{last_error or '无响应'}")
         return rows, final
 
     if engine:
@@ -1113,7 +1132,7 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
             raise
         if note:
             engine_note(name, bool(rows))
-        return rows, final
+        return _ret(rows, final, name)
 
     names = engine_pool() or ["bing"]
     last_exc = None
@@ -1130,12 +1149,12 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
         if rows:
             if note:
                 engine_note(name, True)
-            return rows, final
+            return _ret(rows, final, name)
         if note:
             engine_note(name, False)      # 有响应但没结果，也算不健康
     if last_exc is not None:
         raise last_exc
-    return [], ""
+    return _ret([], "", "")
 
 
 def _fetch_rows(query: str, n: int) -> tuple[list[tuple[str, str, str]], str]:
@@ -1233,7 +1252,8 @@ def web_search(query: str, count: int = 5) -> str:
         """单个引擎：主查询 + 若干关键词变体，返回该引擎最好的一批结果。"""
         best = {"rows": [], "final": "", "score": 0.0, "query": q, "pool": 0}
         tried: list[str] = []
-        last_error = [""]
+        last_error = ""
+        responded = False          # 该引擎是否至少成功完成过一次请求
         for k, alt in enumerate([q] + _variants(q)):
             if best["score"] >= RELEVANCE_FLOOR:
                 break
@@ -1245,13 +1265,17 @@ def web_search(query: str, count: int = 5) -> str:
             try:
                 pool_rows, final = _fetch_pool(alt, pages if not k else max(1, pages - 1),
                                                engine, note=False)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                if not last_error:
+                    last_error = f"{engine}: {type(exc).__name__}: {exc}"[:160]
                 continue
+            responded = True
             kept = _filter_rows(alt, pool_rows)
             sc = _relevance(alt, kept) if kept else 0.0
             if kept and sc > best["score"]:
                 best = {"rows": kept, "final": final, "score": sc, "query": alt, "pool": len(pool_rows)}
-        return {"engine": engine, **best, "tried": tried, "error": last_error[0]}
+        return {"engine": engine, **best, "tried": tried,
+                "error": last_error, "responded": responded}
 
     # 引擎并行：谁慢都不拖累其它引擎
     results: list[dict] = []
@@ -1294,9 +1318,11 @@ def web_search(query: str, count: int = 5) -> str:
     if not best["rows"] or best["score"] < RELEVANCE_FLOOR:
         tried = "、".join(dict.fromkeys(tried_queries))
         errs = [e for e in (item.get("error") for item in results) if e]
-        if len(errs) == len(results) and errs:
+        responded = any(item.get("responded") for item in results)
+        if results and not responded and errs:
             # 所有引擎都失败：这是网络/反爬故障，不能告诉模型"网上没有"
-            raise ValueError("搜索引擎全部失败：" + "；".join(str(e)[:80] for e in errs[:2]))
+            raise ValueError("搜索引擎全部失败（网络或反爬故障，不是「网上没有」）："
+                             + "；".join(str(e)[:100] for e in errs[:2]))
         text = (f"搜索：{q}\n"
                 f"（已尝试「{tried}」，引擎有响应但没有足够相关的内容；结果已丢弃。"
                 f"建议换「主体 事件」两个词再试，或直接说明无法核实）")
@@ -1585,11 +1611,16 @@ def search_snippets(url: str, want: int = 3, hint: str = "") -> str:
         host = parsed.netloc.replace("www.", "")
         slug = parsed.path.strip("/").replace("/", " ").replace("-", " ").replace("_", " ")
         query = (hint or f"{host} {slug}").strip()[:80] or host
-        rows, engine = _fetch_pool(query, max(1, int(WEB.get("scan_pages", 3))), None)
+        fetched = _fetch_pool(
+            query, max(1, int(WEB.get("scan_pages", 3))), None, with_engine=True)
+        rows, _final = fetched[0], fetched[1]
+        engine_name = fetched[2] if len(fetched) > 2 else ""
         if not rows:
             return ""
         picked = _filter_rows(query, rows)[:want] or rows[:want]
-        lines = [f"（原页面抓取失败，以下是搜索摘要，可能不完整）引擎：{engine}"]
+        engine_label = {"bing": "Bing", "360": "360"}.get(
+            str(engine_name or "").lower(), str(engine_name or "未知"))
+        lines = [f"（原页面抓取失败，以下是搜索摘要，可能不完整）引擎：{engine_label}"]
         for row in picked:
             title, link = row[0], row[1]
             snip = row[2] if len(row) > 2 else ""

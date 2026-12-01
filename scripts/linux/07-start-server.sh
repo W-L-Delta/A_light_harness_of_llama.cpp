@@ -19,6 +19,19 @@ LOG="${LOG:-$HOME/llama-server.log}"
 PIDF="${PIDF:-$HOME/llama-server.pid}"
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
 
+# 必须先确认程序路径：BIN 为空时 pkill -f "$BIN/llama-server" 会退化成
+# "/llama-server"，可能误杀 setup-linux.sh 装的其它实例。
+if [ -z "$BIN" ] || [ ! -x "$BIN/llama-server" ]; then
+  echo "找不到 llama-server：${BIN:-<空>}/llama-server" >&2
+  echo "先跑 04-install-llama.sh，或用 BIN=/path/to/llama-bXXXX 指定" >&2
+  exit 1
+fi
+if [ -z "${MODEL:-}" ] || [ ! -f "$MODEL" ]; then
+  echo "找不到模型文件：${MODEL:-<空>}" >&2
+  echo "把 .gguf 放进 $LLAMA_ROOT/models，或 MODEL=/path/to/model.gguf 指定" >&2
+  exit 1
+fi
+
 say "1. 检查工具"
 if command -v curl >/dev/null 2>&1; then
   echo "  curl: 已有"
@@ -55,12 +68,14 @@ else
 fi
 
 say "4. 等待就绪（python3 探测 /health）"
-python3 - <<'PY'
-import time, urllib.request
+PORT="$PORT" python3 - <<'PY'
+import os, time, urllib.request
+port = os.environ.get("PORT") or "8080"
+url = f"http://127.0.0.1:{port}/health"
 ok = False
 for i in range(180):
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2) as r:
+        with urllib.request.urlopen(url, timeout=2) as r:
             if r.status == 200:
                 ok = True
                 print(f"  就绪，用了约 {i} 秒")
@@ -68,20 +83,21 @@ for i in range(180):
     except Exception:
         pass
     time.sleep(1)
-print("  健康检查通过" if ok else "  180 秒仍未就绪")
+print("  健康检查通过" if ok else f"  180 秒仍未就绪（{url}）")
 raise SystemExit(0 if ok else 1)
 PY
 rc=$?
 [ $rc -ne 0 ] && { echo; echo "日志尾部:"; tail -25 "$LOG"; exit 1; }
 
 say "5. 对话测试（真实推理一次）"
-python3 - <<'PY'
-import json, urllib.request, time
+PORT="$PORT" python3 - <<'PY'
+import json, os, urllib.request, time
+port = os.environ.get("PORT") or "8080"
 payload = json.dumps({
     "messages": [{"role": "user", "content": "用一句话介绍你自己"}],
     "max_tokens": 80, "stream": False,
 }).encode()
-req = urllib.request.Request("http://127.0.0.1:8080/v1/chat/completions",
+req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
                              data=payload, headers={"Content-Type": "application/json"})
 t0 = time.time()
 try:
@@ -103,6 +119,6 @@ printf "  进程: "; pgrep -af "$BIN/llama-server" | head -1
 say "完成"
 cat <<EOT
   服务: http://127.0.0.1:$PORT     （已脱离终端，可关掉这个窗口）
-  停止: kill \$(cat ~/llama-server.pid)
-  日志: tail -f ~/llama-server.log
+  停止: kill \$(cat "$PIDF")
+  日志: tail -f "$LOG"
 EOT

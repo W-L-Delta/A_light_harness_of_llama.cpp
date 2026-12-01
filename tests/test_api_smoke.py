@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -22,6 +23,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# 1x1 透明 PNG，头像接口用
+PNG_DATA_URL = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+                "AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 
 def _free_port() -> int:
@@ -198,6 +203,250 @@ class PanelApiSmokeTest(unittest.TestCase):
     def test_unknown_route(self):
         status, _ = self._request("/api/nope")
         self.assertEqual(status, 404)
+
+
+MUTATION_CONF = """[models]
+active = base
+
+[model]
+model = models/none.gguf
+cards
+
+[server]
+port = server_port
+threads = 4
+
+[gpu]
+n_gpu_layers = 0
+ctx_size = 4096
+
+[tools]
+level = read
+ceiling = full
+workspace = workspace
+
+[web]
+enabled = false
+"""
+
+
+class PanelMutationSmokeTest(unittest.TestCase):
+    """会改配置的接口（payload 校验 / web 配置 / 池开关 / 头像并发 / 删卡清理）。
+
+    单独一套临时 conf/data，所有写操作都在本测试类的临时目录里。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="panel-mutation-"))
+        cls.data_dir = cls.tmp / "data"
+        cls.data_dir.mkdir()
+        cls.workspace = cls.tmp / "ws"
+        cls.workspace.mkdir()
+        cls.server_port = _free_port()
+        cards = "\n".join(f"card{i} = models/none.gguf" for i in range(1, 9))
+        cls.conf_text = (MUTATION_CONF
+                         .replace("cards", cards)
+                         .replace("server_port", str(cls.server_port))
+                         .replace("workspace", str(cls.workspace)))
+        cls.conf = cls.tmp / "llama.conf.ini"
+        cls.conf.write_text(cls.conf_text, encoding="utf-8")
+        cls.port = _free_port()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+
+        env = dict(os.environ)
+        env.update({
+            "LLAMA_CPP_ROOT": str(ROOT),
+            "LLAMA_PANEL_CONF": str(cls.conf),
+            "LLAMA_PANEL_DATA": str(cls.data_dir),
+        })
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "panel" / "app.py"), "--port", str(cls.port)],
+            env=env, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        cls._wait_ready()
+
+    @classmethod
+    def _wait_ready(cls, timeout=30):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cls.proc.poll() is not None:
+                out, err = cls.proc.communicate(timeout=5)
+                raise RuntimeError("panel exited: " + (err or out or b"").decode("utf-8", "replace"))
+            try:
+                with urllib.request.urlopen(cls.base + "/api/state", timeout=2) as r:
+                    if r.status == 200:
+                        return
+            except Exception:
+                time.sleep(0.3)
+        raise RuntimeError("panel not ready in 30s")
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "proc", None) and cls.proc.poll() is None:
+            cls.proc.terminate()
+            try:
+                cls.proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                cls.proc.kill()
+        for stream in (getattr(cls.proc, "stdout", None), getattr(cls.proc, "stderr", None)):
+            try:
+                if stream:
+                    stream.close()
+            except Exception:
+                pass
+        shutil.rmtree(getattr(cls, "tmp", ""), ignore_errors=True)
+
+    def _request(self, path, method="GET", body=None, raw_body=None):
+        headers = {}
+        data = None
+        if raw_body is not None:
+            data = raw_body.encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        elif body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as exc:
+            try:
+                return exc.code, exc.read()
+            finally:
+                exc.close()
+
+    def _json(self, path, method="GET", body=None, raw_body=None):
+        status, raw = self._request(path, method, body, raw_body)
+        return status, json.loads(raw.decode("utf-8") or "{}")
+
+    def test_non_dict_json_body_returns_400(self):
+        # [] / 字符串 / null / 数字都不能让路由 .get 抛 AttributeError→500
+        for raw_body in ("[]", '"text"', "null", "42"):
+            status, raw = self._request("/api/fs/mkdir", "POST", raw_body=raw_body)
+            self.assertEqual(status, 400, raw_body)
+            payload = json.loads(raw.decode("utf-8"))
+            self.assertIn("JSON body must be object", payload.get("error", ""), raw_body)
+
+    def test_web_config_value_with_newline_is_400(self):
+        conf_before = self.conf.read_bytes()
+        status, payload = self._json("/api/web/config", "POST",
+                                     {"engine": "bing\nevil"})
+        self.assertEqual(status, 400)
+        self.assertIn("换行", payload.get("error", ""))
+        # 失败不能写坏/改动配置文件
+        self.assertEqual(self.conf.read_bytes(), conf_before)
+
+    def test_pool_enabled_string_false_stays_false(self):
+        conf_before = self.conf.read_text(encoding="utf-8")
+        backup_dir = ROOT / "panel" / "backups"
+        backups_before = {p.name for p in backup_dir.glob("llama.conf.*.ini")} \
+            if backup_dir.is_dir() else set()
+        try:
+            status, payload = self._json("/api/pool", "POST", {"enabled": "false"})
+            self.assertEqual(status, 200)
+            self.assertFalse(payload.get("enabled"), payload)
+        finally:
+            self.conf.write_text(conf_before, encoding="utf-8")
+            # /api/pool 会调 backup_conf()；它落在面板真实 backups 目录，测试产生的备份要清掉
+            if backup_dir.is_dir():
+                for path in backup_dir.glob("llama.conf.*.ini"):
+                    if path.name not in backups_before:
+                        try:
+                            path.unlink()
+                        except OSError:
+                            pass
+
+    def test_concurrent_model_avatars(self):
+        """8 个并发 POST /api/model-avatar：固定 .tmp 名 + 无锁会 500/写坏 JSON。"""
+        results = []
+        errors = []
+
+        def worker(index):
+            role = f"card{index + 1}"
+            try:
+                status, raw = self._request("/api/model-avatar", "POST",
+                                            {"role": role, "avatar": PNG_DATA_URL})
+                results.append((role, status, raw))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 8)
+        for role, status, raw in results:
+            self.assertEqual(status, 200, (role, raw))
+        avatar_file = self.data_dir / "model-avatars.json"
+        data = json.loads(avatar_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(data), 8, data.keys())
+        for i in range(1, 9):
+            self.assertEqual(data.get(f"card{i}"), PNG_DATA_URL)
+        leftovers = [p.name for p in self.data_dir.iterdir() if "tmp" in p.name]
+        self.assertEqual(leftovers, [])
+
+    def test_model_card_remove_cleans_pool_and_sidecars(self):
+        conf_original = self.conf.read_text(encoding="utf-8")
+        try:
+            # 造一张自建卡，并让 [pool] 引用它（等价于用户在 UI 里建卡 + 加常驻）
+            extra = ("\n[model]\ncardx = models/none.gguf\n\n"
+                     "[server]\nalias_cardx = My Card\n\n"
+                     "[cardx]\nctx_size = 2048\n\n"
+                     "[pool]\nmodels = base,cardx\nports = base:8081,cardx:8082\n")
+            self.conf.write_text(conf_original + extra, encoding="utf-8")
+            files = {
+                "names": self.data_dir / "model-names.json",
+                "prompts": self.data_dir / "model-prompts.json",
+                "vision": self.data_dir / "model-vision.json",
+                "avatars": self.data_dir / "model-avatars.json",
+            }
+            files["vision"].write_text(json.dumps({"cardx": True}), encoding="utf-8")
+            status, _ = self._json("/api/model-avatar", "POST",
+                                   {"role": "cardx", "avatar": PNG_DATA_URL})
+            self.assertEqual(status, 200)
+            status, _ = self._json("/api/model-name", "POST",
+                                   {"role": "cardx", "name": "我的卡"})
+            self.assertEqual(status, 200)
+            status, _ = self._json("/api/model-prompt", "POST",
+                                   {"role": "cardx", "text": "你好"})
+            self.assertEqual(status, 200)
+
+            status, payload = self._json("/api/models/remove", "POST", {"key": "cardx"})
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(payload.get("removed"), "cardx")
+            self.assertEqual(set(payload.get("cleaned") or {}),
+                             {"prompts", "names", "vision", "avatars"})
+
+            # 状态里不再有这张卡；池配置没有脏项
+            status, state = self._json("/api/state")
+            self.assertEqual(status, 200)
+            self.assertNotIn("cardx", state["models"])
+            self.assertNotIn("cardx", state["pool"]["models"])
+            self.assertNotIn("cardx", state["pool"]["ports"])
+
+            # 配置文件里不能残留卡段/别名/池引用
+            conf_text = self.conf.read_text(encoding="utf-8")
+            self.assertNotIn("cardx", conf_text)
+
+            # 四类 sidecar 条目都要清掉（内置卡不受影响）
+            for name, path in files.items():
+                data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+                self.assertNotIn("cardx", data, name)
+
+            # 内置卡不能删
+            status, payload = self._json("/api/models/remove", "POST", {"key": "base"})
+            self.assertEqual(status, 400)
+            self.assertIn("内置", payload.get("error", ""))
+        finally:
+            self.conf.write_text(conf_original, encoding="utf-8")
+            for leftover in ("model-names.json", "model-prompts.json", "model-vision.json"):
+                try:
+                    (self.data_dir / leftover).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 if __name__ == "__main__":

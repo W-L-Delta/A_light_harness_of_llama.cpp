@@ -91,4 +91,17 @@
         "% 时压缩旧对话，保留最近 " + (chatCfg.sum_keep || 4) + " 轮（在控制台调整）";
     $("sRootFolder").value = rootWorkspace();
     $("sWsListing").checked = !!w.includeListing;
+    refreshMigrateLegacyBtn();
+  }
+
+  // 旧路径工作区迁入入口：没有可迁移项时置灰，避免点了才发现没事可做
+  function refreshMigrateLegacyBtn() {
+    const migBtn = $("sMigrateLegacy");
+    if (!migBtn) return;
+    const legacy = legacyWorkspaces(rootWorkspace());
+    migBtn.disabled = legacy.length === 0;
+    migBtn.textContent = legacy.length ? "迁入旧路径（" + legacy.length + "）" : "迁入旧路径";
+    migBtn.title = legacy.length
+      ? "把 " + legacy.length + " 个仍在使用旧路径的工作区移动到当前总工作区下"
+      : "当前没有旧路径工作区（正常流程不用管这个）";
   }
