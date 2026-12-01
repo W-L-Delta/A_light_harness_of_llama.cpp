@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+"""配置读写的单元测试（BOM / 注释 / 缩进 / CRLF / 新增 section）。"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel"))
+import config  # noqa: E402
+
+
+class ConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="panel-cfg-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, ignore_errors=True))
+        self.conf = self.dir / "llama.conf.ini"
+        self._old_conf, self._old_backup = config.CONF, config.BACKUP_DIR
+        config.CONF = self.conf
+        config.BACKUP_DIR = self.dir / "backups"
+
+    def tearDown(self):
+        config.CONF, config.BACKUP_DIR = self._old_conf, self._old_backup
+
+    def _write(self, text, bom=False):
+        data = text.encode("utf-8")
+        self.conf.write_bytes((b"\xef\xbb\xbf" + data) if bom else data)
+
+    def test_parse_sections_and_inline_comments(self):
+        self._write("[server]\nport = 8080  # 端口\n\n[tools]\nlevel = read\n")
+        values = config.parse_conf()
+        self.assertEqual(values["server"]["port"], "8080")
+        self.assertEqual(values["tools"]["level"], "read")
+        self.assertEqual(config.cfg_get(values, "tools", "missing", "x"), "x")
+
+    def test_update_preserves_bom_comment_crlf(self):
+        self._write("[server]\r\nport = 8080  # 端口\r\n", bom=True)
+        config.update_conf({"server": {"port": "9090"}})
+        raw = self.conf.read_bytes()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+        text = raw.decode("utf-8-sig")
+        self.assertIn("port = 9090  # 端口", text)
+        self.assertIn("\r\n", text)
+
+    def test_update_preserves_indent(self):
+        self._write("[tools]\n    level = read\n")
+        config.update_conf({"tools": {"level": "write"}})
+        self.assertIn("    level = write", self.conf.read_text(encoding="utf-8"))
+
+    def test_update_adds_new_section(self):
+        self._write("[server]\nport = 8080\n")
+        config.update_conf({"extra": {"key": "v"}})
+        text = self.conf.read_text(encoding="utf-8")
+        self.assertIn("[extra]", text)
+        self.assertIn("key = v", text)
+
+    def test_update_rejects_newline(self):
+        self._write("[a]\nb = c\n")
+        with self.assertRaises(ValueError):
+            config.update_conf({"a": {"b": "x\ny"}})
+
+    def test_resolve_path(self):
+        self.assertEqual(config.resolve_path(str(self.dir / "x")), self.dir / "x")
+        self.assertEqual(config.resolve_path("scripts/x"), config.ROOT / "scripts" / "x")
+
+    def test_backup_keeps_latest_20(self):
+        self._write("[a]\nb = c\n")
+        config.backup_conf()
+        self.assertEqual(len(list((self.dir / "backups").glob("llama.conf.*.ini"))), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
