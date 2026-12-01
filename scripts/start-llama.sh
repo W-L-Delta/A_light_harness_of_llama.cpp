@@ -73,7 +73,7 @@ gvr() {  # gvr <role-section> <fallback-section> <key> <default>
 
 # ------------------------------------------------------------ 运行态判断
 health_ok() {
-  local port; port="$(gv server port 8080)"
+  local port; port="${INSTANCE_PORT:-$(gv server port 8080)}"
   curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1
 }
 
@@ -122,7 +122,7 @@ build_args() {
       warn "Linux 启动器暂不支持 [router] 多模型模式：只启动 [models] active 指定的模型"
       ;;
   esac
-  role="$(gv models active base)"
+  role="${INSTANCE_ROLE:-$(gv models active base)}"
   if [ "$role" = "base" ]; then
     section="gpu"
     model="$(gv model model '')"
@@ -218,7 +218,7 @@ EOF
 
 # ------------------------------------------------------------ 动作
 wait_ready() {
-  local port; port="$(gv server port 8080)"
+  local port; port="${PORT:-${INSTANCE_PORT:-$(gv server port 8080)}}"
   local i
   for i in $(seq 1 120); do
     if curl -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
@@ -250,6 +250,7 @@ do_start() {
       mv -f "$f" "$f.1" 2>/dev/null || true
     fi
   done
+  export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
   nohup "$server" "${ARGS[@]}" >>"$OUT_LOG" 2>>"$ERR_LOG" &
   local pid=$!
   printf '%s\n' "$pid" > "$PID_FILE"
@@ -268,6 +269,7 @@ do_foreground() {
   local server; server="$(find_server)" || die "找不到 llama-server，请先运行 scripts/setup-linux.sh"
   build_args
   say "前台运行：$ROLE_NAME → $(basename "$MODEL_PATH")  (端口 $PORT)"
+  export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
   exec "$server" "${ARGS[@]}"
 }
 
@@ -305,8 +307,15 @@ do_status() {
 }
 
 do_switch() {
-  local role="$1"
+  local role="$1" raw_model
   [ -f "$CONF" ] || die "配置不存在：$CONF"
+  if [ "$role" = "base" ]; then
+    raw_model="$(gv model model '')"
+  else
+    raw_model="$(gv model "$role" '')"
+  fi
+  [ -n "$raw_model" ] || die "未知模型角色：$role（[model] 里没有对应键）"
+  resolve_model "$raw_model" >/dev/null || die "模型文件不存在：$raw_model（active 未改动）"
   # 改 [models] active
   python3 - "$CONF" "$role" <<'PY'
 import re, sys, pathlib
@@ -333,6 +342,7 @@ INSTANCE_PORT=""
 ACTION="start"
 for a in "$@"; do
   case "$a" in
+    -h|--help|help)                sed -n '2,20p' "$0"; exit 0 ;;
     --stop|-Stop|stop)             ACTION="stop" ;;
     --status|-Status|status)       ACTION="status" ;;
     --ensure|-EnsureRunning|ensure)ACTION="ensure" ;;
@@ -348,7 +358,6 @@ for a in "$@"; do
       else
         warn "忽略未知参数：$a"
       fi ;;
-    -h|--help|help)                sed -n '2,20p' "$0"; exit 0 ;;
     *) warn "忽略未知参数：$a" ;;
   esac
 done

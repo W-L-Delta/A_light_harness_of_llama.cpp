@@ -3,7 +3,7 @@
 #  llama-local-chat · Linux 一键安装（clone + setup）
 #
 #  一条命令：
-#     curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/an_ui_of_llama.cpp/linux/scripts/install-linux.sh | bash
+#     curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/A_light_harness_of_llama.cpp/linux/scripts/install-linux.sh | bash
 #
 #  参数会透传给 setup-linux.sh，例如：
 #     ... | bash -s -- --backend vulkan
@@ -19,7 +19,7 @@
 # ============================================================
 set -euo pipefail
 
-REPO="${LLAMA_REPO:-https://github.com/W-L-Delta/an_ui_of_llama.cpp.git}"
+REPO="${LLAMA_REPO:-https://github.com/W-L-Delta/A_light_harness_of_llama.cpp.git}"
 BRANCH="${LLAMA_BRANCH:-linux}"
 DIR="${LLAMA_DIR:-$HOME/llama-local}"
 

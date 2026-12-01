@@ -10,6 +10,7 @@ After=network.target
 Type=simple
 # 安装脚本会把这两行改成真实路径
 WorkingDirectory=%h/llama-local
+Environment=LD_LIBRARY_PATH=%h/llama-local/bin/%BACKEND%
 ExecStart=/usr/bin/env bash %h/llama-local/scripts/start-llama.sh --foreground
 
 # 挂了 3 秒后自动重启，比 Windows 那边的 3 分钟计划任务快得多

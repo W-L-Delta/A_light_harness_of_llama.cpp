@@ -246,10 +246,6 @@
   }, true);
   $("btnSend").addEventListener("click", trySend);
   $("btnStop").addEventListener("click", stopStream);
-  $("input").addEventListener("keydown", (e) => {
-    // Enter = 换行（方便写代码）；Ctrl/Cmd+Enter = 发送
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
-  });
   $("input").addEventListener("input", () => {
     autoGrow();
     // 草稿跟着会话走：实时记到当前会话上，切走/刷新都不会串
@@ -516,7 +512,8 @@
     toast("设置已保存");
   };
   $("sReset").onclick = () => {
-    state.settings = Object.assign({}, DEF_SETTINGS);
+    const keepRoot = state.settings.rootWorkspace || "";
+    state.settings = Object.assign({}, DEF_SETTINGS, { rootWorkspace: keepRoot });
     accentCustom = false;
     userAvatarDraft = "";
     save(); syncSkinCfg(); fillSettings(); connect(); toast("已恢复默认设置");

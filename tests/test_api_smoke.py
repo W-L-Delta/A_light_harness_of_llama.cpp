@@ -158,8 +158,8 @@ class PanelApiSmokeTest(unittest.TestCase):
         self.assertEqual(got["data"]["settings"]["system"], "smoke")
 
     def test_fs_mkdir_move_and_guards(self):
-        src = self.tmp / "move-src"
-        dst = self.tmp / "move-dst"
+        src = self.workspace / "move-src"
+        dst = self.workspace / "move-dst"
         status, j = self._json("/api/fs/mkdir", "POST", {"path": str(src)})
         self.assertEqual(status, 200)
         self.assertTrue(src.is_dir())
@@ -173,6 +173,20 @@ class PanelApiSmokeTest(unittest.TestCase):
         # 目标已存在
         status, _ = self._json("/api/fs/move", "POST", {"src": str(dst), "dst": str(self.workspace)})
         self.assertEqual(status, 400)
+        # 工作区外拒绝
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        status, _ = self._json("/api/fs/move", "POST", {"src": str(outside), "dst": str(self.workspace / "nope")})
+        self.assertEqual(status, 400)
+
+    def test_tools_grep(self):
+        (self.workspace / "grep-me.txt").write_text("hello grep\n", encoding="utf-8")
+        status, j = self._json("/api/tools/exec", "POST",
+                               {"name": "grep", "args": {"pattern": "hello", "path": "."},
+                                "level": "read", "role": "base"})
+        self.assertEqual(status, 200)
+        self.assertTrue(j.get("ok"), j)
+        self.assertIn("grep-me.txt", j.get("output", ""))
 
     def test_tools_exec(self):
         status, j = self._json("/api/tools/exec", "POST",

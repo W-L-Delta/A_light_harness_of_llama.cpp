@@ -84,7 +84,7 @@ else
   else
     # 选版本：第一个带对应 Ubuntu 包的 release
     case "$BACKEND" in
-      cuda)   PAT='-bin-ubuntu-cuda-12\.8-x64\.tar\.gz$' ;;
+      cuda)   PAT='-bin-ubuntu-cuda-[0-9.]+-x64\.tar\.gz$' ;;
       vulkan) PAT='-bin-ubuntu-vulkan-x64\.tar\.gz$' ;;
       rocm)   PAT='-bin-ubuntu-rocm-[0-9.]+-x64\.tar\.gz$' ;;
       *)      PAT='-bin-ubuntu-x64\.tar\.gz$' ;;
@@ -101,7 +101,7 @@ for rel in data:
             raise SystemExit
 raise SystemExit(0)
 PY
-)
+) || true
     [ -n "${TAG:-}" ] || die "近 15 个版本里没有 Linux $BACKEND 包，试试 --backend vulkan 或 cpu"
     say "    版本 $TAG"
 
@@ -119,11 +119,10 @@ PY
     # 校验下载到的包：优先用 GitHub API 的 digest，其次用仓库里的 pin 表
     HASH_PIN="$SCRIPT_DIR/llama-bin-hashes.txt"
     verify() {
-      local file="$1" name expected actual pin
+      local file="$1" name="$2" digest="${3:--}" expected actual pin
       actual="$(sha256sum "$file" | awk '{print $1}')"
       expected=""
-      # 参数 2：API digest（没有就是 "-"）
-      [ "${2:--}" != "-" ] && expected="$2"
+      [ "$digest" != "-" ] && expected="$digest"
       # pin 表里同名的行（作为交叉校验/离线兜底）
       if [ -f "$HASH_PIN" ]; then
         pin="$(awk -v n="$name" '$1 == n { print $2; exit }' "$HASH_PIN")"
@@ -159,14 +158,18 @@ PY
 import json, re, sys
 for rel in json.loads(sys.argv[1]):
     for a in rel.get("assets", []):
-        if re.search(r'^cudart-.*-bin-ubuntu-cuda-12\.8-x64\.tar\.gz$', a["name"]):
+        if re.search(r'^cudart-.*-bin-ubuntu-cuda-[0-9.]+-x64\.tar\.gz$', a["name"]):
             print(a["browser_download_url"]); raise SystemExit
 PY
 )"
       if [ -n "$CU_URL" ]; then
-        fetch "$CU_URL" "$TMP/cudart.tar.gz" \
-          && verify "$TMP/cudart.tar.gz" "$(basename "$CU_URL")" "-" \
-          && tar -xzf "$TMP/cudart.tar.gz" -C "$BIN_DIR"
+        fetch "$CU_URL" "$TMP/cudart.tar.gz" || die "cudart 下载失败"
+        verify "$TMP/cudart.tar.gz" "$(basename "$CU_URL")" "-"
+        mkdir -p "$TMP/cudart"
+        tar -xzf "$TMP/cudart.tar.gz" -C "$TMP/cudart"
+        find "$TMP/cudart" -maxdepth 3 -name '*.so*' -exec cp -a {} "$BIN_DIR"/ \;
+      else
+        warn "没找到 CUDA cudart 包，CUDA 后端可能缺少运行库"
       fi
     fi
 
@@ -209,7 +212,7 @@ if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
 
   UNIT_DIR="$HOME/.config/systemd/user"
   mkdir -p "$UNIT_DIR"
-  sed -e "s#%h/llama-local#$ROOT#g" \
+  sed -e "s#%h/llama-local#$ROOT#g" -e "s#%BACKEND%#$BACKEND#g" \
       "$ROOT/scripts/llama-server.service" > "$UNIT_DIR/llama-server.service"
   ok "已写入 $UNIT_DIR/llama-server.service"
 

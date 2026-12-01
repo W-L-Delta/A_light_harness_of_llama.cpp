@@ -293,6 +293,36 @@ def fs_mkdir(path_value: str) -> dict:
     return {"ok": True, "path": str(p.resolve())}
 
 
+def _within(root: Path, target: Path) -> bool:
+    try:
+        target.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def move_roots() -> list[Path]:
+    """允许 fs_move 的工作区根：sessions 里的总工作区/工作区目录 + conf 的 tools.workspace。"""
+    roots: list[Path] = []
+    data = load_sessions()
+    if isinstance(data, dict):
+        root = str((data.get("settings") or {}).get("rootWorkspace") or "").strip()
+        if root:
+            roots.append(Path(root).expanduser().resolve())
+        for item in data.get("workspaces") or []:
+            folder = str((item or {}).get("folder") or "").strip()
+            if folder:
+                roots.append(Path(folder).expanduser().resolve())
+    try:
+        values = parse_conf()
+        workspace = cfg_get(values, "tools", "workspace", "")
+        if workspace:
+            roots.append(resolve_path(workspace).resolve())
+    except Exception:  # noqa: BLE001
+        pass
+    return list(dict.fromkeys(roots))
+
+
 def fs_move(src_value: str, dst_value: str) -> dict:
     src = Path(str(src_value or "").strip()).expanduser()
     dst = Path(str(dst_value or "").strip()).expanduser()
@@ -305,6 +335,13 @@ def fs_move(src_value: str, dst_value: str) -> dict:
     rs, rd = src.resolve(), dst.resolve()
     if rs == rd or rs in rd.parents:
         raise ValueError("不能把目录移动到它自己或它的子目录里")
+    roots = move_roots()
+    if not roots:
+        raise ValueError("没有可用工作区，拒绝移动")
+    if not any(rs == root or _within(root, rs) for root in roots):
+        raise ValueError("源目录不在工作区内，拒绝移动")
+    if not any(_within(root, rd) for root in roots):
+        raise ValueError("目标目录不在工作区内，拒绝移动")
     rd.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(rs), str(rd))
     return {"ok": True, "from": str(rs), "to": str(rd)}
@@ -629,9 +666,20 @@ def estimate_ram_mb(values: dict, role: str, info: dict) -> int:
 
 def load_vram_cache() -> dict:
     try:
-        return json.loads(VRAM_CACHE.read_text(encoding="utf-8"))
+        data = json.loads(VRAM_CACHE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def vram_cache_measured(port: int) -> dict:
+    """兼容旧版纯整数缓存 {port: mb} 与新版 {port: {vram, ram}}。"""
+    entry = load_vram_cache().get(str(port))
+    if isinstance(entry, dict):
+        return {"vram": int(entry.get("vram") or 0), "ram": int(entry.get("ram") or 0)}
+    if isinstance(entry, (int, float)):
+        return {"vram": int(entry), "ram": 0}
+    return {"vram": 0, "ram": 0}
 
 
 def save_vram_cache(data: dict) -> None:
@@ -690,9 +738,9 @@ def pool_instance_info(values: dict) -> dict:
             "pid": pid,
             "vram_mb": mem.get(pid, 0),
             "vram_est_mb": estimate_vram_mb(values, role, info),
-            "vram_measured_mb": int((load_vram_cache().get(str(port)) or {}).get("vram") or 0),
+            "vram_measured_mb": vram_cache_measured(port)["vram"],
             "ram_est_mb": estimate_ram_mb(values, role, info),
-            "ram_measured_mb": int((load_vram_cache().get(str(port)) or {}).get("ram") or 0),
+            "ram_measured_mb": vram_cache_measured(port)["ram"],
             "port_busy": bool(enabled and (not alive) and port_in_use(port)),
             "port_owner": "" if (alive or not enabled) else (port_owner_hint(port) if port_in_use(port) else ""),
             "label": info.get("label") or role,
@@ -1811,23 +1859,29 @@ class JobRunner:
         return [control_cmd("start")]
 
     def _run(self, args: list[str]) -> None:
-        steps = self.steps or self._plan(args)
-        code = 0
-        for index, command in enumerate(steps):
-            if len(steps) > 1:
-                self._append(f"[panel] ({index + 1}/{len(steps)}) 执行: " + " ".join(command))
-            else:
-                self._append("[panel] 执行: " + " ".join(command))
-            code = self._exec(command)
-            if code != 0:
+        code = -1
+        try:
+            steps = self.steps or self._plan(args)
+            code = 0
+            for index, command in enumerate(steps):
                 if len(steps) > 1:
-                    self._append(f"[panel] 第 {index + 1} 步失败（退出码 {code}），后面的步骤跳过")
-                break
-        with self._lock:
-            self.running = False
-            self.code = code
-            self.ok = code == 0
-            self.finished = time.time()
+                    self._append(f"[panel] ({index + 1}/{len(steps)}) 执行: " + " ".join(command))
+                else:
+                    self._append("[panel] 执行: " + " ".join(command))
+                code = self._exec(command)
+                if code != 0:
+                    if len(steps) > 1:
+                        self._append(f"[panel] 第 {index + 1} 步失败（退出码 {code}），后面的步骤跳过")
+                    break
+        except Exception as exc:  # noqa: BLE001
+            self._append(f"[panel] 任务异常：{type(exc).__name__}: {exc}")
+            code = -1
+        finally:
+            with self._lock:
+                self.running = False
+                self.code = code
+                self.ok = code == 0
+                self.finished = time.time()
 
     def _exec(self, command: list[str]) -> int:
         # 输出重定向到文件而不是管道：llama-server 是 Start-Process 拉起的

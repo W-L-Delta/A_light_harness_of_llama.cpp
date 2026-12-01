@@ -3,6 +3,7 @@
 
   // ---------------- 工具（照 DSH 分级） ----------------
   let toolCfg = { level: "off", tools: [], workspace: "", max_rounds: 8 };
+  let connecting = false;
   async function loadTools() {
     try { toolCfg = await apiGet("/api/tools"); } catch (e) {}
   }
@@ -544,6 +545,14 @@
              toolCalls: calls.filter(Boolean) };
   }
 
+  function releaseBusy(myCtrl) {
+    if (ctrl === myCtrl) {
+      streamingConv = null;
+      setBusy(false);
+      ctrl = null;
+    }
+  }
+
   async function send(opts) {
     const regen = !!(opts && opts.regen);   // 重新生成：提问已经在会话里了，只重跑这一轮
     const text = regen ? "" : $("input").value.trim();
@@ -552,7 +561,12 @@
     const txts = atts.filter((a) => a.kind === "text");
     if (busy) return;
     if (!regen && !text && !atts.length) return;
-    if (!modelId) { await connect(); if (!modelId) return; }
+    if (!modelId) {
+      if (connecting) return;          // 防止两个 Ctrl+Enter/按钮同时 await connect
+      connecting = true;
+      try { await connect(); } finally { connecting = false; }
+      if (!modelId) return;
+    }
     // 先上锁再做任何 await：否则 buildSystem/maybeSummarize 期间用户能再发一条，
     // 两个流会互相覆盖 ctrl / streamingConv
     setBusy(true);
@@ -561,6 +575,7 @@
     ctrl = myCtrl;
     if (imgs.length && !visionOk()) {
       toast("当前模型不支持图片：先在控制台打开「视觉投影」并重启该模型");
+      releaseBusy(myCtrl);
       return;
     }
     // 会话之前用的是别的模型 → 发送前提醒（取消时输入框内容保持原样）
@@ -577,7 +592,10 @@
           cancel: "取消",
           danger: false,
         });
-        if (!go) return;          // 取消：不发送、不清空输入
+        if (!go) {                // 取消：不发送、不清空输入
+          releaseBusy(myCtrl);
+          return;
+        }
       }
     }
     if (!regen) {
@@ -611,7 +629,7 @@
       summaryText = await maybeSummarize(convRef);
     } catch (e) {
       toast("准备请求失败：" + (e && e.message ? e.message : e));
-      if (ctrl === myCtrl) { setBusy(false); ctrl = null; }
+      releaseBusy(myCtrl);
       return;
     }
     const tools = permTools();
@@ -719,6 +737,14 @@
                   r = { ok: false, error: "用户拒绝执行", hint: "换一种不需要批准的做法，或请用户在弹窗里点允许" };
                 } else {
                   // 「同类问一次」「只问高危」的语义：批准过一次就记住这一类
+                  if (ans.remember) {
+                    const c0 = conv();
+                    if (c0) {
+                      const list = (c0.autoApprove || []).slice();
+                      if (!list.includes(tc.function.name)) list.push(tc.function.name);
+                      c0.autoApprove = list;
+                    }
+                  }
                   if (ans.remember || trust.ask !== "always") markAsked(askKeyFor(tc.function.name, args));
                   try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot() }); }
                   catch (e) { r = { ok: false, error: String(e.message || e) }; }
