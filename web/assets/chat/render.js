@@ -12,7 +12,7 @@
         + '<span class="ren" title="重命名工作区">✎</span>'
         + '<span class="del" title="删除工作区">×</span>';
       el.querySelector(".nm").textContent = w.name;
-      el.title = w.folder || w.name;
+      el.title = (w.folder || w.name) + (w.legacy ? "（旧路径）" : "");
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
         if (w.id === state.activeWs) return;
@@ -36,7 +36,10 @@
         const ok = await confirmDlg("删除工作区", `删除「${w.name}」及其 ${w.convs.length} 个会话？此操作不可撤销。`);
         if (!ok) return;
         state.workspaces = state.workspaces.filter((x) => x.id !== w.id);
-        if (!state.workspaces.length) state.workspaces.push(newWs("默认工作区", ""));
+        if (!state.workspaces.length) {
+          try { await createWorkspace("默认工作区"); } catch (e) { toast("创建默认工作区失败：" + e.message); }
+          return;
+        }
         if (!state.workspaces.some((x) => x.id === state.activeWs)) {
           state.activeWs = state.workspaces[0].id;
           state.activeConv = state.workspaces[0].convs[0].id;
@@ -146,7 +149,7 @@
     const w = ws(), c = conv();
     $("convTitle").textContent = c.title || "新会话";
     $("chipFolder").innerHTML = ICON_FOLDER + "<span>" + esc(w.folder || "未设置") + "</span>";
-    $("chipFolder").title = w.folder || "点击设置工作区文件夹";
+    $("chipFolder").title = (w.folder || "未设置") + (w.legacy ? "（旧路径，可在设置里迁移）" : "（只读；总工作区在设置里改）");
     $("chipListing").textContent = w.includeListing ? "清单 开" : "清单 关";
     $("chipListing").classList.toggle("on", !!w.includeListing);
     $("chipListing").title = w.includeListing

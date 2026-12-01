@@ -337,29 +337,27 @@
   }
 
   $("wsNew").addEventListener("click", async () => {
+    const root = rootWorkspace();
+    if (!root) { await ensureRootAndMigrate(); }
     const box = await dialog({
       title: "新建工作区",
       body: fieldHTML({ id: "nwName", label: "名称", value: "工作区 " + (state.workspaces.length + 1) }) +
-            fieldHTML({ id: "nwFolder", label: "文件夹", placeholder: "选择或输入文件夹…", button: { act: "pick", text: "浏览…" } }),
+            '<div class="hintx">会在总工作区下创建同名子目录。</div>',
       ok: "创建",
       onOpen(b, close) {
-        b.querySelector('[data-act="pick"]').onclick = async () => {
-          const p = await pickFolder(b.querySelector("#nwFolder").value.trim());
-          if (p) b.querySelector("#nwFolder").value = p;
-        };
         b.querySelector("[data-yes]").onclick = () => {
           const name = b.querySelector("#nwName").value.trim() || "工作区";
-          const folder = b.querySelector("#nwFolder").value.trim();
-          close({ name, folder });
+          close({ name });
         };
       },
     });
     if (!box) return;
-    const w = newWs(box.name, box.folder);
-    state.workspaces.push(w);
-    state.activeWs = w.id;
-    state.activeConv = w.convs[0].id;
-    save(); renderAll(); $("input").focus();
+    try {
+      await createWorkspace(box.name);
+    } catch (e) {
+      toast("创建工作区失败：" + e.message);
+    }
+    $("input").focus();
   });
 
   $("convNew").addEventListener("click", () => {
@@ -370,24 +368,7 @@
     save(); renderAll(); applyDraft(); $("input").focus();
   });
 
-  $("chipFolder").addEventListener("click", async () => {
-    const w = ws();
-    const box = await dialog({
-      title: "工作区文件夹",
-      body: fieldHTML({ id: "cfPath", label: "路径", value: w.folder || "", button: { act: "pick", text: "浏览…" } }) +
-            `<div class="dlg-tip">会写进系统提示词；勾选「把目录清单放进上下文」后，每次提问都会附上该目录的顶层清单（只读）。</div>`,
-      ok: "保存",
-      onOpen(b, close) {
-        b.querySelector('[data-act="pick"]').onclick = async () => {
-          const p = await pickFolder(b.querySelector("#cfPath").value.trim());
-          if (p) b.querySelector("#cfPath").value = p;
-        };
-        b.querySelector("[data-yes]").onclick = () => close({ path: b.querySelector("#cfPath").value.trim() });
-      },
-    });
-    if (!box) return;
-    w.folder = box.path; save(); renderHeader(); toast("工作区路径已更新");
-  });
+
 
   $("chipListing").addEventListener("click", () => {
     const w = ws();
@@ -432,9 +413,10 @@
           <span class="hintx" style="margin:0" id="accentHint">未自定义</span>
         </div>
       </div>
-      <div class="fld"><label>工作区名称（当前）</label><input id="sWsName"></div>
-      <div class="fld"><label>工作区文件夹</label>
-        <div class="rowline"><input id="sWsFolder"><button data-act="pick">浏览…</button></div></div>
+      <div class="fld"><label>总工作区</label>
+        <div class="rowline"><input id="sRootFolder"><button data-act="pickRoot">浏览…</button></div>
+        <div class="hintx">所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。</div>
+      </div>
       <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 14px">
         <input type="checkbox" id="sWsListing" style="width:auto"> 把目录清单放进上下文
       </label>
@@ -464,9 +446,9 @@
   const setClose = () => { setMask.style.display = "none"; };
   setMask.querySelector("[data-close]").onclick = setClose;
   setMask.addEventListener("mousedown", (e) => { if (e.target === setMask) setClose(); });
-  setMask.querySelector('[data-act="pick"]').onclick = async () => {
-    const p = await pickFolder($("sWsFolder").value.trim());
-    if (p) $("sWsFolder").value = p;
+  setMask.querySelector('[data-act="pickRoot"]').onclick = async () => {
+    const p = await pickFolder($("sRootFolder").value.trim());
+    if (p) $("sRootFolder").value = p;
   };
   document.addEventListener("click", (e) => {
     const fly = $("modelsFlyout");
@@ -509,8 +491,10 @@
     syncSkinCfg();
   };
 
-  $("sSave").onclick = () => {
+  $("sSave").onclick = async () => {
     const s = state.settings;
+    const root = ($("sRootFolder").value || "").trim();
+    if (!root) { toast("请先选择总工作区"); return; }
     s.system = $("sSystem").value;
     s.userName = ($("sUserName").value || "").trim();
     s.userAvatar = userAvatarDraft || "";
@@ -519,9 +503,15 @@
     s.accent = accentCustom ? ($("sAccent").value || "") : "";
 
     const w = ws();
-    w.name = ($("sWsName").value || "工作区").trim();
-    w.folder = ($("sWsFolder").value || "").trim();
     w.includeListing = $("sWsListing").checked;
+    if (root !== rootWorkspace()) {
+      try {
+        await applyRoot(root);
+      } catch (e) {
+        toast("修改总工作区失败：" + e.message);
+        return;
+      }
+    }
     save(); syncSkinCfg(); renderAll(); connect(); setClose();
     toast("设置已保存");
   };
