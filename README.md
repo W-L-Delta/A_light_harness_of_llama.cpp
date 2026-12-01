@@ -289,6 +289,16 @@ llama-local/
 └── models/              GGUF 模型（自行放置）
 ```
 
+## 测试
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+- **纯逻辑单测**：GGUF 头解析、一键推荐（KV / 显存预算 / 卸载 / tps）、路径与越界、配置读写、模型槽位与命名、信任策略、头像存储、用户资料不进入上下文
+- **API 冒烟**：自动起一个临时面板（随机端口 + 临时 conf/data），检查静态页、`state` / `tools` / `skins` / `sessions`、`fs/mkdir` / `fs/move`、`tools/exec`、未知路由 404；不动真实会话
+- 只依赖 Python 标准库，不需要 pytest、网络或模型文件
+
 ## 已知限制
 
 - 出厂默认值按 8 GB 单卡调过；多卡 / 大显存 / MoE 建议用「一键推荐」按实际显存重算，不要直接套默认值
