@@ -349,6 +349,8 @@
   .profile-head{font-size:12px;font-weight:600;color:var(--dim);letter-spacing:.3px;margin-bottom:8px}
   .profile-note{margin:-2px 0 8px;line-height:1.5}
   .dlg-sep{border:0;border-top:1px solid var(--line);margin:2px 0 16px}
-  .maxtok-info{font-size:11px;color:var(--dim2);padding:2px 2px 0;text-align:right}
+  .inputcol{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+  .inputcol textarea#input{width:100%;flex:1 1 auto}
+  .maxtok-info{font-size:11px;color:var(--dim2);padding:0 2px;text-align:left;line-height:1.3}
   .conv-actions{display:flex;flex-direction:column;gap:6px;margin:2px 0 10px}
   .conv-actions button{text-align:left}
