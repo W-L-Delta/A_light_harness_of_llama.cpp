@@ -273,11 +273,24 @@
     openCtxPop();
   }
 
+  function modelAvatar(id) {
+    if (!id) return "/skins/icons/default.png";
+    if (cfgAvatars[id]) return cfgAvatars[id];
+    const c = (modelCatalog || []).find((x) => x.id === id);
+    const fam = c && c.family;
+    return "/skins/icons/" + ((fam === "qwen" || fam === "deepseek") ? fam : "default") + ".png";
+  }
+
+  function userAvatar() {
+    return (state && state.settings && state.settings.userAvatar) || "/skins/icons/default.png";
+  }
+
   // 模型 id → 显示名（控制台「显示名」里配的，没配就用 id）
   function nameFor(id) {
     const t = String(id || "").trim();
     if (!t) return "";
-    return cfgNames[t] || t;
+    const c = (modelCatalog || []).find((x) => x.id === t);
+    return cfgNames[t] || (c && c.label) || t;
   }
 
   // 模型有时会把历史里的 [标识] 学过去，或把 </think> 漏进正文，这里清掉
@@ -305,10 +318,12 @@
     const row = document.createElement("div");
     row.className = "row " + role;
     const isUser = role === "user";
-    const label = isUser ? "我" : shortModel(model);
+    const userName = (state && state.settings && state.settings.userName) || "我";
+    const label = isUser ? userName : shortModel(model);
+    const av = isUser ? userAvatar() : modelAvatar(model);
     row.innerHTML = '<div class="av' + (isUser ? "" : " model") + '" title="'
-      + esc(isUser ? "我" : (nameFor(model) || "AI") + (model && nameFor(model) !== model ? "（" + model + "）" : ""))
-      + '">' + esc(label) + '</div><div class="bub"></div>';
+      + esc(isUser ? userName : (nameFor(model) || "AI") + (model && nameFor(model) !== model ? "（" + model + "）" : ""))
+      + '"><img src="' + esc(av) + '" alt=""></div><div class="bub"></div>';
     const bub = row.querySelector(".bub");
     bub.innerHTML = md(text || "");
     enhanceCode(bub);   // 代码块加复制按钮
