@@ -187,11 +187,10 @@ bash scripts/setup-linux.sh --no-service
 bash scripts/setup-linux.sh --dry-run
 ```
 
-装完：
-
-
 > `scripts/linux/` 里的编号脚本是开发/排障时按作者环境写的（`~/WinD`、`~/llama-ui`、固定模型名），
 > 普通用户不需要，也不建议直接跑；日常只用 `setup-linux.sh`、`open-panel.sh`、`start-llama.sh`。
+
+装完：
 
 ```bash
 cd ~/llama-local
