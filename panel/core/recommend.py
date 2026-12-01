@@ -1,0 +1,112 @@
+"""一键推荐的纯计算：KV 字节、显存占用、层卸载、速度/质量估算。
+
+不碰配置、不碰进程、不碰硬件探测——这些留在 app.py 里，纯函数放这里方便单测。
+"""
+from __future__ import annotations
+
+KV_BYTES = {"f16": 2.0, "bf16": 2.0, "q8_0": 1.0625, "q5_1": 0.75, "q5_0": 0.6875,
+            "q4_1": 0.625, "q4_0": 0.5625, "iq4_nl": 0.5625}
+QUANT_BPP = (("q2", 0.36), ("q3", 0.45), ("q4", 0.58), ("q5", 0.72),
+             ("q6", 0.85), ("q8", 1.10), ("f16", 2.0), ("bf16", 2.0))
+
+
+def kv_cache_mb(meta: dict, ctx: int, ctk: str, ctv: str) -> float:
+    """KV cache 显存：ctx × 层数 × KV头 × 头维 × (K字节 + V字节)。"""
+    layers = int(meta.get("layers") or 0)
+    heads = int(meta.get("heads") or 0)
+    embd = int(meta.get("embd") or 0)
+    hkv = int(meta.get("heads_kv") or heads)
+    if not (layers and heads and embd):
+        # 退回经验公式：0.45 MiB /（1024 ctx × 1 层）
+        return (ctx / 1024.0) * max(1, layers or 32) * 0.45
+    head_dim = embd / heads
+    per_token = hkv * head_dim * (KV_BYTES.get(ctk, 1.0) + KV_BYTES.get(ctv, 1.0))
+    return ctx * layers * per_token / (1024 * 1024)
+
+
+def compute_buffer_mb(ctx: int) -> float:
+    """计算缓冲（batch/ubatch/graph）：ctx 越大留得越多，经验值。"""
+    return 320.0 + (ctx / 1024.0) * 6.0
+
+
+def gpu_share(ngl: int, layers: int, *, nmoe: int = 0, experts: int = 0) -> float:
+    """权重/KV 落在 GPU 上的比例。
+
+    - MoE 把专家放 CPU 时，只剩注意力/输出层按 nmoe 比例缩减
+    - 普通模型按上卡层数比例
+    """
+    if experts and nmoe:
+        return max(0.05, 1.0 - 0.9 * (nmoe / max(1, layers)))
+    if ngl < layers:
+        return max(0.02, ngl / layers)
+    return 1.0
+
+
+def need_mb(weights_mb: float, kv_total_mb: float, ngl: int, layers: int, *,
+            nmoe: int = 0, experts: int = 0, buffer_mb: float = 0.0,
+            mmproj_mb: float = 0.0) -> float:
+    """GPU 侧占用：权重（按上卡比例）+ 对应层 KV + 计算缓冲 + 投影。"""
+    share = gpu_share(ngl, layers, nmoe=nmoe, experts=experts)
+    return weights_mb * share + kv_total_mb * share + buffer_mb + mmproj_mb
+
+
+def pick_offload(weights_mb: float, kv_total_mb: float, layers: int, experts: int,
+                 avail_mb: float, buffer_mb: float, mmproj_mb: float,
+                 allow_offload: bool) -> dict | None:
+    """在给定预算下挑卸载方案：MoE 优先专家下 CPU，否则从满层往下降。
+
+    返回 {"ngl": int, "nmoe": int}；装不下返回 None（调用方决定缩 ctx 还是放弃）。
+    """
+    def fits(ngl: int, nmoe: int) -> bool:
+        return need_mb(weights_mb, kv_total_mb, ngl, layers, nmoe=nmoe,
+                       experts=experts, buffer_mb=buffer_mb, mmproj_mb=mmproj_mb) <= avail_mb
+
+    # MoE 优先「专家放 CPU」：注意力层全留 GPU 比砍 ngl 快得多
+    if experts and allow_offload:
+        for nmoe_try in range(1, layers + 1):
+            if fits(layers, nmoe_try):
+                return {"ngl": layers, "nmoe": nmoe_try}
+    for ngl_try in range(layers, -1, -1):
+        if fits(ngl_try, 0):
+            return {"ngl": ngl_try, "nmoe": 0}
+    return None
+
+
+def estimate_tps(weights_mb: float, gpu_name: str, ngl: int, layers: int,
+                 nmoe: int) -> tuple[float, str]:
+    """按显存带宽粗估 tok/s；返回 (tps, 来源说明)。"""
+    bw = 320.0 if "5060" in (gpu_name or "") else 300.0
+    eff = 0.85 if (ngl >= layers and not nmoe) else 0.5
+    tps = round(bw / max(0.1, weights_mb / 1024) * eff, 1)
+    src = "按带宽粗估"
+    if nmoe:
+        tps = round(tps * 0.55, 1)
+        src += "（含专家下 CPU）"
+    return tps, src
+
+
+def quant_bpp(quant: str) -> float:
+    qtext = str(quant or "").lower()
+    for pref, v in QUANT_BPP:
+        if pref in qtext:
+            return v
+    return 0.58
+
+
+def params_b(weights_mb: float, quant: str) -> float:
+    """按权重体积与量化 bpp 反推参数量（十亿）。"""
+    if not weights_mb:
+        return 0.0
+    return (weights_mb * 1024 * 1024) / (quant_bpp(quant) * 1e9)
+
+
+def quality_tier(params_billions: float) -> str:
+    if params_billions >= 30:
+        return "高"
+    if params_billions >= 10:
+        return "中高"
+    if params_billions >= 4:
+        return "中"
+    if params_billions > 0:
+        return "低"
+    return "未知"

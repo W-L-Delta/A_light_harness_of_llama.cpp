@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""一键推荐纯计算的单元测试。"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel"))
+from core.recommend import (  # noqa: E402
+    compute_buffer_mb, estimate_tps, gpu_share, kv_cache_mb, need_mb,
+    params_b, pick_offload, quality_tier,
+)
+
+META = {"layers": 32, "heads": 32, "heads_kv": 8, "embd": 4096}
+
+
+class KvCacheTest(unittest.TestCase):
+    def test_q8_q8(self):
+        # 8 KV 头 × (4096/32) 头维 × (1.0625 + 1.0625) = 2176 B/token
+        # 8192 ctx × 32 层 × 2176 / 1 MiB = 544 MiB
+        self.assertAlmostEqual(kv_cache_mb(META, 8192, "q8_0", "q8_0"), 544.0, places=1)
+
+    def test_fallback_without_meta(self):
+        self.assertAlmostEqual(kv_cache_mb({}, 2048, "q8_0", "q8_0"), 0.45 * 2 * 32, places=1)
+
+    def test_buffer_scales_with_ctx(self):
+        self.assertAlmostEqual(compute_buffer_mb(32768), 320.0 + 32 * 6.0, places=1)
+
+
+class OffloadTest(unittest.TestCase):
+    def test_gpu_share(self):
+        self.assertEqual(gpu_share(32, 32), 1.0)
+        self.assertEqual(gpu_share(16, 32), 0.5)
+        self.assertAlmostEqual(gpu_share(32, 32, nmoe=16, experts=32), 0.55, places=3)
+        self.assertAlmostEqual(gpu_share(1, 32), 0.03125, places=5)
+
+    def test_need_is_monotonic(self):
+        base = need_mb(5000, 500, 0, 32, buffer_mb=400)
+        full = need_mb(5000, 500, 32, 32, buffer_mb=400)
+        self.assertLess(base, full)
+
+    def test_pick_full_fit(self):
+        cfg = pick_offload(5000, 500, 32, 0, 99999, 400, 0, True)
+        self.assertEqual(cfg, {"ngl": 32, "nmoe": 0})
+
+    def test_pick_partial(self):
+        # 只够一半左右：权重 5000 + KV 500，预算 3200 → 约 16 层
+        avail = 5000 * 0.5 + 500 * 0.5 + 400
+        cfg = pick_offload(5000, 500, 32, 0, avail, 400, 0, True)
+        self.assertEqual(cfg["nmoe"], 0)
+        self.assertEqual(cfg["ngl"], 16)
+
+    def test_pick_none(self):
+        self.assertIsNone(pick_offload(5000, 500, 32, 0, 100, 400, 0, True))
+
+    def test_moe_prefers_nmoe(self):
+        # 预算刚好够 nmoe=16（share=0.55）+ buffer
+        avail = (5000 + 500) * 0.55 + 400 + 1
+        cfg = pick_offload(5000, 500, 32, 32, avail, 400, 0, True)
+        self.assertEqual(cfg["ngl"], 32)
+        self.assertEqual(cfg["nmoe"], 16)
+
+
+class EstimateTest(unittest.TestCase):
+    def test_tps_full_offload(self):
+        tps, src = estimate_tps(5120, "RTX 4090", 32, 32, 0)
+        self.assertEqual(tps, round(300 / 5 * 0.85, 1))
+        self.assertEqual(src, "按带宽粗估")
+
+    def test_tps_moe_penalty(self):
+        tps, src = estimate_tps(5120, "RTX 4090", 32, 32, 8)
+        self.assertAlmostEqual(tps, round(300 / 5 * 0.5 * 0.55, 1), places=1)
+        self.assertIn("专家下 CPU", src)
+
+    def test_params_and_tier(self):
+        pb = params_b(5000, "Q4_K_M")
+        self.assertAlmostEqual(pb, 5000 * 1024 * 1024 / (0.58 * 1e9), places=2)
+        self.assertEqual(quality_tier(pb), "中")
+        self.assertEqual(quality_tier(35), "高")
+        self.assertEqual(quality_tier(12), "中高")
+        self.assertEqual(quality_tier(5), "中")
+        self.assertEqual(quality_tier(1), "低")
+        self.assertEqual(quality_tier(0), "未知")
+
+
+if __name__ == "__main__":
+    unittest.main()
