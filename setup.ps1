@@ -104,6 +104,14 @@ Step 1 "检查环境"
 $psv = $PSVersionTable.PSVersion
 Ok "PowerShell $psv"
 
+$py = Get-Command pythonw.exe -ErrorAction SilentlyContinue
+if (-not $py) { $py = Get-Command python.exe -ErrorAction SilentlyContinue }
+if ($py) {
+    Ok "Python：$($py.Source)"
+} else {
+    Warn "未找到 Python（面板需要 Python 3.10+）。装好后重新打开本安装脚本；否则界面无法启动。"
+}
+
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { Die "找不到 csc.exe，需要 .NET Framework 4.x（Windows 自带）" }
 Ok "C# 编译器就绪"
@@ -147,7 +155,7 @@ if (Test-Path $serverExe) {
         Say "    使用的版本：$ver（$($pkg.name)）"
         $cudart = $null
         if ($Backend -eq 'cuda') {
-            $cudart = $rel.assets | Where-Object { $_.name -match '^cudart-llama-bin-win-cuda' -and $_.name -match 'x64\.zip$' } |
+            $cudart = $rel.assets | Where-Object { $_.name -match '^cudart-llama-b\d+-bin-win-cuda-[0-9.]+-x64\.zip$' -and $_.name -match 'x64\.zip$' } |
                 Select-Object -First 1
         }
         New-Item -ItemType Directory -Force -Path $binDir | Out-Null

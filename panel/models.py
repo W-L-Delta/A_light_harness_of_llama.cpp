@@ -9,8 +9,8 @@ import os
 import re
 from pathlib import Path
 
-from config import (CONF, HEADER_RE, KV_RE, PANEL_DIR, ROOT, cfg_get,
-                    parse_conf, resolve_path)
+from config import (CONF, CONF_LOCK, HEADER_RE, KV_RE, PANEL_DIR, ROOT, cfg_get,
+                    parse_conf, resolve_path, write_conf_bytes)
 from trust import trust_policy
 
 DATA_DIR = Path(os.environ.get("LLAMA_PANEL_DATA", str(PANEL_DIR / "data")))
@@ -110,6 +110,11 @@ def mmproj_matches(model_file: str, mmproj_file: str) -> bool:
 
 def conf_delete(section_keys: dict, drop_sections=()) -> None:
     """删掉配置里的若干键 / 整段。"""
+    with CONF_LOCK:
+        _conf_delete_locked(section_keys, drop_sections)
+
+
+def _conf_delete_locked(section_keys: dict, drop_sections=()) -> None:
     raw = CONF.read_bytes()
     bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
@@ -135,7 +140,7 @@ def conf_delete(section_keys: dict, drop_sections=()) -> None:
     body = newline.join(out)
     if not body.endswith(newline):
         body += newline
-    CONF.write_bytes((b"\xef\xbb\xbf" if bom else b"") + body.encode("utf-8"))
+    write_conf_bytes((b"\xef\xbb\xbf" if bom else b"") + body.encode("utf-8"))
 
 
 def all_roles(values: dict) -> dict:

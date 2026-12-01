@@ -120,7 +120,10 @@ Windows 上是原生窗口（WinForms + WebView2）；**Linux 上换成 GTK3 + W
 powershell -ExecutionPolicy Bypass -File setup.ps1
 ```
 
-它会检查环境（PowerShell / C# 编译器 / WebView2 / 显卡）→ 下载 llama.cpp 二进制
+> 前置：Windows 10/11 + **Python 3.10+**（装到 PATH；面板是 Python 写的，`setup.ps1` 会检查）。
+> 没有 Python 时安装脚本会明确提示，但界面无法启动。
+
+它会检查环境（PowerShell / Python / C# 编译器 / WebView2 / 显卡）→ 下载 llama.cpp 二进制
 （GitHub 失败自动换镜像）→ 下载 WebView2 托管库 → 编译 `llama-chat.exe` → 生成配置 → 自检。
 
 常用参数：
