@@ -1,0 +1,99 @@
+// trust.js —— 控制台模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  // ---------------- 信任等级 ----------------
+  const TRUST_META = {
+    conservative: { label: "保守", ask: "always", steps: 3, desc: "每次写 / 删 / 执行都确认（读取不弹）" },
+    standard: { label: "标准", ask: "kind", steps: 8, desc: "写 / 删 / 执行每类第一次问（读取不弹）" },
+    lenient: { label: "宽松", ask: "risk", steps: 15, desc: "只有执行命令 / 删除 / 工作区外写才问" },
+    custom: { label: "自定义", ask: "kind", steps: 8, desc: "自己定询问策略和步数" },
+  };
+  const TRUST_ASK_TEXT = { always: "每次都问", kind: "同类问一次", risk: "只问高危", never: "从不询问" };
+  const TRUST_RANK = { conservative: 0, standard: 1, lenient: 2, custom: 1 };
+  const trustSuggestCache = {};
+
+  function trustCard() {
+    const ms = (state.data && state.data.models) || {};
+    return ms[state.selected] || {};
+  }
+
+  function renderTrust() {
+    const m = trustCard();
+    const level = m.trust || "standard";
+    $("#trustWho").textContent = m.label ? "当前卡片：" + m.label : "—";
+    document.querySelectorAll("#trustPills button").forEach((b) => {
+      b.classList.toggle("on", b.dataset.trust === level);
+    });
+    const ask = m.trust_ask || (TRUST_META[level] || {}).ask || "kind";
+    const steps = m.trust_steps || (TRUST_META[level] || {}).steps || 8;
+    $("#trustLine").innerHTML = "询问：<b>" + esc(TRUST_ASK_TEXT[ask] || ask)
+      + "</b> · 最多 <b>" + steps + "</b> 步"
+      + (level === "custom" ? "" : "（" + esc((TRUST_META[level] || {}).desc || "") + "）");
+    $("#trustCustom").style.display = level === "custom" ? "flex" : "none";
+    if (level === "custom") {
+      $("#trustAsk").value = ask;
+      $("#trustSteps").value = steps;
+    }
+    renderTrustAuto(m.role, m);
+  }
+
+  async function renderTrustAuto(role, m) {
+    if (!role) return;
+    let j = trustSuggestCache[role];
+    if (!j) {
+      try {
+        const r = await fetch("/api/trust/suggest?model=" + encodeURIComponent(role), { cache: "no-store" });
+        j = await r.json();
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        trustSuggestCache[role] = j;
+      } catch (e) {
+        $("#trustAuto").textContent = "";
+        return;
+      }
+    }
+    const reasons = (j.reasons || []).join(" · ");
+    const manual = m && m.trust_explicit && m.trust !== j.level;
+    $("#trustAuto").innerHTML = "自动判定：<b>" + esc(j.label || j.level) + "</b>（" + esc(reasons) + "）"
+      + (manual ? " · 当前为手动选择" : "")
+      + (j.lenient_ok ? "<br>这个模型能力足以用「宽松」——但宽松等于基本不设防，想清楚再选。" : "");
+  }
+
+  async function setTrust(level, ask, steps) {
+    const m = trustCard();
+    if (!m || !m.exists) { toast("先选一张有模型文件的卡", true); return; }
+    const payload = { model: state.selected, trust: level };
+    if (level === "custom") {
+      payload.ask = ask || $("#trustAsk").value;
+      payload.steps = steps != null ? steps : Number($("#trustSteps").value);
+    }
+    try {
+      await api("/api/trust", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      trustSuggestCache[state.selected] = null;
+      await refresh();
+      toast("信任等级已改：" + ((TRUST_META[level] || {}).label || level));
+    } catch (e) { toast(e.message, true); }
+  }
+
+  document.querySelectorAll("#trustPills button").forEach((b) => {
+    b.addEventListener("click", () => {
+      const level = b.dataset.trust;
+      if (level === "custom") {
+        $("#trustCustom").style.display = "flex";
+        $("#trustAsk").value = trustCard().trust_ask || "kind";
+        $("#trustSteps").value = trustCard().trust_steps || 8;
+        document.querySelectorAll("#trustPills button").forEach((x) => x.classList.toggle("on", x === b));
+        return;
+      }
+      const cur = trustCard().trust || "standard";
+      if (TRUST_RANK[level] > TRUST_RANK[cur]
+        && !confirm("放宽到「" + TRUST_META[level].label + "」：" + TRUST_META[level].desc
+          + "\n\n模型误操作的机会会变大，确定改吗？")) return;
+      setTrust(level);
+    });
+  });
+  $("#trustSave").addEventListener("click", () => {
+    setTrust("custom", $("#trustAsk").value, Number($("#trustSteps").value));
+  });

@@ -1,0 +1,302 @@
+// send.js —— 对话页模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  // ---------------- 发送 ----------------
+  let listingCache = { path: "", at: 0, text: "" };
+  async function dirListing(path) {
+    const now = Date.now();
+    if (listingCache.path === path && now - listingCache.at < 20000) return listingCache.text;
+    const j = await apiGet("/api/fs?path=" + encodeURIComponent(path));
+    const dirs = (j.entries || []).filter((e) => e.dir).map((e) => e.name + "\\");
+    const files = (j.entries || []).filter((e) => !e.dir).map((e) => e.name);
+    const text = [].concat(dirs.slice(0, 40), files.slice(0, 40)).join("\n");
+    listingCache = { path, at: now, text };
+    return text;
+  }
+  async function buildSystem() {
+    const w = ws();
+    const parts = [];
+    // 模型自己的提示词（控制台里配）在前，用户设置里的系统提示词在后，两者叠加
+    const modelPrompt = (cfgPrompt[modelId] || "").trim();
+    if (modelPrompt) parts.push(modelPrompt);
+    if (state.settings.system) parts.push(state.settings.system);
+    if (w.folder) {
+      let extra = "当前工作区目录（也是文件工具的沙箱根）：" + w.folder;
+      if (w.includeListing) {
+        try {
+          const t = await dirListing(w.folder);
+          if (t) extra += "\n目录内容（顶层，最多 80 项）：\n" + t;
+        } catch (e) {}
+      }
+      parts.push(extra);
+    }
+
+    // 有写权限时，提示长文分章 + 已在磁盘的内容不会留在上下文里
+    if (["write", "full"].includes(convPerm())) {
+      parts.push([
+        "写长文（小说、报告等）请分章：先用 write 写第一章，之后用 write 的 append=true 追加后续章节，不要一次写完整篇。",
+        "已写入文件的内容不会保留在对话上下文里；需要引用前面章节时，用 read 读回相关部分。",
+      ].join("\n"));
+    }
+    // 没设工作区文件夹时才回落到控制台默认沙箱根；有文件夹就不该再出现第二套路径
+    if (!w.folder) {
+      const sandbox = (toolCfg.workspace || "").trim();
+      if (sandbox) {
+        let s = "文件工具的沙箱根目录：" + sandbox + "（未设置工作区文件夹，使用控制台的默认值）";
+        if (toolCfg.workspace_note) s += "\n注意：" + toolCfg.workspace_note;
+        parts.push(s);
+      }
+    }
+    return parts.join("\n\n");
+  }
+
+  // ---------------- 旧历史自动摘要 ----------------
+  function countTurns(msgs) {
+    return msgs.filter((m) => m.role === "user").length;
+  }
+
+  // 返回要保留的起点下标（从这个下标往后的消息原样发送）
+  function splitIndex(msgs, keepTurns) {
+    let seen = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user") {
+        seen++;
+        if (seen > keepTurns) return i + 1;
+      }
+    }
+    return 0;
+  }
+
+  async function summarizeHistory(convRef, upto) {
+    const older = convRef.messages.slice(0, upto).filter((m) => m.role === "user" || m.role === "assistant");
+    if (!older.length) return "";
+    const lines = older.map((m) => (m.role === "user" ? "用户：" : "助手：") + (m.content || "").slice(0, 1200));
+    const payload = {
+      model: modelId,
+      messages: [
+        { role: "system", content: "你是一个对话压缩器。把下面的对话压缩成要点，要求：保留事实、数字、结论、用户的偏好和明确要求；保留未完成的任务；删掉寒暄和重复。用中文，条目式，不超过 200 字。" },
+        { role: "user", content: lines.join("\n\n") },
+      ],
+      max_tokens: 900,      // 要留够空间：思考模式会先吃掉几百 token
+      temperature: 0.3,
+      stream: false,
+    };
+    const r = await fetch(currentBase() + "/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    return ((j.choices || [])[0] || {}).message?.content?.trim() || "";
+  }
+
+  function ctxRatio(convRef) {
+    const used = convRef.ctxUsed || estimateTokens(convRef);
+    if (!ctxLimit) return 0;
+    return used / ctxLimit;
+  }
+
+  async function summarizeNow() {
+    const convRef = conv();
+    if (busy) { toast("等这轮回答结束再摘要"); return; }
+    const keep = Math.max(1, Number(chatCfg.sum_keep) || 4);
+    const cut = splitIndex(convRef.messages, keep);
+    if (!cut) { toast("没有可摘要的旧内容（保留最近 " + keep + " 轮）"); return; }
+    const btn = $("btnSum");
+    btn.classList.add("busy");
+    btn.textContent = "摘要中…";
+    try {
+      const sum = await summarizeHistory(convRef, cut);
+      if (!sum) { toast("摘要结果为空，稍后再试"); return; }
+      convRef.summary = sum;
+      convRef.summaryUpTo = cut;
+      save();
+      await flush(true);
+      refreshCtx();
+      toast("已压缩前 " + cut + " 条消息（" + sum.length + " 字）");
+    } catch (e) {
+      toast("摘要失败：" + e.message);
+    } finally {
+      btn.classList.remove("busy");
+      btn.textContent = "摘要";
+    }
+  }
+
+  async function maybeSummarize(convRef) {
+    if (chatCfg.summarize === false) return "";
+    const keep = Math.max(1, Number(chatCfg.sum_keep) || 4);
+    const need = Number(chatCfg.sum_threshold) || 0.5;
+    if (ctxRatio(convRef) < need) return convRef.summary || "";
+    const cut = splitIndex(convRef.messages, keep);
+    if (!cut) return convRef.summary || "";
+    // 已经摘要过这段就复用
+    if (convRef.summary && convRef.summaryUpTo === cut) return convRef.summary;
+    try {
+      const sum = await summarizeHistory(convRef, cut);
+      if (sum) {
+        convRef.summary = sum;
+        convRef.summaryUpTo = cut;
+        save();
+        try { await flush(true); } catch (e) {}   // 摘要立即落盘，不等 500ms 防抖
+      }
+      return sum || convRef.summary || "";
+    } catch (e) {
+      return convRef.summary || "";
+    }
+  }
+
+  function autoTitle(c, text) {
+    if (c.title === "新会话") {
+      c.title = text.replace(/\s+/g, " ").slice(0, 24) || "新会话";
+      renderConvs(); renderHeader();
+    }
+  }
+  function setBusy(on) {
+    busy = on;
+    $("btnSend").disabled = on; $("btnStop").disabled = !on; $("input").disabled = on;
+  }
+  function stopStream() { if (ctrl) ctrl.abort(); }
+
+  // ---------------- 图片附件 ----------------
+  let pendingAtts = [];
+
+  let lightboxBound = false;
+  function showImage(url) {
+    const lb = $("lightbox");
+    if (!lb) return;
+    lb.querySelector("img").src = url;
+    lb.classList.add("show");
+    if (!lightboxBound) {
+      lightboxBound = true;
+      lb.addEventListener("click", () => lb.classList.remove("show"));
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") lb.classList.remove("show"); });
+    }
+  }
+
+  // ---------------- 附件（图片 + 文本） ----------------
+
+  function attachLabel(att) {
+    if (att.kind === "image") return att.name + "（图片）";
+    const n = att.text.length;
+    return att.name + "（" + (n > 2048 ? (n / 1024).toFixed(1) + " KB" : n + " 字") + "）";
+  }
+
+  function renderAttach() {
+    const strip = $("attachStrip");
+    strip.innerHTML = "";
+    if (!pendingAtts.length) { strip.style.display = "none"; return; }
+    strip.style.display = "flex";
+    pendingAtts.forEach((att, i) => {
+      const d = document.createElement("div");
+      if (att.kind === "image") {
+        d.className = "thumb";
+        d.innerHTML = '<img><span class="x" title="移除">×</span>';
+        d.querySelector("img").src = att.url;
+        d.querySelector("img").addEventListener("click", () => showImage(att.url));
+      } else {
+        d.className = "chip";
+        d.innerHTML = '<span class="n"></span><span class="x" title="移除">×</span>';
+        d.querySelector(".n").textContent = "📄 " + attachLabel(att);
+      }
+      d.querySelector(".x").addEventListener("click", () => { pendingAtts.splice(i, 1); renderAttach(); });
+      strip.appendChild(d);
+    });
+  }
+
+  function downscale(file) {
+    return new Promise((resolve) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const max = 1280;
+          const scale = Math.min(1, max / Math.max(img.width, img.height));
+          const c = document.createElement("canvas");
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL("image/jpeg", 0.82));
+        };
+        img.onerror = () => resolve(null);
+        img.src = fr.result;
+      };
+      fr.onerror = () => resolve(null);
+      fr.readAsDataURL(file);
+    });
+  }
+
+  const TEXT_EXT = /\.(txt|md|markdown|json|jsonl|csv|tsv|log|ini|conf|cfg|yaml|yml|toml|xml|html|css|js|ts|jsx|tsx|py|ps1|sh|bat|cmd|c|h|cpp|hpp|java|go|rs|sql|properties)$/i;
+
+  // 调试上报：把粘贴/拖放时浏览器给的数据写到面板日志，便于定位
+  function uiLog(msg) {
+    try {
+      fetch("/api/debug/log", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ msg: String(msg) }),
+      }).catch(() => {});
+    } catch (e) {}
+  }
+
+  // 从 file:// URI 或纯路径里取出本地图片路径
+  function localImagePath(raw) {
+    let t = String(raw || "").trim();
+    if (!t) return "";
+    t = t.split(/\r?\n/)[0].trim();
+    if (t.startsWith("file://")) {
+      try { t = decodeURIComponent(t.slice(7)); } catch (e) { t = t.slice(7); }
+    }
+    if (!t.startsWith("/")) return "";
+    return /\.(png|jpe?g|webp|gif|bmp)$/i.test(t) ? t : "";
+  }
+
+  // 面板代读回来的 data URL 可能很大（上限 12MB），先缩到长边 1600 / JPEG 0.82，
+  // 否则整个会话 JSON 会超过服务端 body 上限、保存直接失败
+  async function shrinkDataUrl(url, maxSide = 1600, quality = 0.82) {
+    try {
+      if (!url || url.length < 200 * 1024) return url;
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      if (scale >= 1 && url.length < 400 * 1024) return url;
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(img.width * scale));
+      cv.height = Math.max(1, Math.round(img.height * scale));
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      const out = cv.toDataURL("image/jpeg", quality);
+      return out.length < url.length ? out : url;
+    } catch (e) { return url; }
+  }
+
+  // 浏览器读不了 file://，交给面板代读成 data URL
+  async function attachFromPath(path) {
+    try {
+      const r = await fetch("/api/fs/attach?path=" + encodeURIComponent(path));
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+      const shrunk = await shrinkDataUrl(j.url);
+      pendingAtts.push({ kind: "image", url: shrunk, name: j.name });
+      renderAttach();
+      toast("已附加图片：" + j.name);
+    } catch (err) {
+      toast("读取图片失败：" + err.message);
+    }
+  }
+
+  async function addFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    for (const f of list) {
+      if ((f.type || "").startsWith("image/")) {
+        const url = await downscale(f);
+        if (url) pendingAtts.push({ kind: "image", url: await shrinkDataUrl(url), name: f.name });
+        continue;
+      }
+      const isText = (f.type || "").startsWith("text/") || TEXT_EXT.test(f.name || "");
+      if (!isText) { toast("暂不支持这种文件：" + f.name); continue; }
+      if (f.size > 400 * 1024) { toast(f.name + " 太大了（上限 400 KB）"); continue; }
+      pendingAtts.push({ kind: "text", name: f.name, text: await f.text() });
+    }
+    renderAttach();
+  }
+
+  function visionOk() { return !!cfgVision[modelId]; }

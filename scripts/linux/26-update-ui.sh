@@ -40,8 +40,13 @@ mkdir -p "$BAK"
 for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
-           web/assets/chat.css web/assets/chat-1.js web/assets/chat-2.js \
-           panel/assets/ui.css panel/assets/ui-1.js \
+           web/assets/chat.css \
+           web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render.js \
+           web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools.js \
+           web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/skins.js \
+           panel/assets/ui.css \
+           panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
+           panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   if [ -f "$DEST/$rel" ]; then
     mkdir -p "$BAK/$(dirname "$rel")"
@@ -61,8 +66,13 @@ copy_one() {
 for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
-           web/assets/chat.css web/assets/chat-1.js web/assets/chat-2.js \
-           panel/assets/ui.css panel/assets/ui-1.js \
+           web/assets/chat.css \
+           web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render.js \
+           web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools.js \
+           web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/skins.js \
+           panel/assets/ui.css \
+           panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
+           panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   copy_one "$rel"
 done
