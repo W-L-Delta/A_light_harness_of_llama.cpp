@@ -4,20 +4,33 @@
 
 Windows 上是原生窗口（WinForms + WebView2）；**Linux 上默认走浏览器入口**（`open-panel.sh` 打开 `127.0.0.1:8090/chat`），仓库里另带一个**可选的 GTK3 + WebKit2 外壳**（`shell/llama_chat.py`，需要自己装 GTK/WebKit 依赖，不属于 setup 默认流程）。对话、控制台、工具审批、信任等级都是同一套面板和前端。Linux 版在 `linux` 分支，安装方式与 Windows 不同（`install-linux.sh` / `setup-linux.sh` + systemd 用户服务），详见下方「[Linux](#linuxlinux-分支)」一节。全部跑在本机，不需要账号，不连云端。
 
-> 当前版本 **v0.2.2** · 面向**所有用 llama.cpp 本地跑 LLM 的用户**：单卡小显存、多卡大显存、MoE 都适用。
-> 注意：`linux` 分支源码在 v0.2.2 之后还有修复；仓库里 `dist/` 的发布包仍是 v0.2.2，**发版时会重新打包**，想拿最新代码请按本文用源码安装。
+> 当前版本 **v0.2.3** · 面向**所有用 llama.cpp 本地跑 LLM 的用户**：单卡小显存、多卡大显存、MoE 都适用。
+> v0.2.3：工作区改成「总工作区 → 工作区 → 会话」三级；模型卡 / 用户头像；单轮回答 token 信息；设置 / 控制台浮出 / 皮肤；单元测试 + API 冒烟。
 > 模型怎么摆、上下文开多大、参数怎么调，都在控制台里能改、能测、能存；**每张模型卡一套参数**，切模型不用重调。
 > 出厂默认值按 8 GB 单卡调过，其它配置点一次「一键推荐」即可按实际显存重算。
 
 ![对话界面](docs/img/chat.png)
 
-控制台（模型卡 / 参数 / 一键推荐 / 信任等级 / 服务状态）：
+控制台（上：模型卡 / 参数 / 一键推荐 / 信任等级 / 服务状态 / 测速；下：历史 / 显示名 / 头像 / 提示词 / 采样 / 日志）：
 
-![控制台](docs/img/console.png)
+![控制台·上](docs/img/console-1.png)
+![控制台·下](docs/img/console-2.png)
 
-设置（工作区、系统提示词、默认工具权限、皮肤）：
+设置（资料 / 总工作区 / 系统提示词 / 默认工具权限 / 皮肤）：
 
 ![设置](docs/img/settings.png)
+
+控制台浮出（外壳里的独立窗口，可拖到副屏）：
+
+![控制台浮出](docs/img/console-float.png)
+
+皮肤（默认 / Qwen / DeepSeek）：
+
+<p align="center">
+  <img src="docs/img/skin-default.png" width="32%" alt="默认皮肤">
+  <img src="docs/img/skin-qwen.png" width="32%" alt="Qwen 皮肤">
+  <img src="docs/img/skin-deepseek.png" width="32%" alt="DeepSeek 皮肤">
+</p>
 
 ## 3 秒看懂
 
@@ -32,7 +45,8 @@ Windows 上是原生窗口（WinForms + WebView2）；**Linux 上默认走浏览
 
 ### 对话
 
-- 左侧工作区 / 会话管理：新建、改名、删除；工作区绑定一个文件夹，作为工具沙箱根
+- 左侧「总工作区 → 工作区 → 会话」三级：总工作区在设置里选，工作区是根下一级目录，会话属于工作区；首次使用强制选根，新建工作区自动建目录，会话可复制 / 移动到其他工作区
+- 工作区 / 会话都能改名、删除；旧路径工作区可随时迁入当前总工作区
 - 流式输出、思考过程折叠；Markdown、代码高亮、KaTeX 公式
 - **每条回答底部有操作条**：复制 / 重新生成 / 删除本轮 / tokens / tok/s / 完成时间
 - **代码块右上角「复制」**：复制的是代码原文，不带宽高和 markdown 标记
