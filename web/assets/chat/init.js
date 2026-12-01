@@ -6,6 +6,7 @@
     state = await loadState();
     // 用上次持久化的信任签名做基线：没变就不要清「已批准」记录
     trustSig = (state.settings && state.settings.trustSig) || "";
+    await ensureRootAndMigrate();
     await loadPanelDefaults();
     await loadTools();
     syncSkinCfg();          // 启动时把外观设置交给皮肤引擎

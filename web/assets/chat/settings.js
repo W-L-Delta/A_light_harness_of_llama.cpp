@@ -89,7 +89,6 @@
       ? "历史摘要：已关闭（在控制台开启）"
       : "历史摘要：占用超过 " + Math.round((chatCfg.sum_threshold || 0.5) * 100) +
         "% 时压缩旧对话，保留最近 " + (chatCfg.sum_keep || 4) + " 轮（在控制台调整）";
-    $("sWsName").value = w.name;
-    $("sWsFolder").value = w.folder || "";
+    $("sRootFolder").value = rootWorkspace();
     $("sWsListing").checked = !!w.includeListing;
   }

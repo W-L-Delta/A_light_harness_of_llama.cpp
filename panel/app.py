@@ -282,6 +282,34 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # --------------------------------------------------------------------------
 LOG_FILE = PANEL_DIR / "panel.log"
 
+def fs_mkdir(path_value: str) -> dict:
+    raw = str(path_value or "").strip()
+    if not raw:
+        raise ValueError("缺少路径")
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        raise ValueError("需要绝对路径")
+    p.mkdir(parents=True, exist_ok=True)
+    return {"ok": True, "path": str(p.resolve())}
+
+
+def fs_move(src_value: str, dst_value: str) -> dict:
+    src = Path(str(src_value or "").strip()).expanduser()
+    dst = Path(str(dst_value or "").strip()).expanduser()
+    if not src.is_absolute() or not dst.is_absolute():
+        raise ValueError("源和目标都必须是绝对路径")
+    if not src.is_dir():
+        raise ValueError(f"源目录不存在：{src}")
+    if dst.exists():
+        raise ValueError(f"目标已存在：{dst}")
+    rs, rd = src.resolve(), dst.resolve()
+    if rs == rd or rs in rd.parents:
+        raise ValueError("不能把目录移动到它自己或它的子目录里")
+    rd.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(rs), str(rd))
+    return {"ok": True, "from": str(rs), "to": str(rd)}
+
+
 def log(msg: str) -> None:
     """控制台（可能是 pythonw 的 None）与日志文件双写。"""
     try:

@@ -507,7 +507,23 @@ def post_model_avatar(h, path, payload, A):
     A.log(f"model avatar saved for {role}")
     return h._json({"ok": True, "avatar": data.get(role, "")})
 
+def post_fs_mkdir(h, path, payload, A):
+    try:
+        return h._json(A.fs_mkdir(str(payload.get("path") or "")))
+    except (ValueError, OSError) as exc:
+        return h._error(str(exc), 400)
+
+
+def post_fs_move(h, path, payload, A):
+    try:
+        return h._json(A.fs_move(str(payload.get("src") or ""), str(payload.get("dst") or "")))
+    except (ValueError, OSError) as exc:
+        return h._error(str(exc), 400)
+
+
 ROUTES = {
+    "/api/fs/mkdir": post_fs_mkdir,
+    "/api/fs/move": post_fs_move,
     "/api/open-app": post_0_open_app,
     "/api/sessions": post_1_sessions,
     "/api/reveal": post_2_reveal,
