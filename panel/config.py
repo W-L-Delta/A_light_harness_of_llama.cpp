@@ -41,8 +41,14 @@ def parse_conf(path: Path | None = None) -> dict:
     values: dict[str, dict[str, str]] = {}
     if not path.exists():
         return values
+    try:
+        raw = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        # 文件存在但读不了（权限/是目录/被锁）时返回空配置，
+        # 由调用方区分「不存在」与「存在但损坏」，不要把接口打成 500
+        return values
     section = "global"
-    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+    for line in raw.splitlines():
         text = line.strip()
         if not text or text[0] in "#;":
             continue

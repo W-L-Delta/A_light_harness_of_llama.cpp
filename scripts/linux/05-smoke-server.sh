@@ -27,7 +27,8 @@ fi
 
 say "清理旧进程"
 if [ -f "$PIDF" ]; then kill "$(cat "$PIDF")" 2>/dev/null && echo "  已停止旧进程"; fi
-pkill -f 'llama-b12681/llama-server' 2>/dev/null
+# 只按本次实际使用的 BIN 匹配，避免误杀其它目录（例如 setup-linux.sh 装的）实例
+pkill -f "$BIN/llama-server" 2>/dev/null
 sleep 1
 
 say "启动 llama-server（约 10-20 秒加载）"
@@ -72,6 +73,6 @@ nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/nul
 say "完成"
 cat <<EOT
   服务地址: http://127.0.0.1:$PORT
-  停止服务: kill \$(cat ~/llama-server.pid)
-  看日志  : tail -f ~/llama-server.log
+  停止服务: kill \$(cat "$PIDF")
+  看日志  : tail -f "$LOG"
 EOT

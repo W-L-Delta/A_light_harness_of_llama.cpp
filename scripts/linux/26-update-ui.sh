@@ -3,23 +3,29 @@
 #  26-update-ui.sh —— 把 Windows 仓库里的最新代码同步到 Linux 安装目录
 #
 #  做什么：
-#    1. 备份 ~/llama-ui 里将被覆盖的文件
+#    1. 备份 ~/llama-ui 里将被覆盖的文件（含 llama.conf.ini）
 #    2. 从 <Windows 仓库>/llama-local 复制 panel/ web/ shell/ scripts/
-#    3. 给 llama.conf.ini 补 [server] jinja = true（若缺）
-#    4. 重启面板，并让 llama-server 重启一次以加载 --jinja
-#    5. 自检：面板 200 / 服务 200 / argv 里有 --jinja / 引擎池状态
+#    3. 清理已不再被引用的旧前端产物（chat-1.js / chat-2.js / ui-1.js 之类）
+#    4. 给 llama.conf.ini 补 [server] jinja = true（若缺；改前先备份）
+#    5. 重启面板，并让 llama-server 重启一次以加载 --jinja
+#    6. 自检：面板 200 / 服务 200 / argv 里有 --jinja / 引擎池状态
 #
 #  不做什么：不动 panel/data（会话）、不动 llama.conf.ini 的其它值
 #
 #  用法：
 #    bash scripts/linux/26-update-ui.sh
 #    或 bash scripts/linux/run.sh 26-update-ui.sh
+#
+#  可覆盖的变量：SRC_REPO（源仓库）、DEST（安装目录）、
+#                PANEL_PORT（默认 8090）、SERVER_PORT（默认 8080）
 # ============================================================
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SHARE="$(cd "$HERE/../../.." && pwd)"
 SRC_REPO="${SRC_REPO:-$SHARE/llama-local}"   # Windows 仓库；可用 SRC_REPO=... 覆盖
 DEST="${DEST:-$HOME/llama-ui}"               # 安装目录；可用 DEST=... 覆盖
+PANEL_PORT="${PANEL_PORT:-8090}"
+SERVER_PORT="${SERVER_PORT:-8080}"
 TS="$(date +%Y%m%d-%H%M%S)"
 BAK="$DEST/.backup-$TS"
 
@@ -30,14 +36,14 @@ die()  { printf '   XX  %s\n' "$*" >&2; exit 1; }
 
 say "0. 检查源目录"
 [ -d "$SRC_REPO/panel" ] || die "找不到 $SRC_REPO/panel
-   这条脚本假设 Windows 仓库在 D:\\llama-local 且已挂载到 $SHARE/llama-local
-   如果你把仓库放别处，改脚本里的 SRC_REPO"
+   这条脚本默认从 <仓库上层>/llama-local 读代码（$SHARE/llama-local）。
+   如果你把仓库放别处，用 SRC_REPO=/path/to/llama-local 覆盖。"
 ok "源：$SRC_REPO"
 [ -d "$DEST" ] || die "找不到安装目录 $DEST（先跑过 setup / 08-install-ui.sh）"
 ok "目标：$DEST"
 
 say "1. 备份将被覆盖的文件"
-mkdir -p "$BAK"
+mkdir -p "$BAK" || die "创建备份目录失败：$BAK"
 for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
@@ -52,7 +58,7 @@ for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/tru
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   if [ -f "$DEST/$rel" ]; then
     mkdir -p "$BAK/$(dirname "$rel")"
-    cp -a "$DEST/$rel" "$BAK/$rel"
+    cp -a "$DEST/$rel" "$BAK/$rel" || die "备份失败：$DEST/$rel → $BAK/$rel（未继续覆盖）"
   fi
 done
 ok "备份到 $BAK"
@@ -81,10 +87,38 @@ for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/tru
 done
 chmod +x "$DEST/shell/llama_chat.py" "$DEST/scripts/start-llama.sh" 2>/dev/null || true
 
-say "3. 给配置补 [server] jinja = true"
+say "3. 清理已不再引用的旧前端产物"
+# 历史版本在部署目录里留下过 chat-1.js / chat-2.js / ui-1.js 之类的
+# 「模块名+编号」文件；新版已经不再生成它们。删之前先确认 web/ 和 panel/
+# 里没有任何地方再引用该文件名，避免把还挂着的页面删坏。
+cleanup_old_assets() {
+  local dir="$1" pat="$2" f base grep_rc
+  [ -d "$dir" ] || return 0
+  for f in "$dir"/$pat; do
+    [ -f "$f" ] || continue
+    base="$(basename "$f")"
+    grep -rqF --exclude="$base" "$base" "$DEST/web" "$DEST/panel" 2>/dev/null
+    grep_rc=$?
+    if [ "$grep_rc" -eq 0 ]; then
+      warn "仍被引用，保留：$f"
+    elif [ "$grep_rc" -eq 1 ]; then
+      rm -f "$f" && ok "已删除无引用的旧文件：$f"
+    else
+      # grep 本身出错（例如不支持 --exclude）时宁可不删
+      warn "无法确认引用关系（grep rc=$grep_rc），保留：$f"
+    fi
+  done
+}
+cleanup_old_assets "$DEST/web/assets/chat" 'chat-[0-9]*.js'
+cleanup_old_assets "$DEST/panel/assets/ui" 'ui-[0-9]*.js'
+
+say "4. 给配置补 [server] jinja = true"
 CONF="$DEST/scripts/llama.conf.ini"
 if [ -f "$CONF" ]; then
-  python3 - "$CONF" <<'PY'
+  # 改配置前先单独备份一份；以后回滚能看到原文件
+  mkdir -p "$BAK/scripts"
+  cp -a "$CONF" "$BAK/scripts/llama.conf.ini" || die "备份配置失败：$CONF"
+  python3 - "$CONF" <<'PY' || die "修改配置失败（原文件已备份到 $BAK/scripts/llama.conf.ini）"
 import pathlib, re, sys
 p = pathlib.Path(sys.argv[1])
 s = p.read_text(encoding="utf-8-sig")
@@ -102,8 +136,8 @@ else
   warn "没有 $CONF（还没生成配置？）"
 fi
 
-say "4. 重启外壳与面板"
-pkill -f 'llama-ui/shell/llama_chat.py' 2>/dev/null && ok "已关闭旧的 GTK 窗口" || true
+say "5. 重启外壳与面板"
+pkill -f "$DEST/shell/llama_chat.py" 2>/dev/null && ok "已关闭旧的 GTK 窗口" || true
 rm -f "$DEST/shell/shell.lock" 2>/dev/null || true
 
 panel_restarted=0
@@ -131,44 +165,47 @@ elif systemctl --user list-unit-files llama-panel.service 2>/dev/null | grep -q 
   else
     warn "用户级 llama-panel 重启失败，请手动： systemctl --user restart llama-panel"
   fi
-elif pgrep -f 'panel/app\.py' >/dev/null 2>&1; then
+elif pgrep -f "$DEST/panel/app\.py" >/dev/null 2>&1; then
   # 没有 systemd 单元：裸进程部署，杀掉重起
-  pkill -f 'panel/app\.py' 2>/dev/null || true
+  pkill -f "$DEST/panel/app\.py" 2>/dev/null || true
   sleep 1
-  ( cd "$DEST" && nohup /usr/bin/python3 panel/app.py --port 8090 >>"$DEST/panel/panel.log" 2>&1 & )
+  ( cd "$DEST" && nohup /usr/bin/python3 panel/app.py --port "$PANEL_PORT" >>"$DEST/panel/panel.log" 2>&1 & )
   ok "没有 systemd 单元，已用裸进程重启面板"
   panel_restarted=1
 else
-  warn "没找到 llama-panel 服务和面板进程，请手动启动： cd $DEST && python3 panel/app.py --port 8090 &"
+  warn "没找到 llama-panel 服务和面板进程，请手动启动： cd $DEST && python3 panel/app.py --port $PANEL_PORT &"
 fi
 for i in $(seq 1 20); do
   sleep 1
-  if curl -sf --max-time 2 "http://127.0.0.1:8090/api/state" >/dev/null 2>&1; then ok "面板已就绪（${i}s）"; break; fi
+  if curl -sf --max-time 2 "http://127.0.0.1:$PANEL_PORT/api/state" >/dev/null 2>&1; then ok "面板已就绪（${i}s）"; break; fi
   [ "$i" = 20 ] && warn "面板 20 秒还没起来，看 journalctl -u llama-panel -n 30"
 done
 
-say "5. 重启 llama-server（让 --jinja 生效）"
+say "6. 重启 llama-server（让 --jinja 生效）"
 if curl -sf --max-time 3 -X POST -H 'Content-Type: application/json' -d '{}' \
-     http://127.0.0.1:8090/api/restart >/dev/null 2>&1; then
+     "http://127.0.0.1:$PANEL_PORT/api/restart" >/dev/null 2>&1; then
   ok "已请求重启"
   for i in $(seq 1 40); do
     sleep 3
-    if curl -sf --max-time 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+    if curl -sf --max-time 3 "http://127.0.0.1:$SERVER_PORT/health" >/dev/null 2>&1; then
       ok "服务已就绪（$((i*3))s）"; break
     fi
-    [ "$i" = 40 ] && warn "120 秒未就绪，看 ~/llama-ui/logs/llama-server.err.log"
+    [ "$i" = 40 ] && warn "120 秒未就绪，看 $DEST/logs/llama-server.err.log"
   done
 else
   warn "调不动 /api/restart（可能面板还没起来），稍后手动重启服务"
 fi
 
-say "6. 自检"
-python3 - <<'PY'
+say "7. 自检"
+PANEL_PORT="$PANEL_PORT" SERVER_PORT="$SERVER_PORT" DEST_DIR="$DEST" python3 - <<'PY'
 import json, os, urllib.request
+panel_port = os.environ.get("PANEL_PORT") or "8090"
+server_port = os.environ.get("SERVER_PORT") or "8080"
+dest = os.environ.get("DEST_DIR") or os.path.expanduser("~/llama-ui")
 def get(url, timeout=10):
     return json.loads(urllib.request.urlopen(url, timeout=timeout).read().decode())
 try:
-    st = get("http://127.0.0.1:8090/api/state")
+    st = get(f"http://127.0.0.1:{panel_port}/api/state")
     print(f"   面板  : ok  槽位={list((st.get('models') or {}).keys())}")
     print(f"   active: {st.get('active')}  running={st.get('running')}")
     w = st.get("web") or {}
@@ -180,8 +217,13 @@ try:
     else:
         print("   代码  : !! 面板还是旧进程（state 里没有 trust 字段）")
         print("           → 重启没成功，请执行： sudo systemctl restart llama-panel")
+    try:
+        h = get(f"http://127.0.0.1:{server_port}/health", timeout=5)
+        print(f"   服务  : ok  status={h.get('status')}（端口 {server_port}）")
+    except Exception as e:
+        print(f"   服务  : !! 端口 {server_port} 不可用：{e}")
     # 工作区检查：Linux 上最常见的坑是 conf 里还留着 Windows 路径，文件工具全落到奇怪的地方
-    t = get("http://127.0.0.1:8090/api/tools")
+    t = get(f"http://127.0.0.1:{panel_port}/api/tools")
     ws = t.get("workspace") or ""
     note = t.get("workspace_note") or ""
     if ws and os.path.isdir(ws):
@@ -190,7 +232,7 @@ try:
         print(f"   工作区: !! 不可用 {ws}")
     if note:
         print(f"           {note}")
-        print("           → 改 ~/llama-ui/scripts/llama.conf.ini 的 [tools] workspace，不用重启面板")
+        print(f"           → 改 {dest}/scripts/llama.conf.ini 的 [tools] workspace，不用重启面板")
 except Exception as e:
     print("   面板 API 读取失败:", e)
 PY
@@ -204,7 +246,8 @@ ps -o args= -C llama-server 2>/dev/null | head -1 | tr ' ' '\n' \
 say "完成"
 cat <<EOT
    下一步：
-     · 重新打开 GTK 窗口（桌面图标或 ~/llama-ui/scripts/launch.sh）
+     · 重新打开界面：浏览器访问 http://127.0.0.1:$PANEL_PORT/chat
+       （装过桌面入口的话，从应用菜单点「llama.cpp 对话与控制台」）
      · 先看自检里的「代码」一行：ok 才说明新面板真的生效了
      · 控制台右列应有「模型信任等级」卡，模型参数表头应有「一键推荐」
      · 对话页顶栏应有「控制台」按钮；设置弹窗里不应再有控制台入口

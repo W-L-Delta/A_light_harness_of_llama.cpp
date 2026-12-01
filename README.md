@@ -2,9 +2,10 @@
 
 因为LM studio体量太大，而llama.cpp的原生前端又不好用。所以我做了这个：一个轻量、开箱即用、又能深度调参的本地对话客户端。
 
-Windows 上是原生窗口（WinForms + WebView2）；**Linux 上换成 GTK3 + WebKit2 外壳**（也可以直接用浏览器打开 `127.0.0.1:8090/chat`），对话、控制台、工具审批、信任等级都是同一套面板和前端。Linux 版在 `linux` 分支，安装方式与 Windows 不同（`setup-linux.sh` + systemd 用户服务），详见下方「[Linux](#linuxlinux-分支)」一节。全部跑在本机，不需要账号，不连云端。
+Windows 上是原生窗口（WinForms + WebView2）；**Linux 上默认走浏览器入口**（`open-panel.sh` 打开 `127.0.0.1:8090/chat`），仓库里另带一个**可选的 GTK3 + WebKit2 外壳**（`shell/llama_chat.py`，需要自己装 GTK/WebKit 依赖，不属于 setup 默认流程）。对话、控制台、工具审批、信任等级都是同一套面板和前端。Linux 版在 `linux` 分支，安装方式与 Windows 不同（`install-linux.sh` / `setup-linux.sh` + systemd 用户服务），详见下方「[Linux](#linuxlinux-分支)」一节。全部跑在本机，不需要账号，不连云端。
 
 > 当前版本 **v0.2.2** · 面向**所有用 llama.cpp 本地跑 LLM 的用户**：单卡小显存、多卡大显存、MoE 都适用。
+> 注意：`linux` 分支源码在 v0.2.2 之后还有修复；仓库里 `dist/` 的发布包仍是 v0.2.2，**发版时会重新打包**，想拿最新代码请按本文用源码安装。
 > 模型怎么摆、上下文开多大、参数怎么调，都在控制台里能改、能测、能存；**每张模型卡一套参数**，切模型不用重调。
 > 出厂默认值按 8 GB 单卡调过，其它配置点一次「一键推荐」即可按实际显存重算。
 
@@ -20,7 +21,7 @@ Windows 上是原生窗口（WinForms + WebView2）；**Linux 上换成 GTK3 + W
 
 ## 3 秒看懂
 
-- **Windows 原生窗口 / Linux GTK 外壳**（WinForms + WebView2 / GTK3 + WebKit2），不是浏览器标签页；对话和控制台在同一个程序里（Linux 也可用浏览器打开同一套页面）
+- **Windows 原生窗口；Linux 默认浏览器入口**（另带可选 GTK 外壳）：Windows 用 WinForms + WebView2；Linux 用浏览器打开 `127.0.0.1:8090/chat`，可选 GTK3 + WebKit2 外壳见 `shell/llama_chat.py`（需手动装依赖，不是安装脚本默认入口）
 - **对话 / 控制台双面板**：顶栏一键切换，可以把控制台**浮出成独立窗口**；用浏览器打开时则是普通网页（点「控制台」开新标签）
 - **每张模型卡一套参数**：GPU 层数、上下文、KV 量化、Flash Attn、视觉、联网、工具上限、并发
 - **一键推荐**：读 GGUF 头 + 当前显存，单卡小显存 / 多卡 / MoE 都按实际预算算；问卷问完给一套建议参数，预览后只写这张卡
@@ -162,16 +163,36 @@ powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
 
 注册每 3 分钟检查一次的计划任务，服务挂了自动拉起，且不会闪控制台窗口。
 
+> 任务动作必须是 `bin\windowless-runner.exe`（GUI 子系统启动器，否则每 3 分钟会闪一次黑框）。
+> `setup.ps1` 会自动编译它（csc 可用时）；如果你是手动安装，先跑一次：
+>
+> ```powershell
+> & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" `
+>     /nologo /target:winexe /out:"$PWD\bin\windowless-runner.exe" `
+>     "$PWD\scripts\windowless-runner.cs"
+> ```
+
 ## Linux（`linux` 分支）
 
-Linux 上没有 WinForms 外壳，这个分支换成 **GTK 外壳 / 浏览器 + systemd 服务**：
+Linux 上没有 WinForms 外壳。安装脚本装的是 **浏览器入口 + systemd 用户服务**；仓库里还带一个可选的 GTK 外壳（不会被安装脚本自动启用）：
 
 | 组件 | Windows | Linux |
 |---|---|---|
-| 对话界面 | 原生窗口 | GTK 外壳里的双面板，或浏览器打开 `127.0.0.1:8090/chat` |
-| 控制台 | 程序内双面板，可浮出 | GTK 外壳内同样是双面板 + 可浮出；浏览器里是新标签 |
+| 对话界面 | 原生窗口 | 浏览器打开 `127.0.0.1:8090/chat`（或用可选 GTK 外壳） |
+| 控制台 | 程序内双面板，可浮出 | 浏览器新标签；GTK 外壳内是双面板 + 可浮出 |
 | 起服务 | `start-llama.ps1` | `start-llama.sh` |
 | 保活 | 计划任务（3 分钟） | systemd `Restart=on-failure`（秒级） |
+
+最省事：一条命令完成 clone + setup（参数会透传，例如 `| bash -s -- --backend vulkan`）：
+
+```bash
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/A_light_harness_of_llama.cpp/linux/scripts/install-linux.sh | bash
+```
+
+> 这条命令会执行远端脚本。想更稳就先下载、看一眼再运行：
+> `curl -fsSL --proto '=https' -o install.sh <上面的 URL> && less install.sh && bash install.sh`
+
+也可以手动 clone 后跑 `setup-linux.sh`：
 
 ```bash
 git clone -b linux --depth 1 https://github.com/W-L-Delta/A_light_harness_of_llama.cpp.git ~/llama-local \
@@ -204,7 +225,8 @@ systemctl --user status llama-server
 ```
 
 Linux 上仍然保留：工具审批、信任等级、皮肤、Markdown / KaTeX、图片粘贴（浏览器能力）。
-没有的是：原生窗口外观（暗色标题栏、窗口尺寸记忆）。
+默认浏览器入口没有原生窗口外观（暗色标题栏、窗口尺寸记忆）；需要窗口可以手动跑可选 GTK 外壳
+（`shell/llama_chat.py`，先装 GTK3 / WebKit2 的 Python 依赖，具体排版以脚本内说明为准）。
 
 ## 配置速查
 
@@ -289,7 +311,7 @@ llama-local/
 │   ├── register-keepalive.ps1
 │   ├── llama.conf.example.ini
 │   └── linux/           Linux 历史/开发排障脚本（普通用户不用）
-├── shell/               Linux GTK 外壳（双面板 + 浮出）
+├── shell/               Linux 可选 GTK 外壳（双面板 + 浮出，需自行装依赖）
 ├── docs/                架构、配置说明、截图
 ├── bin/                 llama.cpp 二进制（自行下载）
 └── models/              GGUF 模型（自行放置）
@@ -298,6 +320,9 @@ llama-local/
 ## 测试
 
 ```bash
+# Linux / macOS 上通常只有 python3
+python3 -m unittest discover -s tests -v
+# Windows 上一般用 python
 python -m unittest discover -s tests -v
 ```
 
@@ -312,6 +337,7 @@ python -m unittest discover -s tests -v
 - 联网搜索依赖 Bing / 360 的公开页面，会间歇性返回无关结果（已做相关性校验和换词重试）
 - 渲染网页依赖本机 Edge / chromium；没装也能用，只是 JS 重的页面抓不到正文
 - Windows 外壳依赖 WebView2 运行时（Win10/11 一般自带，setup 会检查）
+- Linux 默认是浏览器入口，没有原生窗口；可选 GTK 外壳需要自己装 GTK3 / WebKit2 依赖（安装脚本不处理）
 
 ## 关于本仓库
 

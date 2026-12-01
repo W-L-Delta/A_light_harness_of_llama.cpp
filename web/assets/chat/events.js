@@ -119,7 +119,7 @@
 
   $("input").addEventListener("keydown", (e) => {
     const t = e.target;
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return;   // 输入法组合中（回车用于选词）
     // Ctrl/Cmd+Enter 发送
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
       e.preventDefault();
@@ -185,25 +185,23 @@
     if (!files.length && cd.files && cd.files.length) {
       files = Array.from(cd.files).filter((f) => (f.type || "").startsWith("image/"));
     }
-    // 有些平台只给 file:// 路径（在文件管理器里复制文件就属于这种）
+    // 有些平台只给 file:// 路径（在文件管理器里复制文件就属于这种）；
+    // Windows 资源管理器给的是 C:\... 或 file:///C:/...，同样交给面板代读
     if (!files.length) {
       const raw = (cd.getData && (cd.getData("text/uri-list") || cd.getData("text/plain"))) || "";
-      let path = localImagePath(raw);
-      // 粘贴的是一整段话里夹着图片路径（很常见：先写问题，再粘路径）
-      if (!path) {
-        const m = /((?:\/[\w\u4e00-\u9fff .()\-]+)+\.(?:png|jpe?g|webp|gif|bmp))/i.exec(raw);
-        if (m) {
-          path = m[1];
-          const rest = raw.replace(m[1], "").trim();
-          e.preventDefault();
-          if (rest) insertAtCursor(rest);
-          await attachFromPath(path);
-          return;
-        }
-      }
+      const path = localImagePath(raw);
       if (path) {
         e.preventDefault();
         await attachFromPath(path);
+        return;
+      }
+      // 粘贴的是一整段话里夹着图片路径（很常见：先写问题，再粘路径）
+      const hit = findImagePathInText(raw);
+      if (hit) {
+        e.preventDefault();
+        const rest = raw.replace(hit.rawText, "").trim();
+        if (rest) insertAtCursor(rest);
+        await attachFromPath(hit.path);
         return;
       }
     }
@@ -253,6 +251,10 @@
     if (c) { c.draft = $("input").value; save(); }
   });
   $("model").addEventListener("change", async (e) => {
+    if (busy) {                             // 流式输出期间不允许切模型（下拉框同时也被禁用）
+      e.target.value = conv().model || modelId;
+      return;
+    }
     const next = e.target.value;
     const prev = conv().model || modelId;
     const ok = await handleModelChange(next);
@@ -261,6 +263,7 @@
 
   // 切换模型后的统一处理：可载入性检查 → 询问「单纯切换 / AI 间对话」→ 生效
   async function handleModelChange(next) {
+    if (busy) return false;              // 输出中改 modelId 会让这一轮后续请求串模型
     const c = conv();
     const inst = (poolCfg.instances || {})[roleOfAlias(next)] || null;
     const resident = !!(inst && inst.running);
@@ -332,28 +335,39 @@
     await send();
   }
 
+  // 新建工作区：连点只允许一个在飞（会 await 弹窗 + 创建目录，不锁会叠弹窗/并发建目录）
+  let wsNewBusy = false;
   $("wsNew").addEventListener("click", async () => {
-    const root = rootWorkspace();
-    if (!root) { await ensureRootAndMigrate(); }
-    const box = await dialog({
-      title: "新建工作区",
-      body: fieldHTML({ id: "nwName", label: "名称", value: "工作区 " + (state.workspaces.length + 1) }) +
-            '<div class="hintx">会在总工作区下创建同名子目录。</div>',
-      ok: "创建",
-      onOpen(b, close) {
-        b.querySelector("[data-yes]").onclick = () => {
-          const name = b.querySelector("#nwName").value.trim() || "工作区";
-          close({ name });
-        };
-      },
-    });
-    if (!box) return;
+    if (wsNewBusy) return;
+    wsNewBusy = true;
+    const newBtn = $("wsNew");
+    if (newBtn) newBtn.disabled = true;
     try {
-      await createWorkspace(box.name);
-    } catch (e) {
-      toast("创建工作区失败：" + e.message);
+      const root = rootWorkspace();
+      if (!root) { await ensureRootAndMigrate(); }
+      const box = await dialog({
+        title: "新建工作区",
+        body: fieldHTML({ id: "nwName", label: "名称", value: "工作区 " + (state.workspaces.length + 1) }) +
+              '<div class="hintx">会在总工作区下创建同名子目录。</div>',
+        ok: "创建",
+        onOpen(b, close) {
+          b.querySelector("[data-yes]").onclick = () => {
+            const name = b.querySelector("#nwName").value.trim() || "工作区";
+            close({ name });
+          };
+        },
+      });
+      if (!box) return;
+      try {
+        await createWorkspace(box.name);
+      } catch (e) {
+        toast("创建工作区失败：" + e.message);
+      }
+      $("input").focus();
+    } finally {
+      wsNewBusy = false;
+      if (newBtn) newBtn.disabled = false;
     }
-    $("input").focus();
   });
 
   $("convNew").addEventListener("click", () => {
@@ -410,8 +424,8 @@
         </div>
       </div>
       <div class="fld"><label>总工作区</label>
-        <div class="rowline"><input id="sRootFolder"><button data-act="pickRoot">浏览…</button></div>
-        <div class="hintx">所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。</div>
+        <div class="rowline"><input id="sRootFolder"><button data-act="pickRoot" type="button">浏览…</button><button id="sMigrateLegacy" type="button" disabled>迁入旧路径</button></div>
+        <div class="hintx">所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。</div>
       </div>
       <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 14px">
         <input type="checkbox" id="sWsListing" style="width:auto"> 把目录清单放进上下文
@@ -440,6 +454,20 @@
   </div>`;
   document.body.appendChild(setMask);
   const setClose = () => { setMask.style.display = "none"; };
+  // Esc 关闭设置弹窗（与 dialog 行为一致）：输入法组合中不关，
+  // 更上层还开着子对话框时也不关（交给子对话框自己的 Esc 处理）
+  function otherDialogOpen() {
+    return Array.from(document.querySelectorAll(".dlg-mask")).some(
+      (m) => m !== setMask && m.style.display !== "none");
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (e.isComposing || e.keyCode === 229) return;   // 输入法取消候选时不关弹窗
+    if (setMask.style.display === "none") return;
+    if (otherDialogOpen()) return;
+    e.preventDefault();
+    setClose();
+  });
   setMask.querySelector("[data-close]").onclick = setClose;
   setMask.addEventListener("mousedown", (e) => { if (e.target === setMask) setClose(); });
   setMask.querySelector('[data-act="pickRoot"]').onclick = async () => {
@@ -487,29 +515,78 @@
     syncSkinCfg();
   };
 
+  // 旧路径工作区迁入入口：复用 migrateDialog，正常保存流程不受影响
+  let migrateLegacyBusy = false;
+  $("sMigrateLegacy").onclick = async () => {
+    if (migrateLegacyBusy) return;
+    const current = rootWorkspace();
+    const typed = ($("sRootFolder").value || "").trim();
+    if (!current) { toast("请先设置总工作区"); return; }
+    if (typed && typed !== current) { toast("总工作区改过了，请先保存再迁入旧工作区"); return; }
+    migrateLegacyBusy = true;
+    const btn = $("sMigrateLegacy");
+    if (btn) btn.disabled = true;
+    try {
+      await migrateLegacyEntry(current);
+    } finally {
+      migrateLegacyBusy = false;
+      if (typeof refreshMigrateLegacyBtn === "function") refreshMigrateLegacyBtn();
+      else if (btn) btn.disabled = false;
+    }
+  };
+
+  // 保存设置：连点保护 + 先校验后赋值（校验失败时不动任何内存字段）
+  let sSaving = false;
   $("sSave").onclick = async () => {
-    const s = state.settings;
+    if (sSaving) return;
     const root = ($("sRootFolder").value || "").trim();
     if (!root) { toast("请先选择总工作区"); return; }
-    s.system = $("sSystem").value;
-    s.userName = ($("sUserName").value || "").trim();
-    s.userAvatar = userAvatarDraft || "";
-    s.showSpaces = $("sShowSpaces").checked;
-    s.skin = $("sSkin").value || "auto";
-    s.accent = accentCustom ? ($("sAccent").value || "") : "";
+    if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(root)) { toast("总工作区需要绝对路径"); return; }
+    if (isFilesystemRoot(root)) { toast("总工作区不能是盘符根/文件系统根，请选一个子目录"); return; }
 
-    const w = ws();
-    w.includeListing = $("sWsListing").checked;
-    if (root !== rootWorkspace()) {
-      try {
-        await applyRoot(root);
-      } catch (e) {
-        toast("修改总工作区失败：" + e.message);
-        return;
+    sSaving = true;
+    const saveBtn = $("sSave");
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "保存中…"; }
+    try {
+      // 校验通过后才改内存字段：以前先赋值后校验 root，保存失败时
+      // system/skin 等字段已被改掉，会被下一次任意 save() 顺带写盘。
+      // 先快照表单：applyRoot 内部会 renderAll/fillSettings，不能让它把用户
+      // 尚未保存的 system/skin/头像等编辑覆盖掉。
+      const draft = {
+        system: $("sSystem").value,
+        userName: ($("sUserName").value || "").trim(),
+        userAvatar: userAvatarDraft || "",
+        showSpaces: $("sShowSpaces").checked,
+        skin: $("sSkin").value || "auto",
+        accent: accentCustom ? ($("sAccent").value || "") : "",
+        includeListing: $("sWsListing").checked,
+      };
+      const w = ws();
+      let migration = null;
+      if (root !== rootWorkspace()) {
+        try {
+          migration = await applyRoot(root);
+        } catch (e) {
+          toast("修改总工作区失败：" + e.message);
+          return;
+        }
       }
+      const s = state.settings;
+      s.system = draft.system;
+      s.userName = draft.userName;
+      s.userAvatar = draft.userAvatar;
+      s.showSpaces = draft.showSpaces;
+      s.skin = draft.skin;
+      s.accent = draft.accent;
+      w.includeListing = draft.includeListing;
+
+      save(); syncSkinCfg(); renderAll(); connect(); setClose();
+      // 迁移失败/目录缺失的提示放在最后，不能被「设置已保存」覆盖
+      toast(migrationSummary(migration, "设置已保存") || "设置已保存");
+    } finally {
+      sSaving = false;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "保存"; }
     }
-    save(); syncSkinCfg(); renderAll(); connect(); setClose();
-    toast("设置已保存");
   };
   $("sReset").onclick = () => {
     const keepRoot = state.settings.rootWorkspace || "";

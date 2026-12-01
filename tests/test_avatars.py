@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
-"""模型头像存储的单元测试。"""
+"""模型头像/名字/提示词/视觉 sidecar 存储的单元测试（含并发行）。"""
+import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -44,6 +46,86 @@ class AvatarStoreTest(unittest.TestCase):
     def test_unknown_role(self):
         with self.assertRaises(ValueError):
             models.save_avatar("nope", PNG)
+
+    def test_concurrent_avatars_keep_all_roles(self):
+        """8 并发写头像：固定 .tmp 文件名会互相覆盖/写坏 JSON，这里要求全保留。"""
+        roles = [f"c{i}" for i in range(8)]
+        models.parse_conf = lambda: {"model": {"model": "base.gguf",
+                                               **{role: "m.gguf" for role in roles}}}
+        errors = []
+
+        def worker(role):
+            try:
+                models.save_avatar(role, PNG)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=worker, args=(role,)) for role in roles]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
+        data = models.load_avatars()
+        for role in roles:
+            self.assertEqual(data.get(role), PNG, role)
+        # 不能留下任何 *.tmp（唯一临时名 + finally 清理）
+        leftovers = [p.name for p in self.dir.iterdir() if "tmp" in p.name]
+        self.assertEqual(leftovers, [])
+
+
+class SidecarConcurrencyTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="panel-sidecar-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, ignore_errors=True))
+        self._saved = {name: getattr(models, name) for name in
+                       ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE")}
+        self._saved_parse = models.parse_conf
+        for name in self._saved:
+            setattr(models, name, self.dir / f"{name.lower()}.json")
+        self.roles = [f"c{i}" for i in range(8)]
+        models.parse_conf = lambda: {"model": {"model": "base.gguf",
+                                               **{role: "m.gguf" for role in self.roles}}}
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        for name, value in self._saved.items():
+            setattr(models, name, value)
+        models.parse_conf = self._saved_parse
+
+    def test_mixed_sidecar_writes_are_atomic(self):
+        models.save_avatar(self.roles[0], PNG)   # 先建出目录
+        errors = []
+
+        def worker(index):
+            role = self.roles[index]
+            try:
+                if index % 4 == 0:
+                    models.save_name(role, "N" + role)
+                elif index % 4 == 1:
+                    models.save_prompt(role, "P" + role)
+                elif index % 4 == 2:
+                    models.save_vision(role, True)
+                else:
+                    models.save_avatar(role, PNG)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(len(self.roles))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
+        # 每个文件都必须是合法 JSON（并发写坏时这里会 ValueError）
+        for name in self._saved:
+            path = getattr(models, name)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertIsInstance(data, dict, name)
+        self.assertTrue(models.load_prompts())
+        self.assertTrue(models.load_names())
+        self.assertTrue(models.load_vision())
+        self.assertTrue(models.load_avatars())
 
 
 if __name__ == "__main__":
