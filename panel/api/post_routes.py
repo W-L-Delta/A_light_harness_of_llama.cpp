@@ -1,7 +1,7 @@
 """HTTP 路由（由 app.py 的 do_GET/do_POST 自动切分）。"""
 from __future__ import annotations
 
-def post_0_open_app(h, payload, A):
+def post_0_open_app(h, path, payload, A):
     if not A.IS_WIN:
         url = f"http://127.0.0.1:{A.PANEL_PORT}/chat"
         try:
@@ -22,13 +22,13 @@ def post_0_open_app(h, payload, A):
         A.subprocess.Popen([exe], cwd=str(A.APP_EXE.parent), close_fds=True)
     return h._json({"ok": True, "started": not running, "file": exe})
 
-def post_1_sessions(h, payload, A):
+def post_1_sessions(h, path, payload, A):
     if not isinstance(payload, dict) or not isinstance(payload.get("workspaces"), list):
         return h._error("会话数据格式不对：需要 {workspaces: [...]}", 400)
     size = A.save_sessions(payload)
     return h._json({"ok": True, "bytes": size, "file": str(A.SESS_FILE)})
 
-def post_2_reveal(h, payload, A):
+def post_2_reveal(h, path, payload, A):
     raw = str(payload.get("path") or "").strip()
     if not raw:
         return h._error("缺少 path", 400)
@@ -50,10 +50,10 @@ def post_2_reveal(h, payload, A):
     A.log(f"reveal {target}")
     return h._json({"ok": True, "path": str(target)})
 
-def post_3_models_scan(h, payload, A):
+def post_3_models_scan(h, path, payload, A):
     return h._json(A.scan_models(A.parse_conf()))
 
-def post_4_models_remove(h, payload, A):
+def post_4_models_remove(h, path, payload, A):
     key = str(payload.get("key") or "").strip().lower()
     values = A.parse_conf()
     roles = A.all_roles(values)
@@ -73,7 +73,7 @@ def post_4_models_remove(h, payload, A):
     return h._json({"ok": True, "removed": key,
                        "roles": list(A.all_roles(A.parse_conf()).keys())})
 
-def post_5_pool(h, payload, A):
+def post_5_pool(h, path, payload, A):
     values = A.parse_conf()
     old = A.pool_cfg(values)
     old_map = A.pool_port_map(values)      # 旧集合的端口：删角色时要按它停实例
@@ -158,7 +158,7 @@ def post_5_pool(h, payload, A):
         data["message"] = notice
     return h._json(data)
 
-def post_6_pool_instance(h, payload, A):
+def post_6_pool_instance(h, path, payload, A):
     role = str(payload.get("role") or "").strip().lower()
     action = str(payload.get("action") or "start").strip().lower()
     if action not in ("start", "stop"):
@@ -233,7 +233,7 @@ def post_6_pool_instance(h, payload, A):
                        "output": text[-2000:],
                        "instances": A.pool_instance_info(A.parse_conf())})
 
-def post_7_models_new(h, payload, A):
+def post_7_models_new(h, path, payload, A):
     key = str(payload.get("key") or "").strip().lower()
     rel = str(payload.get("file") or "").strip()
     label = str(payload.get("label") or "").strip()[:40]
@@ -300,7 +300,7 @@ def post_7_models_new(h, payload, A):
                        "suggestion": suggestion,
                        "roles": list(A.all_roles(A.parse_conf()).keys())})
 
-def post_8_models_assign(h, payload, A):
+def post_8_models_assign(h, path, payload, A):
     role = str(payload.get("role") or "").strip().lower()
     rel = str(payload.get("rel") or "").strip()
     mm_rel = str(payload.get("mmproj") or "").strip()
@@ -330,7 +330,7 @@ def post_8_models_assign(h, payload, A):
     A.log(f"model assigned: {role} <- {rel}")
     return h._json({"ok": True, "scan": A.scan_models(A.parse_conf())})
 
-def post_9_chat_config(h, payload, A):
+def post_9_chat_config(h, path, payload, A):
     updates = {"chat": {}}
     if "summarize" in payload:
         updates["chat"]["summarize"] = "true" if payload.get("summarize") else "false"
@@ -346,7 +346,7 @@ def post_9_chat_config(h, payload, A):
         A.update_conf(updates)
     return h._json(A.chat_cfg(A.parse_conf()))
 
-def post_10_web_config(h, payload, A):
+def post_10_web_config(h, path, payload, A):
     updates = {"web": {}}
     if "enabled" in payload:
         updates["web"]["enabled"] = "true" if payload.get("enabled") else "false"
@@ -368,7 +368,7 @@ def post_10_web_config(h, payload, A):
     A.local_tools.clear_search_cache()
     return h._json(A.web_cfg(A.parse_conf()))
 
-def post_11_debug_log(h, payload, A):
+def post_11_debug_log(h, path, payload, A):
     msg = str(payload.get("msg") or "")[:2000]
     try:
         dbg = A.DATA_DIR / "ui-debug.log"
@@ -379,7 +379,7 @@ def post_11_debug_log(h, payload, A):
         pass
     return h._json({"ok": True})
 
-def post_12_model_name(h, payload, A):
+def post_12_model_name(h, path, payload, A):
     role = str(payload.get("role") or "").strip().lower()
     try:
         data = A.save_name(role, str(payload.get("name") or ""))
@@ -388,7 +388,7 @@ def post_12_model_name(h, payload, A):
     A.log(f"model display name saved for {role}")
     return h._json({"ok": True, "names": data})
 
-def post_13_model_prompt(h, payload, A):
+def post_13_model_prompt(h, path, payload, A):
     role = str(payload.get("role") or "").strip().lower()
     try:
         data = A.save_prompt(role, str(payload.get("text") or ""))
@@ -397,40 +397,40 @@ def post_13_model_prompt(h, payload, A):
     A.log(f"model prompt saved for {role}")
     return h._json({"ok": True, "prompts": data})
 
-def post_14_tools_config(h, payload, A):
+def post_14_tools_config(h, path, payload, A):
     try:
         return h._json(A.apply_tool_config(payload))
     except ValueError as exc:
         return h._error(str(exc), 400)
 
-def post_15_tools_exec(h, payload, A):
+def post_15_tools_exec(h, path, payload, A):
     try:
         return h._json(A.exec_tool(payload))
     except ValueError as exc:
         return h._error(str(exc), 400)
 
-def post_16_recommend(h, payload, A):
+def post_16_recommend(h, path, payload, A):
     try:
         return h._json(A.recommend_card(payload))
     except ValueError as exc:
         return h._error(str(exc), 400)
 
-def post_17_trust(h, payload, A):
+def post_17_trust(h, path, payload, A):
     try:
         return h._json(A.set_trust(payload))
     except ValueError as exc:
         return h._error(str(exc), 400)
 
-def post_18_recommend_apply(h, payload, A):
+def post_18_recommend_apply(h, path, payload, A):
     try:
         return h._json(A.apply_recommend(payload))
     except ValueError as exc:
         return h._error(str(exc), 400)
 
-def post_19_apply(h, payload, A):
+def post_19_apply(h, path, payload, A):
     return h._apply(payload)
 
-def post_20_restart(h, payload, A):
+def post_20_restart(h, path, payload, A):
     if A.JOB.snapshot()["running"]:
         return h._error("已有操作在进行中", 409)
     values = A.parse_conf()
@@ -455,7 +455,7 @@ def post_20_restart(h, payload, A):
     A.JOB.start("restart", [])
     return h._json({"ok": True, "job": A.JOB.snapshot()}, 202)
 
-def post_21_stop(h, payload, A):
+def post_21_stop(h, path, payload, A):
     values = A.parse_conf()
     pool = A.pool_cfg(values)
     if pool["enabled"]:
@@ -487,13 +487,13 @@ def post_21_stop(h, payload, A):
     except Exception as exc:  # noqa: BLE001
         return h._json({"ok": False, "output": str(exc), "code": 1})
 
-def post_22_test(h, payload, A):
+def post_22_test(h, path, payload, A):
     return h._test(payload)
 
-def post_23_keepalive(h, payload, A):
+def post_23_keepalive(h, path, payload, A):
     return h._keepalive(payload)
 
-def post_24_quit(h, payload, A):
+def post_24_quit(h, path, payload, A):
     h._json({"ok": True})
     A.threading.Timer(0.3, A.shutdown).start()
     return
