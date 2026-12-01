@@ -193,6 +193,17 @@
         </div>
       </div>
 
+      <div class="field">
+        <label><b>头像</b><span class="k">对话里显示</span></label>
+        <div class="ctl avatar-row">
+          <img id="sModelAvatar" class="avatar-preview" alt="">
+          <button class="btn" id="btnAvatarUpload" type="button">上传…</button>
+          <button class="btn" id="btnAvatarReset" type="button">恢复默认</button>
+          <input type="file" id="avatarFile" accept="image/*" hidden>
+          <span class="hint" id="avatarHint">默认按模型家族选图标</span>
+        </div>
+      </div>
+
       <div class="field" style="align-items:flex-start">
         <label><b>模型提示词</b><span class="k">仅对该模型生效</span></label>
         <div class="ctl" style="flex-direction:column;align-items:stretch;gap:6px">

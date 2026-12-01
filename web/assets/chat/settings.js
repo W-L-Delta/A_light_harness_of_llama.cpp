@@ -7,6 +7,8 @@
   let cfgPrompt = {};
   let poolCfg = { enabled: false, models: [], instances: {} };
   let cfgNames = {};      // 模型 id → 控制台里设置的显示名
+  let cfgAvatars = {};    // 模型 id → 自定义头像 data URL
+  let userAvatarDraft = "";
   let modelCatalog = [];  // 所有配置过的模型：[{id, label}]，不区分是否已载入
   let trustSig = "";      // 信任等级签名：变了就清空本会话「已问过」
   let loadedIds = new Set(); // 服务端当前真的载入了哪些
@@ -18,7 +20,7 @@
       if (j && j.server && j.server.base) panelBase = j.server.base;
       // 多模型常驻：base 由 currentBase() 按当前会话的模型现算，这里只刷新实例信息
       poolCfg = (j && j.pool) || { enabled: false, models: [], instances: {} };
-      const map = {}, vis = {}, prompts = {}, names = {};
+      const map = {}, vis = {}, prompts = {}, names = {}, avatars = {};
       Object.keys(j.models || {}).forEach((k) => {
         const m = j.models[k];
         if (!m || !m.alias) return;
@@ -26,14 +28,16 @@
         vis[m.alias] = !!m.vision;
         prompts[m.alias] = m.system_prompt || "";
         if (m.display_name) names[m.alias] = m.display_name;
+        if (m.avatar) avatars[m.alias] = m.avatar;
       });
-      cfgMaxTok = map; cfgVision = vis; cfgPrompt = prompts; cfgNames = names;
+      cfgMaxTok = map; cfgVision = vis; cfgPrompt = prompts; cfgNames = names; cfgAvatars = avatars;
       // 收集所有配置过的模型，供下拉框列全（已载入/未载入）
       const cat = [];
       Object.keys(j.models || {}).forEach((k) => {
         const m = j.models[k];
         if (!m || !m.alias) return;
-        cat.push({ id: m.alias, label: m.label || m.alias, role: k, exists: !!m.exists,
+        cat.push({ id: m.alias, label: m.display_name || m.label || m.alias, role: k, exists: !!m.exists,
+                   family: m.family || "", avatar: m.avatar || "",
                    vision: !!m.vision, web: m.web !== false,
                    tools_level: m.tools_level || "off", parallel: m.parallel || 1,
                    trust: m.trust || "standard", trust_ask: m.trust_ask || "kind",
@@ -73,6 +77,9 @@
     $("sAccent").value = s.accent || currentAccent();
     $("accentHint").textContent = s.accent ? "自定义颜色" : "未自定义";
     $("sSystem").value = s.system;
+    $("sUserName").value = s.userName || "";
+    $("sUserAvatarImg").src = s.userAvatar || "/skins/icons/default.png";
+    userAvatarDraft = s.userAvatar || "";
     const mp = (cfgPrompt[modelId] || "").trim();
     $("modelPromptHint").textContent = mp
       ? "当前模型提示词：" + (mp.length > 60 ? mp.slice(0, 60) + "…" : mp) + "（在控制台改）"

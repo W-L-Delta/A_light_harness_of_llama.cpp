@@ -350,3 +350,6 @@
     background: rgba(240,182,75,.08); border: 1px solid rgba(240,182,75,.28); color: #e8c382;
   }
   .hidden { display: none !important; }
+
+.avatar-preview{width:56px;height:56px;border-radius:50%;object-fit:cover;background:var(--panel2);border:1px solid var(--line);flex:0 0 auto}
+.avatar-row{display:flex;align-items:center;gap:10px}

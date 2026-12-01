@@ -403,6 +403,15 @@
   setMask.innerHTML = `<div class="dlg" style="width:560px">
     <div class="dlg-h">设置<span class="spacer"></span><button class="ghost" data-close="1">关闭</button></div>
     <div class="dlg-b">
+      <div class="fld"><label>我的名字</label><input id="sUserName" maxlength="20" placeholder="我"></div>
+      <div class="fld"><label>我的头像</label>
+        <div class="rowline">
+          <img id="sUserAvatarImg" class="av-preview" alt="">
+          <button id="btnUserAvatar" type="button">上传…</button>
+          <button id="btnUserAvatarReset" type="button">默认</button>
+          <input type="file" id="userAvatarFile" accept="image/*" hidden>
+        </div>
+      </div>
       <div class="fld"><label>皮肤</label>
         <select id="sSkin">
           <option value="auto">跟随模型（默认）</option>
@@ -460,6 +469,23 @@
     if (fly && fly.open && !fly.contains(e.target)) fly.open = false;
   });
 
+  $("btnUserAvatar").onclick = () => $("userAvatarFile").click();
+  $("userAvatarFile").addEventListener("change", async () => {
+    const f = $("userAvatarFile").files && $("userAvatarFile").files[0];
+    if (!f) return;
+    try {
+      userAvatarDraft = await resizeImageToDataUrl(f, 128);
+      $("sUserAvatarImg").src = userAvatarDraft;
+    } catch (e) {
+      toast("头像读取失败：" + e.message);
+    }
+    $("userAvatarFile").value = "";
+  });
+  $("btnUserAvatarReset").onclick = () => {
+    userAvatarDraft = "";
+    $("sUserAvatarImg").src = "/skins/icons/default.png";
+  };
+
   $("openSettings").addEventListener("click", () => { fillSettings(); setMask.style.display = "flex"; });
 
   // 顶栏「控制台」：外壳内切面板，浏览器里开新标签（当前页不动）
@@ -482,6 +508,8 @@
   $("sSave").onclick = () => {
     const s = state.settings;
     s.system = $("sSystem").value;
+    s.userName = ($("sUserName").value || "").trim();
+    s.userAvatar = userAvatarDraft || "";
     s.showSpaces = $("sShowSpaces").checked;
     s.skin = $("sSkin").value || "auto";
     s.accent = accentCustom ? ($("sAccent").value || "") : "";
@@ -498,6 +526,7 @@
   $("sReset").onclick = () => {
     state.settings = Object.assign({}, DEF_SETTINGS);
     accentCustom = false;
+    userAvatarDraft = "";
     save(); syncSkinCfg(); fillSettings(); connect(); toast("已恢复默认设置");
   };
   $("sDelete").onclick = async () => {

@@ -498,6 +498,15 @@ def post_24_quit(h, path, payload, A):
     A.threading.Timer(0.3, A.shutdown).start()
     return
 
+def post_model_avatar(h, path, payload, A):
+    role = str(payload.get("role") or "").strip().lower()
+    try:
+        data = A.save_avatar(role, str(payload.get("avatar") or ""))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model avatar saved for {role}")
+    return h._json({"ok": True, "avatar": data.get(role, "")})
+
 ROUTES = {
     "/api/open-app": post_0_open_app,
     "/api/sessions": post_1_sessions,
@@ -512,6 +521,7 @@ ROUTES = {
     "/api/web/config": post_10_web_config,
     "/api/debug/log": post_11_debug_log,
     "/api/model-name": post_12_model_name,
+    "/api/model-avatar": post_model_avatar,
     "/api/model-prompt": post_13_model_prompt,
     "/api/tools/config": post_14_tools_config,
     "/api/tools/exec": post_15_tools_exec,

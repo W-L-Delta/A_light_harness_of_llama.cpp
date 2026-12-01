@@ -136,6 +136,8 @@
       : "关闭后模型工具列表里不会出现联网工具";
     $("#sModelPrompt").value = m.system_prompt || "";
     $("#sModelName").value = m.display_name || "";
+    const av = $("#sModelAvatar"); if (av) av.src = currentAvatarUrl(m);
+    const ah = $("#avatarHint"); if (ah) ah.textContent = m.avatar ? "自定义头像" : "默认（按模型家族）";
     $("#nameHint").style.color = "";
     $("#nameHint").textContent = m.display_name
       ? ("对话里显示为「" + m.display_name + "」")
@@ -206,6 +208,58 @@
     clearTimeout(nameTimer);
     saveName(true);
   });
+
+  function defaultAvatarFor(m) {
+    const fam = m && (m.family === "qwen" || m.family === "deepseek") ? m.family : "default";
+    return "/skins/icons/" + fam + ".png";
+  }
+  function currentAvatarUrl(m) { return (m && m.avatar) || defaultAvatarFor(m); }
+  function readAvatarFile(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const s = Math.min(img.width, img.height);
+          const c = document.createElement("canvas");
+          c.width = c.height = 128;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 128, 128);
+          resolve(c.toDataURL("image/jpeg", 0.85));
+        };
+        img.onerror = reject;
+        img.src = fr.result;
+      };
+      fr.onerror = reject;
+      fr.readAsDataURL(file);
+    });
+  }
+  async function postAvatar(avatar) {
+    if (!promptModel) return;
+    const r = await fetch("/api/model-avatar", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: promptModel.role, avatar }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    promptModel.avatar = j.avatar || "";
+    $("#sModelAvatar").src = currentAvatarUrl(promptModel);
+    $("#avatarHint").textContent = promptModel.avatar ? "已保存自定义头像" : "已恢复默认（按模型家族）";
+  }
+  $("#btnAvatarUpload").onclick = () => $("#avatarFile").click();
+  $("#avatarFile").addEventListener("change", async () => {
+    const file = $("#avatarFile").files && $("#avatarFile").files[0];
+    if (!file) return;
+    try {
+      await postAvatar(await readAvatarFile(file));
+    } catch (e) {
+      $("#avatarHint").textContent = "上传失败：" + e.message;
+    }
+    $("#avatarFile").value = "";
+  });
+  $("#btnAvatarReset").onclick = async () => {
+    try { await postAvatar(""); } catch (e) { $("#avatarHint").textContent = "重置失败：" + e.message; }
+  };
 
   $("#sModelPrompt").addEventListener("input", () => {
     $("#promptHint").style.color = "var(--amber)";

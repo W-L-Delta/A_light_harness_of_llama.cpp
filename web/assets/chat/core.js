@@ -4,7 +4,7 @@
   const $ = (id) => document.getElementById(id);
   const CACHE_KEY = "llama-chat-cache-v3";
   const DEF_SETTINGS = { base: "http://127.0.0.1:8080",
-                         system: "", temp: 0.7, topp: 0.8, maxtok: 4096, maxtokFor: {}, showSpaces: true, skin: "auto", accent: "", trustSig: "" };
+                         system: "", temp: 0.7, topp: 0.8, maxtok: 4096, maxtokFor: {}, showSpaces: true, skin: "auto", accent: "", trustSig: "", userName: "", userAvatar: "" };
 
   const uid = () => Math.random().toString(36).slice(2, 10);
   let state = null, modelId = "", busy = false, ctrl = null;
@@ -331,3 +331,25 @@ function syncSkinCfg() {
     });
     return box && box.path ? box.path : null;
   }
+
+// 把用户选的图片压成 128×128 JPEG data URL（头像用）
+function resizeImageToDataUrl(file, size) {
+  size = size || 128;
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const s = Math.min(img.width, img.height);
+        const c = document.createElement("canvas");
+        c.width = c.height = size;
+        c.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+        resolve(c.toDataURL("image/jpeg", 0.85));
+      };
+      img.onerror = reject;
+      img.src = fr.result;
+    };
+    fr.onerror = reject;
+    fr.readAsDataURL(file);
+  });
+}
