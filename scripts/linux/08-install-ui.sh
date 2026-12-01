@@ -13,9 +13,11 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SHARE="$(cd "$HERE/../../.." && pwd)"
-PKG="$SHARE/llama.cpp/dist/ui"
-DEST="$HOME/llama-ui"
-LLAMA_BIN="$HOME/llama.cpp/llama-b12681"
+PKG="${PKG:-$SHARE/llama.cpp/dist/ui}"
+DEST="${DEST:-$HOME/llama-ui}"
+LLAMA_ROOT="${LLAMA_CPP_ROOT:-$HOME/llama.cpp}"
+LLAMA_BIN="${LLAMA_BIN:-$(ls -d "$LLAMA_ROOT"/llama-b* 2>/dev/null | sort -V | tail -1)}"
+WIN_ROOT="${WIN_ROOT:-$HOME/WinD}"
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
 
 say "1. 检查 UI 包"
@@ -41,14 +43,14 @@ chmod +x "$DEST"/scripts/*.sh 2>/dev/null
 echo "  完成: $(find "$DEST" -type f | wc -l) 个文件"
 
 say "4. 生成 Linux 配置"
-WIN_MODELS="$HOME/WinD/llama.cpp/models"
+WIN_MODELS="${WIN_MODELS:-$WIN_ROOT/llama.cpp/models}"
 if [ ! -d "$WIN_MODELS" ]; then
   echo "  找不到模型目录 $WIN_MODELS"
   exit 1
 fi
-python3 - "$DEST" "$WIN_MODELS" <<'PY'
+python3 - "$DEST" "$WIN_MODELS" "$WIN_ROOT" <<'PY'
 import pathlib, re, sys
-dest = pathlib.Path(sys.argv[1]); win_models = sys.argv[2]
+dest = pathlib.Path(sys.argv[1]); win_models = sys.argv[2]; win_root = pathlib.Path(sys.argv[3])
 src = dest / "scripts" / "llama.conf.windows.ini"
 out = dest / "scripts" / "llama.conf.ini"
 if not src.exists():
@@ -66,7 +68,7 @@ for line in src.read_text(encoding="utf-8-sig").splitlines():
                 if "工作区" in norm_abs:
                     new = str(pathlib.Path.home() / "llama-work")
                 elif norm_abs.lower().startswith("d:/llama.cpp"):
-                    new = str(pathlib.Path.home() / "WinD" / norm_abs[3:])
+                    new = str(win_root / norm_abs[3:])
                 elif "/models/" in norm_abs.lower():
                     new = win_models + "/" + norm_abs.split("/models/", 1)[1]
                 else:

@@ -12,7 +12,8 @@
 #  不做什么：不动 panel/data（会话）、不动 llama.conf.ini 的其它值
 #
 #  用法：
-#    bash /home/w-l-delta/WinD/llama.cpp/scripts/linux/run.sh 26-update-ui.sh
+#    bash scripts/linux/26-update-ui.sh
+#    或 bash scripts/linux/run.sh 26-update-ui.sh
 # ============================================================
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

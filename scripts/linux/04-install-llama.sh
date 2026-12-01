@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# [历史/开发者脚本] 按作者环境（~/WinD、~/llama-ui、固定模型名）编写；
+# 普通用户请用 scripts/setup-linux.sh 安装，不要直接跑这个。
 # ============================================================
 #  04-install-llama.sh —— 从共享盘安装 llama.cpp（Linux, CUDA）
 #
@@ -13,10 +15,10 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SHARE="$(cd "$HERE/../../.." && pwd)"
-PKG="$SHARE/llama.cpp/dist/linux"
-DEST="$HOME/llama.cpp"
-MAIN="llama-b12681-bin-ubuntu-cuda-13.5-x64.tar.gz"
-CUDART="cudart-llama-b12681-bin-ubuntu-cuda-13.5-x64.tar.gz"
+PKG="${PKG:-$SHARE/llama.cpp/dist/linux}"
+DEST="${DEST:-$HOME/llama.cpp}"
+MAIN="${MAIN:-llama-b12681-bin-ubuntu-cuda-13.5-x64.tar.gz}"
+CUDART="${CUDART:-cudart-llama-b12681-bin-ubuntu-cuda-13.5-x64.tar.gz}"
 
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
 

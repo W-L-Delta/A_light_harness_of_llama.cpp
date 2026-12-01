@@ -21,8 +21,9 @@ if [ "${FORCE:-0}" != "1" ] && systemctl --user is-enabled llama-server >/dev/nu
 fi
 
 set -u
-DEST="$HOME/llama-ui"
-LLAMA_BIN="$HOME/llama.cpp/llama-b12681"
+DEST="${DEST:-$HOME/llama-ui}"
+LLAMA_ROOT="${LLAMA_CPP_ROOT:-$HOME/llama.cpp}"
+LLAMA_BIN="${LLAMA_BIN:-$(ls -d "$LLAMA_ROOT"/llama-b* 2>/dev/null | sort -V | tail -1)}"
 USER_NAME="$(id -un)"
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
 
