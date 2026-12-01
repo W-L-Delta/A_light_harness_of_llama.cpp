@@ -53,21 +53,19 @@
         if (state && state.settings) { state.settings.trustSig = sig; save(); }
       }
       modelCatalog = cat;
+      updateMaxtokInfo();
       updatePermChip();   // 卡信息（信任/上限/联网）到位后重刷一次
       if (j.chat) chatCfg = j.chat;
     } catch (e) {}
   }
-  function ownMaxTok(model) {
-    const m = state.settings.maxtokFor || {};
-    const v = Number(m[model]);
-    return v >= 16 ? v : 0;
-  }
   function maxtokFor(model) {
-    const own = ownMaxTok(model);
-    if (own) return own;
-    const fromCfg = Number(cfgMaxTok[model]);
-    if (fromCfg >= 16) return fromCfg;
-    return state.settings.maxtok;
+    const v = Number(cfgMaxTok[model]);
+    return v >= 16 ? v : 4096;
+  }
+  function updateMaxtokInfo() {
+    const el = $("maxtokInfo");
+    if (!el) return;
+    el.textContent = "单轮回答 token 数上限：" + (modelId ? maxtokFor(modelId) : "—");
   }
 
   function fillSettings() {
@@ -86,15 +84,11 @@
       : "当前模型没有专属提示词（可在控制台「模型提示词」里添加）";
     $("sToolLevel").value = toolCfg.level || "off";
     updateToolHint();
-    $("sMaxtok").value = maxtokFor(modelId);
     $("sShowSpaces").checked = s.showSpaces !== false;
     $("sumHint").textContent = chatCfg.summarize === false
       ? "历史摘要：已关闭（在控制台开启）"
       : "历史摘要：占用超过 " + Math.round((chatCfg.sum_threshold || 0.5) * 100) +
         "% 时压缩旧对话，保留最近 " + (chatCfg.sum_keep || 4) + " 轮（在控制台调整）";
-    $("maxtokLbl").textContent = modelId
-      ? ("max_tokens（" + modelId + (ownMaxTok(modelId) ? "" : "，控制台默认") + "）")
-      : "max_tokens";
     $("sWsName").value = w.name;
     $("sWsFolder").value = w.folder || "";
     $("sWsListing").checked = !!w.includeListing;
