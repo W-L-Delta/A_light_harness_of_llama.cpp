@@ -16,6 +16,7 @@
       name: w.name || "工作区",
       folder: w.folder || "",
       includeListing: !!w.includeListing,
+      legacy: !!w.legacy,
       convs: (Array.isArray(w.convs) ? w.convs : []).map((c) => ({
         id: c.id || uid(), title: c.title || "新会话", createdAt: c.createdAt || Date.now(), perm: c.perm || null,
   autoApprove: Array.isArray(c.autoApprove) ? c.autoApprove : [],
