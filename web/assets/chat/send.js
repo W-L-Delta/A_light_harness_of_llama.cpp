@@ -14,6 +14,7 @@
     return text;
   }
   async function buildSystem() {
+    // 注意：userName / userAvatar 是纯显示字段，绝不能拼进系统提示词或消息里
     const w = ws();
     const parts = [];
     // 模型自己的提示词（控制台里配）在前，用户设置里的系统提示词在后，两者叠加
