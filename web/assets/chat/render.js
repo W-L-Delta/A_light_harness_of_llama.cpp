@@ -50,6 +50,68 @@
     });
     $("convHead").textContent = "会话 · " + ws().name;
   }
+  async function convActions(c) {
+    const action = await dialog({
+      title: "会话操作",
+      body: `<div class="conv-actions">
+        <button class="ghost" data-act="rename">重命名</button>
+        <button class="ghost" data-act="copy">复制到工作区…</button>
+        <button class="ghost" data-act="move">移动到工作区…</button>
+      </div><div class="hintx">「${esc(c.title || "新会话")}」</div>`,
+      ok: "关闭",
+      cancel: "取消",
+      onOpen(b, close) {
+        b.querySelectorAll("[data-act]").forEach((btn) => {
+          btn.onclick = () => close(btn.dataset.act);
+        });
+      },
+    });
+    if (action === "rename") return renameConv(c);
+    if (action === "copy" || action === "move") return convToWorkspace(c, action);
+  }
+
+  async function convToWorkspace(c, mode) {
+    const src = ws();
+    const targets = state.workspaces.filter((w) => w.id !== src.id);
+    if (!targets.length) { toast("只有一个工作区，先在左侧新建一个"); return; }
+    const box = await dialog({
+      title: mode === "copy" ? "复制到工作区" : "移动到工作区",
+      body: '<div class="fld"><label>目标工作区</label><select id="cvWs">' +
+        targets.map((w) => `<option value="${w.id}">${esc(w.name)}${w.legacy ? "（旧路径）" : ""}</option>`).join("") +
+        '</select></div><div class="hintx">' +
+        (mode === "copy" ? "复制会生成一个新会话，原会话保留。" : "移动后原会话从当前工作区移除。") +
+        '</div>',
+      ok: mode === "copy" ? "复制" : "移动",
+    });
+    if (!box) return;
+    const target = state.workspaces.find((w) => w.id === box.querySelector("#cvWs").value);
+    if (!target || target.id === src.id) return;
+
+    if (mode === "copy") {
+      const copy = JSON.parse(JSON.stringify(c));
+      copy.id = uid();
+      copy.title = (c.title || "新会话") + "（副本）";
+      copy.createdAt = Date.now();
+      copy.autoApprove = [];
+      copy.trustAsked = [];
+      copy.draft = "";
+      target.convs.unshift(copy);
+      save(); renderAll();
+      toast("已复制到「" + target.name + "」");
+      return;
+    }
+
+    if (target.convs.some((x) => x.id === c.id)) { toast("目标工作区已有同一会话，已取消"); return; }
+    if (streamingConv === c.id) stopStream();
+    src.convs = src.convs.filter((x) => x.id !== c.id);
+    if (!src.convs.length) src.convs.push(newConv());
+    target.convs.unshift(c);
+    state.activeWs = target.id;
+    state.activeConv = c.id;
+    save(); renderAll(); applyDraft();
+    toast("已移动到「" + target.name + "」");
+  }
+
   async function renameConv(c) {
     const box = await dialog({
       title: "重命名会话",
@@ -106,7 +168,7 @@
       const el = document.createElement("div");
       el.className = "conv" + (c.id === state.activeConv ? " active" : "");
       el.innerHTML = '<span>💬</span><span class="t"></span>' +
-        '<span class="ren" title="重命名">✎</span><span class="del" title="删除会话">×</span>';
+        '<span class="ren" title="会话操作（重命名 / 复制 / 移动）">✎</span><span class="del" title="删除会话">×</span>';
       el.querySelector(".t").textContent = c.title || "新会话";
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
@@ -117,12 +179,7 @@
         save(); renderAll(); applyDraft();
         $("input").focus();
       });
-      // 双击标题也能改名
-      el.addEventListener("dblclick", (e) => {
-        if (e.target.classList.contains("del")) return;
-        renameConv(c);
-      });
-      el.querySelector(".ren").addEventListener("click", (e) => { e.stopPropagation(); renameConv(c); });
+      el.querySelector(".ren").addEventListener("click", (e) => { e.stopPropagation(); convActions(c); });
       el.querySelector(".del").addEventListener("click", async (e) => {
         e.stopPropagation();
         const ok = await confirmDlg("删除会话", `删除「${c.title || "新会话"}」？此操作不可撤销。`);
