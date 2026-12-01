@@ -282,7 +282,7 @@
   }
 
   function userAvatar() {
-    return (state && state.settings && state.settings.userAvatar) || "/skins/icons/default.png";
+    return (state && state.settings && state.settings.userAvatar) || "/assets/avatars/user.png";
   }
 
   // 模型 id → 显示名（控制台「显示名」里配的，没配就用 id）
