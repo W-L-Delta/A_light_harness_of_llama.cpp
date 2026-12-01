@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel"))
 from core.workspace import normalize_workspace  # noqa: E402
@@ -40,6 +41,15 @@ class NormalizeWorkspaceTest(unittest.TestCase):
     def test_windows_path_on_windows_has_no_linux_note(self):
         _, note = normalize_workspace(r"D:\llama工作区", self.root, is_win=True)
         self.assertNotIn("Linux", note)
+
+    def test_unknown_user_home_falls_back(self):
+        # POSIX 下 `~不存在的用户` 会让 Path.expanduser() 抛 RuntimeError；
+        # 这里用 mock 稳定复现（Windows 上也能跑），要求回退默认工作区并提示。
+        with mock.patch.object(Path, "expanduser", side_effect=RuntimeError("no such user")):
+            path, note = normalize_workspace("~no_such_user/ws", self.root, is_win=False)
+        self.assertEqual(path, str((self.root / "workspace").resolve()))
+        self.assertIn("回退", note)
+        self.assertIn("~no_such_user/ws", note)
 
 
 if __name__ == "__main__":

@@ -3,11 +3,20 @@
 
   // ---------------- 发送 ----------------
   let listingCache = { path: "", at: 0, text: "" };
+  // 目录清单里的分隔符跟随路径本身：Windows 用 \，POSIX 用 /（以前 Linux 也显示反斜杠）
+  function localPathSep(path) {
+    const p = String(path || "");
+    if (/^[a-zA-Z]:[\\/]/.test(p) || p.indexOf("\\") >= 0) return "\\";
+    return "/";
+  }
   async function dirListing(path) {
     const now = Date.now();
     if (listingCache.path === path && now - listingCache.at < 20000) return listingCache.text;
     const j = await apiGet("/api/fs?path=" + encodeURIComponent(path));
-    const dirs = (j.entries || []).filter((e) => e.dir).map((e) => e.name + "\\");
+    // 后端回落到别的目录时不能把它的条目当成本目录的清单
+    if (j && (j.fell_back || j.exists === false || j.error)) return "";
+    const sep = localPathSep(j && j.path ? j.path : path);
+    const dirs = (j.entries || []).filter((e) => e.dir).map((e) => e.name + sep);
     const files = (j.entries || []).filter((e) => !e.dir).map((e) => e.name);
     const text = [].concat(dirs.slice(0, 40), files.slice(0, 40)).join("\n");
     listingCache = { path, at: now, text };
@@ -155,6 +164,9 @@
   function setBusy(on) {
     busy = on;
     $("btnSend").disabled = on; $("btnStop").disabled = !on; $("input").disabled = on;
+    // 流式输出期间禁止切换模型：中途改 modelId 会让这一轮后续请求串模型
+    const sel = $("model");
+    if (sel) sel.disabled = on;
   }
   function stopStream() { if (ctrl) ctrl.abort(); }
 
@@ -238,16 +250,73 @@
     } catch (e) {}
   }
 
-  // 从 file:// URI 或纯路径里取出本地图片路径
-  function localImagePath(raw) {
+  // ---------------- 本地图片路径识别 ----------------
+  // 浏览器读不了 file://，粘贴/拖放时给的常常是本地路径或 file:// URI。
+  // Linux 只认 POSIX 绝对路径（保持原有行为）；Windows 额外支持 C:\...、D:/...、
+  // file:///C:/...、\\server\share\...，统一成正斜杠后交给 /api/fs/attach。
+  function isWinClient() {
+    return /Windows/i.test(navigator.userAgent || "");
+  }
+  const IMG_EXT_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+
+  // file:///C:/a/b.png → C:/a/b.png；file:///home/me/a.png → /home/me/a.png
+  function fileUriToLocal(t) {
+    let rest = String(t).slice(5);                    // 去掉 "file:"
+    if (rest.startsWith("//")) rest = rest.slice(2);  // file:///C:/x → /C:/x
+    if (/^localhost\//i.test(rest)) rest = "/" + rest.slice(10);
+    try { rest = decodeURIComponent(rest); } catch (e) { /* 保留原样 */ }
+    if (/^\/[a-zA-Z]:[\\/]/.test(rest)) rest = rest.slice(1);   // file:///C:/x → C:/x
+    if (isWinClient() && rest && !rest.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(rest)) {
+      rest = "//" + rest;                             // file://server/share/x → UNC
+    }
+    return rest;
+  }
+
+  function normalizeLocalImagePath(raw) {
     let t = String(raw || "").trim();
     if (!t) return "";
-    t = t.split(/\r?\n/)[0].trim();
-    if (t.startsWith("file://")) {
-      try { t = decodeURIComponent(t.slice(7)); } catch (e) { t = t.slice(7); }
+    t = t.split(/\r?\n/)[0].trim();                   // 多行粘贴只取第一行
+    t = t.replace(/^["'<]+|["'>]+$/g, "").trim();     // 资源管理器「复制为路径」带引号
+    if (!t) return "";
+    if (/^file:/i.test(t)) t = fileUriToLocal(t).trim();
+    if (!t || !IMG_EXT_RE.test(t)) return "";
+    if (isWinClient()) {
+      if (/^[a-zA-Z]:[\\/]/.test(t) || t.startsWith("\\\\")) {
+        t = t.replace(/\\/g, "/");                    // 统一分隔符再交给后端
+      } else if (!t.startsWith("/")) {
+        return "";                                    // 相对路径不认
+      }
+    } else if (!t.startsWith("/")) {
+      return "";                                      // Linux：行为不变，只认 / 开头
     }
-    if (!t.startsWith("/")) return "";
-    return /\.(png|jpe?g|webp|gif|bmp)$/i.test(t) ? t : "";
+    return t;
+  }
+
+  // 兼容旧调用点：从 file:// URI 或纯路径里取出本地图片路径
+  function localImagePath(raw) {
+    return normalizeLocalImagePath(raw);
+  }
+
+  // 整段文字里夹着图片路径（先写问题再粘路径）：返回 { path, rawText }
+  function findImagePathInText(raw) {
+    const text = String(raw || "");
+    if (!text) return null;
+    // Windows 盘符/UNC 优先：否则 "C:/a/b.png" 会被 POSIX 规则从 "/a/b.png" 处截掉盘符
+    // 必须从行首/空白/引号/括号开始，避免把 https:// 里的 "s:/" 误认成盘符
+    if (isWinClient()) {
+      let w = /(?:^|[\s"'“”‘’(（\[<])((?:[a-zA-Z]:[\\/]|\\\\\\)[^\r\n"<>|]*?\.(?:png|jpe?g|webp|gif|bmp))/i.exec(text);
+      if (w) {
+        const p = normalizeLocalImagePath(w[1]);
+        if (p) return { path: p, rawText: w[1] };
+      }
+    }
+    // POSIX：路径里允许空格/中文（沿用旧正则，Linux 行为不变）
+    const m = /((?:\/[\w\u4e00-\u9fff .()\-]+)+\.(?:png|jpe?g|webp|gif|bmp))/i.exec(text);
+    if (m) {
+      const p = normalizeLocalImagePath(m[1]);
+      if (p) return { path: p, rawText: m[1] };
+    }
+    return null;
   }
 
   // 面板代读回来的 data URL 可能很大（上限 12MB），先缩到长边 1600 / JPEG 0.82，
@@ -270,8 +339,10 @@
 
   // 浏览器读不了 file://，交给面板代读成 data URL
   async function attachFromPath(path) {
+    const target = normalizeLocalImagePath(path) || String(path || "").trim();
+    if (!target) { toast("无法识别这个图片路径"); return; }
     try {
-      const r = await fetch("/api/fs/attach?path=" + encodeURIComponent(path));
+      const r = await fetch("/api/fs/attach?path=" + encodeURIComponent(target));
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
       const shrunk = await shrinkDataUrl(j.url);

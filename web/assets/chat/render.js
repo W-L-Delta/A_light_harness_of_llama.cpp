@@ -119,7 +119,11 @@
         input.value = c.title === "新会话" ? "" : c.title;
         const submit = () => close({ name: input.value.trim() });
         b.querySelector("[data-yes]").onclick = submit;
-        input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+        input.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          if (e.isComposing || e.keyCode === 229) return;   // 输入法候选回车不提交
+          e.preventDefault(); submit();
+        });
       },
     });
     if (!box) return;
@@ -138,7 +142,11 @@
         input.value = w.name;
         const submit = () => close({ name: input.value.trim() });
         b.querySelector("[data-yes]").onclick = submit;
-        input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+        input.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          if (e.isComposing || e.keyCode === 229) return;   // 输入法候选回车不提交
+          e.preventDefault(); submit();
+        });
       },
     });
     if (!box) return;
@@ -178,9 +186,10 @@
       el.querySelector(".ren").addEventListener("click", (e) => { e.stopPropagation(); convActions(c); });
       el.querySelector(".del").addEventListener("click", async (e) => {
         e.stopPropagation();
+        // 先问再停：点「取消」不该把正在输出的流一起中止
         const ok = await confirmDlg("删除会话", `删除「${c.title || "新会话"}」？此操作不可撤销。`);
-        if (streamingConv === c.id) stopStream();
         if (!ok) return;
+        if (streamingConv === c.id) stopStream();
         const w = ws();
         w.convs = w.convs.filter((x) => x.id !== c.id);
         if (!w.convs.length) w.convs.push(newConv());

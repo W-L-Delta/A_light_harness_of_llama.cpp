@@ -109,7 +109,10 @@
     } catch (e) { toast(e.message, true); }
   }
 
+  let testBusy = false;
   async function doTest() {
+    if (testBusy) return;              // 连点/连按回车只允许一个请求在飞
+    testBusy = true;
     const btn = $("#btnTest");
     btn.disabled = true;
     btn.textContent = "生成中…";
@@ -129,6 +132,7 @@
       $("#testText").textContent = "失败：" + e.message;
       toast(e.message, true);
     } finally {
+      testBusy = false;
       btn.disabled = false;
       btn.textContent = "运行";
     }
@@ -320,7 +324,12 @@
   $("#btnRestart").addEventListener("click", doRestart);
   $("#btnStop").addEventListener("click", doStop);
   $("#btnTest").addEventListener("click", doTest);
-  $("#testPrompt").addEventListener("keydown", (e) => { if (e.key === "Enter") doTest(); });
+  $("#testPrompt").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    if (e.isComposing || e.keyCode === 229) return;   // 输入法选词回车不触发
+    e.preventDefault();
+    doTest();
+  });
   $("#btnLogRefresh").addEventListener("click", renderLogs);
   $("#logFile").addEventListener("change", renderLogs);
   $("#logAuto").addEventListener("change", () => {

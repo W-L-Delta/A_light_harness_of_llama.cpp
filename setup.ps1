@@ -9,9 +9,9 @@
 #     1. 检查环境（PowerShell / .NET 编译器 / 显卡）
 #     2. 下载 llama.cpp 二进制（GitHub，失败自动换镜像）
 #     3. 下载 WebView2 托管库（NuGet）
-#     4. 编译 chat-app\llama-chat.exe
+#     4. 编译 chat-app\llama-chat.exe 和 bin\windowless-runner.exe（保活启动器）
 #     5. 生成 scripts\llama.conf.ini
-#     6. 自检（二进制、配置、外壳）
+#     6. 自检（二进制、配置、外壳、保活启动器）
 # ============================================================
 
 [CmdletBinding()]
@@ -186,10 +186,19 @@ Expand-Archive -Path $tmp2 -DestinationPath $binDir -Force
 Step 3 "准备 WebView2 托管库"
 
 $wvDir = Join-Path $Root 'chat-app\lib'
-$needWv = -not (Test-Path (Join-Path $wvDir 'Microsoft.Web.WebView2.Core.dll')) -or
-          -not (Test-Path (Join-Path $wvDir 'WebView2Loader.dll'))
+# 编译外壳要 Core + WinForms 两个托管 DLL；运行时还要 WebView2Loader.dll。
+# 三件套齐全才跳过下载，否则 build.ps1 会在找不到 WinForms.dll 时直接报错。
+$wvFiles = @(
+    'Microsoft.Web.WebView2.Core.dll',
+    'Microsoft.Web.WebView2.WinForms.dll',
+    'WebView2Loader.dll'
+)
+$needWv = $false
+foreach ($n in $wvFiles) {
+    if (-not (Test-Path (Join-Path $wvDir $n))) { $needWv = $true }
+}
 if (-not $needWv) {
-    Ok "已存在：chat-app\lib"
+    Ok "已存在：chat-app\lib（三件套齐全）"
 } elseif ($SkipDownload) {
     Warn "缺 WebView2 托管库但指定了 -SkipDownload，已跳过（编译会失败）"
 } else {
@@ -220,6 +229,10 @@ if (-not $needWv) {
         Copy-Item $formDll.FullName $wvDir -Force
         if ($loader) { Copy-Item $loader.FullName $wvDir -Force } else { Warn "没找到 WebView2Loader.dll" }
         Remove-Item $nupkg, $ex -Recurse -Force -ErrorAction SilentlyContinue
+        # 三件套齐全才算装好：缺任何一个，编译或运行都会在后面的步骤里踩坑
+        foreach ($n in $wvFiles) {
+            if (-not (Test-Path (Join-Path $wvDir $n))) { Die "WebView2 库不完整：缺 chat-app\lib\$n（见 chat-app\lib\README.md）" }
+        }
     }
     Ok "已就位：chat-app\lib"
 }
@@ -235,6 +248,28 @@ if ($SkipBuild -or $DryRun -or (Test-Path $exe)) {
     & (Join-Path $Root 'chat-app\build.ps1')
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { Die "编译失败" }
     Ok "已编译：$exe"
+}
+
+# 保活任务的动作必须是 GUI 子系统的 windowless-runner.exe（否则每 3 分钟闪黑框）。
+# csc 刚在上面确认过，这里顺手编译；失败只警告，最后提示里会说明保活不可用。
+$runnerSrc = Join-Path $Root 'scripts\windowless-runner.cs'
+$runnerExe = Join-Path $Root 'bin\windowless-runner.exe'
+if (-not (Test-Path $runnerSrc)) {
+    Warn "缺 scripts\windowless-runner.cs，跳过保活启动器编译"
+} elseif (Test-Path $runnerExe) {
+    Ok "已存在：bin\windowless-runner.exe"
+} elseif ($DryRun) {
+    Say "    （dry-run：将编译 bin\windowless-runner.exe）"
+} elseif ($SkipBuild) {
+    Warn "指定了 -SkipBuild，跳过 bin\windowless-runner.exe（保活任务需要它）"
+} else {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Root 'bin') | Out-Null
+    & $csc /nologo /target:winexe "/out:$runnerExe" $runnerSrc
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $runnerExe)) {
+        Warn "编译 bin\windowless-runner.exe 失败（保活任务需要它；编译命令见 README「常驻保活」）"
+    } else {
+        Ok "已编译：bin\windowless-runner.exe"
+    }
 }
 
 # ------------------------------------------------------------ 5. 配置
@@ -301,6 +336,22 @@ if (Test-Path $serverExe) {
 if (Test-Path $exe) { Ok "llama-chat.exe 就绪" } else { Warn "缺 llama-chat.exe"; $fail++ }
 if (Test-Path $conf) { Ok "配置文件就绪" } else { Warn "缺配置文件"; $fail++ }
 
+# WebView2 三件套（编译要 Core + WinForms，运行时还要 Loader）
+$wvMissing = @($wvFiles | Where-Object { -not (Test-Path (Join-Path $wvDir $_)) })
+if ($wvMissing.Count -eq 0) {
+    Ok "WebView2 托管库：三件套齐全"
+} else {
+    Warn ("WebView2 托管库不全，缺：" + ($wvMissing -join ', ')); $fail++
+}
+# 保活启动器不是主流程的硬依赖，缺了只提示（界面和推理服务不受影响）
+if ($DryRun) {
+    Say "    （dry-run：保活启动器尚未编译）"
+} elseif (Test-Path $runnerExe) {
+    Ok "保活启动器就绪：bin\windowless-runner.exe"
+} else {
+    Warn "缺 bin\windowless-runner.exe（后台保活任务需要它；见 README「常驻保活」）"
+}
+
 $gguf = Get-ChildItem (Join-Path $Root 'models') -Filter *.gguf -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($gguf) { Ok ("模型：" + $gguf.Name + "（" + [math]::Round($gguf.Length/1GB,1) + " GB）") }
 else { Warn "models\ 里还没有 .gguf，放一个进去再启动" }
@@ -311,7 +362,13 @@ if ($fail -eq 0) {
     Say ""
     Say "  启动服务：powershell -ExecutionPolicy Bypass -File scripts\start-llama.ps1"
     Say "  打开界面：.\chat-app\llama-chat.exe"
-    Say "  后台保活：powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1"
+    if ($DryRun) {
+        Say "  后台保活：setup 会编译 bin\windowless-runner.exe 后可用"
+    } elseif (Test-Path $runnerExe) {
+        Say "  后台保活：powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1"
+    } else {
+        Say "  后台保活：暂不可用（缺 bin\windowless-runner.exe，先按 README「常驻保活」编译）" 'Yellow'
+    }
 } else {
     Say "还有 $fail 项没完成，按上面提示处理后重跑 setup.ps1。" 'Yellow'
 }

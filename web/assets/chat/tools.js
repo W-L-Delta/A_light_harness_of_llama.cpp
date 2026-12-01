@@ -814,11 +814,15 @@
     } catch (e) {
       if (e.name === "AbortError") {
         aborted = true;
+        // 用户中止时会话可能刚好被删掉/切走（renderChat 已重建空线程），
+        // 线程末尾就不一定是带 .bub 的消息行，这里要判空，否则会抛未捕获异常
         const last = $("thread").lastElementChild;
-        if (last) last.querySelector(".bub").innerHTML += '<div style="color:var(--amber);font-size:11.5px;margin-top:6px">已停止</div>';
+        const bub = last && last.querySelector(".bub");
+        if (bub) bub.innerHTML += '<div style="color:var(--amber);font-size:11.5px;margin-top:6px">已停止</div>';
       } else {
         const last = $("thread").lastElementChild;
-        if (last) {
+        const bub = last && last.querySelector(".bub");
+        if (bub) {
           const em = String(e.message || e);
           const truncated = /parse tool call|parse_error|missing closing quote|truncat/i.test(em);
           const hint = truncated
@@ -826,7 +830,7 @@
               + "看起来是模型输出被截断（单次生成上限 " + maxtokFor(modelId) + " token），工具调用参数不完整。"
               + "可以把任务拆小（例如分章写入），或在设置里调大 max_tokens。</div>"
             : "";
-          last.querySelector(".bub").innerHTML =
+          bub.innerHTML =
             '<span style="color:var(--red)">请求失败：' + esc(em.slice(0, 600)) + "</span>" + hint;
         }
       }

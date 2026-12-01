@@ -35,6 +35,34 @@ warn() { printf '  !!  %s\n' "$*"; }
 die()  { printf '  XX  %s\n' "$*" >&2; exit 1; }
 guard(){ printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$GUARD_LOG"; }
 
+# ------------------------------------------------------------ 启动互斥
+# start / switch / ensure 可能同时被面板保活、open-panel.sh、手动命令触发，
+# 用文件锁串行化，避免两只手各拉一份 llama-server 抢同一个端口。
+# 前提：fcntl/flock 可用（Linux 默认都有）；没有 flock 时退回无锁，行为与旧版一致。
+_LOCK_HELD=0
+acquire_lock() {
+  [ "$_LOCK_HELD" = "1" ] && return 0
+  command -v flock >/dev/null 2>&1 || return 0
+  # 先探测锁文件可写（避免 exec 重定向失败时非交互 shell 直接退出）
+  if ! : >"$LOCK_FILE" 2>/dev/null; then
+    warn "锁文件不可写：$LOCK_FILE，不加锁继续"
+    return 0
+  fi
+  exec 9>>"$LOCK_FILE"
+  local rc=0
+  flock -w 30 9 2>/dev/null || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    _LOCK_HELD=1
+    return 0
+  fi
+  if [ "$rc" -eq 1 ]; then
+    warn "另一个启动操作正在进行中（锁 $LOCK_FILE），本次跳过"
+    return 1
+  fi
+  warn "flock 不可用（rc=$rc），不加锁继续"
+  return 0
+}
+
 # ------------------------------------------------------------ 配置读取
 # gv <section> <key> <default>
 gv() {
@@ -77,6 +105,19 @@ health_ok() {
   curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1
 }
 
+# 是否由 systemd 单元管理（先看系统级、再看用户级）。
+# activating / reloading / deactivating 也算「正在处理」：此时健康检查还没通过，
+# 绝不能再用 --ensure 手动拉一份去抢端口，否则会空等 240 秒并和 systemd 打架。
+systemd_unit_state() {
+  command -v systemctl >/dev/null 2>&1 || return 1
+  local st
+  st="$(systemctl is-active llama-server 2>/dev/null || true)"
+  case "$st" in active|activating|reloading|deactivating) printf '%s' "$st"; return 0 ;; esac
+  st="$(systemctl --user is-active llama-server 2>/dev/null || true)"
+  case "$st" in active|activating|reloading|deactivating) printf '%s' "$st"; return 0 ;; esac
+  return 1
+}
+
 running_pid() {
   [ -f "$PID_FILE" ] || return 1
   local pid; pid="$(cat "$PID_FILE" 2>/dev/null)"
@@ -102,12 +143,27 @@ find_server() {
 }
 
 # ------------------------------------------------------------ 模型路径容错
-# 配置里可能留着 Windows 相对路径（models\xxx.gguf）或过期绝对路径。
-# 依次尝试：原样 / 反斜杠转正斜杠 / ROOT 相对 / Windows 盘挂载点 / 按文件名找
+# 配置里可能留着 Windows 相对路径（models\xxx.gguf）、Windows 绝对路径
+# （D:\llama.cpp\models\xxx.gguf）或过期路径。依次尝试：原样 / 反斜杠转正斜杠 /
+# ROOT 相对 / Windows 盘挂载点（默认 ~/WinD，可用 WIN_ROOT 覆盖）/ 盘符映射 /
+# 按文件名兜底。
 resolve_model() {
-  local m="$1" n c
+  local m="$1" n c rest
   n="${m//\\//}"
-  for c in "$m" "$n" "$ROOT/$n" "$HOME/WinD/llama.cpp/$n" \
+  for c in "$m" "$n" "$ROOT/$n"; do
+    [ -f "$c" ] && { printf '%s' "$c"; return 0; }
+  done
+  # Windows 绝对路径：D:/llama.cpp/models/x.gguf → $WIN_ROOT/llama.cpp/models/x.gguf
+  #（WinD 通常是 D: 盘的挂载点；盘符不同也按同一挂载点映射，找得到就算）
+  local win_root="${WIN_ROOT:-$HOME/WinD}"
+  if [[ "$n" =~ ^[A-Za-z]:/(.*)$ ]]; then
+    rest="${BASH_REMATCH[1]}"
+    for c in "$win_root/$rest" "$HOME/WinD/$rest" "$ROOT/$rest"; do
+      [ -f "$c" ] && { printf '%s' "$c"; return 0; }
+    done
+  fi
+  # 兜底：Windows 盘挂载点下的相对路径 / 按文件名在 models 里找
+  for c in "$HOME/WinD/llama.cpp/$n" \
            "$HOME/WinD/llama.cpp/models/$(basename "$n")" "$ROOT/models/$(basename "$n")"; do
     [ -f "$c" ] && { printf '%s' "$c"; return 0; }
   done
@@ -138,7 +194,8 @@ build_args() {
   local raw_model="$model"
   model="$(resolve_model "$raw_model")" || {
     warn "找不到模型文件：$raw_model"
-    warn "试过：$ROOT/${raw_model//\\//}、$HOME/WinD/llama.cpp/${raw_model//\\//}"
+    warn "试过：$ROOT/$raw_model 等（原样 / 正斜杠 / ~/WinD 挂载点 / 盘符映射 / 按文件名）"
+    warn "把 gguf 放进 models/ 并让配置写相对路径（models/x.gguf），或改 [model] 指向真实路径"
     die "模型文件不存在（当前角色 $role）"
   }
 
@@ -156,6 +213,13 @@ build_args() {
   fa="$(gvr "$section" gpu flash_attn on)"
   reason="$(gvr "$section" gpu reasoning_format '')"
 
+  # KV cache 量化必须配 flash-attn：在拼参数之前就把 fa 改好，
+  # 避免先加一个 -fa off、后面又补一个 -fa on 的重复参数。
+  if [ -n "$ctk$ctv" ] && [ "$fa" = "off" ]; then
+    warn "KV cache 用了 $ctk/$ctv，必须开 flash-attn，已自动改为 on"
+    fa="on"
+  fi
+
   ARGS=(--model "$model" --host "$host" --port "$port"
         --ctx-size "$ctx" --n-gpu-layers "$ngl" --parallel "$parallel")
   [ -n "$alias" ] && ARGS+=(--alias "$alias")
@@ -167,12 +231,6 @@ build_args() {
   # 工具调用依赖 chat template：默认开启 --jinja（可在 [server] jinja = false 关掉）
   local jinja; jinja="$(gv server jinja true)"
   case "$jinja" in true|1|yes|on) ARGS+=(--jinja) ;; esac
-
-  # KV 量化必须配 flash-attn
-  if [ -n "$ctk$ctv" ] && [ "$fa" = "off" ]; then
-    warn "KV cache 用了 $ctk/$ctv，必须开 flash-attn，已自动改为 on"
-    ARGS+=(-fa on)
-  fi
 
   # 视觉投影：卡段 vision 优先，没写回落 [vision] enabled
   local vision_on; vision_on="$(gv "$section" vision '')"
@@ -251,7 +309,9 @@ do_start() {
     fi
   done
   export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
-  nohup "$server" "${ARGS[@]}" >>"$OUT_LOG" 2>>"$ERR_LOG" &
+  # 9>&-：别把 flock 的锁 fd 继承给常驻的 llama-server，否则锁会一直被它握着，
+  # 之后的 --ensure / --stop 全被挡住。
+  nohup "$server" "${ARGS[@]}" >>"$OUT_LOG" 2>>"$ERR_LOG" 9>&- &
   local pid=$!
   printf '%s\n' "$pid" > "$PID_FILE"
   guard "start pid=$pid role=$ROLE_NAME"
@@ -392,8 +452,23 @@ case "$ACTION" in
   stop)       do_stop ;;
   status)     do_status ;;
   foreground) do_foreground ;;
-  switch)     do_switch "$ROLE_ARG" ;;
+  switch)
+    acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
+    do_switch "$ROLE_ARG" ;;
   ensure)
+    # 已经由 systemd 单元管理时不要抢：单元正在加载模型时 /health 还没通过，
+    # 手动再拉一份会抢 8080，然后空等 240 秒。
+    if st="$(systemd_unit_state)"; then
+      if health_ok; then
+        ok "systemd 服务正常（$st）"
+      else
+        say "systemd 管理（$st），服务正在启动/加载中，跳过拉起"
+      fi
+      exit 0
+    fi
+    acquire_lock || { say "另一个启动操作正在进行中，跳过本次 ensure"; exit 0; }
     if health_ok; then ok "服务正常"; else do_start; fi ;;
-  start)      do_start ;;
+  start)
+    acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
+    do_start ;;
 esac

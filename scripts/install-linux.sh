@@ -12,7 +12,10 @@
 #     LLAMA_DIR    装到哪（默认 ~/llama-local）
 #     LLAMA_REPO   仓库地址
 #     LLAMA_BRANCH 分支（默认 linux）
-#     LLAMA_REF    固定到某个 tag/commit（例如 b12681），默认等于 LLAMA_BRANCH
+#     LLAMA_REF    固定到本仓库的某个 tag/commit（例如 v0.2.2，或分支名），
+#                  默认等于 LLAMA_BRANCH。注意：b12681 之类是 llama.cpp 的
+#                  构建号，不是本仓库的 git ref，不要填在这里
+#                  （llama.cpp 版本由 setup-linux.sh 按显卡自动选择）。
 #
 #  安全提示：这条命令会执行远端脚本。想更稳就先下载、看一眼，再 bash 它：
 #     curl -fsSL --proto '=https' -o install.sh <上面的 URL> && less install.sh && bash install.sh
@@ -29,7 +32,14 @@ die()  { printf '  XX  %s\n' "$*" >&2; exit 1; }
 command -v git   >/dev/null || die "需要 git（apt install git）"
 command -v curl  >/dev/null || die "需要 curl"
 
-REF="${LLAMA_REF:-$BRANCH}"     # 可用 LLAMA_REF 固定到某个 tag/commit
+REF="${LLAMA_REF:-$BRANCH}"     # 可用 LLAMA_REF 固定到本仓库的 tag/commit
+# 常见误用：把 llama.cpp 的构建号（b12681）当成仓库 ref。这里提前说清楚，
+# 免得 git fetch 报一个看不懂的 "couldn't find remote ref"。
+if printf '%s' "$REF" | grep -Eq '^b[0-9]+$'; then
+  printf '  !! LLAMA_REF=%s 看起来是 llama.cpp 的构建号，不是本仓库的 git ref\n' "$REF" >&2
+  printf '     本仓库请用 v0.2.x tag 或分支名（默认 %s）；llama.cpp 版本由 setup-linux.sh 自动选\n' "$BRANCH" >&2
+  exit 2
+fi
 if [ -d "$DIR/.git" ]; then
   say "  已有仓库，更新到 $REF：$DIR"
   git -C "$DIR" fetch origin "$REF" --depth 1 || die "拉取失败：$REF（网络或 ref 不存在）"

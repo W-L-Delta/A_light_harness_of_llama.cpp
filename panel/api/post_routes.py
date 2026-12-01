@@ -63,14 +63,34 @@ def post_4_models_remove(h, path, payload, A):
         return h._error("内置槽位不能删除（可以把模型文件换掉）", 400)
     if key in A.RESERVED_SECTIONS:
         return h._error("保留段名不能删除", 400)
+    # 先算 [pool] 里对这个槽位的引用，删卡时一起清掉，避免留下指向不存在模型的脏项
+    pool = A.pool_cfg(values)
+    pool_updates = {}
+    if key in pool["models"]:
+        remaining = [r for r in pool["models"] if r != key]
+        pool_updates["models"] = ",".join(remaining)
+    if key in pool["ports"]:
+        ports = {r: p for r, p in pool["ports"].items() if r != key}
+        pool_updates["ports"] = A.pool_ports_text(ports)
     try:
         A.conf_delete({"model": [key], "server": ["alias_" + key]}, [key])
     except Exception as exc:  # noqa: BLE001
         return h._error(f"删除失败：{exc}", 500)
+    if pool_updates:
+        try:
+            A.update_conf({"pool": pool_updates})
+        except ValueError as exc:
+            A.log(f"model card removed but pool cleanup failed: {exc}")
+    # 名字/提示词/视觉开关/头像四类 sidecar 一起清；内置卡已在上面拦住
+    try:
+        cleaned = A.drop_role_data(key)
+    except Exception as exc:  # noqa: BLE001
+        A.log(f"model card removed but sidecar cleanup failed: {exc}")
+        cleaned = {}
     if A.cfg_get(A.parse_conf(), "models", "active", "base").lower() == key:
         A.conf_set_active("base")
     A.log(f"model card removed: {key}")
-    return h._json({"ok": True, "removed": key,
+    return h._json({"ok": True, "removed": key, "cleaned": cleaned,
                        "roles": list(A.all_roles(A.parse_conf()).keys())})
 
 def post_5_pool(h, path, payload, A):
@@ -83,7 +103,7 @@ def post_5_pool(h, path, payload, A):
     updates = {"pool": {}}
     changed = False
     if "enabled" in payload:
-        updates["pool"]["enabled"] = "true" if payload.get("enabled") else "false"
+        updates["pool"]["enabled"] = "true" if A.as_bool(payload.get("enabled")) else "false"
         changed = True
     if "models" in payload and isinstance(payload.get("models"), list):
         known = A.all_roles(values)
@@ -326,14 +346,17 @@ def post_8_models_assign(h, path, payload, A):
         updates[section] = dict(updates.get(section) or {})
         updates[section]["mmproj"] = mm_rel.replace("/", A.os.sep).replace("\\", A.os.sep)
     A.backup_conf()
-    A.update_conf(updates)
+    try:
+        A.update_conf(updates)
+    except ValueError as exc:
+        return h._error(str(exc), 400)
     A.log(f"model assigned: {role} <- {rel}")
     return h._json({"ok": True, "scan": A.scan_models(A.parse_conf())})
 
 def post_9_chat_config(h, path, payload, A):
     updates = {"chat": {}}
     if "summarize" in payload:
-        updates["chat"]["summarize"] = "true" if payload.get("summarize") else "false"
+        updates["chat"]["summarize"] = "true" if A.as_bool(payload.get("summarize")) else "false"
     if "sum_threshold" in payload:
         try:
             th = float(payload.get("sum_threshold"))
@@ -343,13 +366,16 @@ def post_9_chat_config(h, path, payload, A):
     if "sum_keep" in payload:
         updates["chat"]["sum_keep"] = str(max(1, min(50, A.as_int(payload.get("sum_keep"), 4))))
     if updates["chat"]:
-        A.update_conf(updates)
+        try:
+            A.update_conf(updates)
+        except ValueError as exc:
+            return h._error(str(exc), 400)
     return h._json(A.chat_cfg(A.parse_conf()))
 
 def post_10_web_config(h, path, payload, A):
     updates = {"web": {}}
     if "enabled" in payload:
-        updates["web"]["enabled"] = "true" if payload.get("enabled") else "false"
+        updates["web"]["enabled"] = "true" if A.as_bool(payload.get("enabled")) else "false"
     bool_keys = {"block_private", "site_api", "search_fallback", "jina",
                  "use_system_proxy"}
     for key in ("engine", "max_results", "max_chars", "timeout", "block_private",
@@ -360,10 +386,14 @@ def post_10_web_config(h, path, payload, A):
         if key in payload:
             val = payload[key]
             if key in bool_keys:
-                val = "true" if val else "false"
+                val = "true" if A.as_bool(val) else "false"
             updates["web"][key] = str(val)
     if updates["web"]:
-        A.update_conf(updates)
+        try:
+            A.update_conf(updates)
+        except ValueError as exc:
+            # 例如 engine 里带换行：update_conf 会拒绝，返回 400 而不是 500
+            return h._error(str(exc), 400)
     A.local_tools.set_web_config(A.web_cfg(A.parse_conf()))
     A.local_tools.clear_search_cache()
     return h._json(A.web_cfg(A.parse_conf()))
@@ -452,7 +482,8 @@ def post_20_restart(h, path, payload, A):
                    " 个，逐个停再起）；8080 单实例不受影响。")
         return h._json({"ok": True, "pool": True,
                            "message": message, "job": A.JOB.snapshot()}, 202)
-    A.JOB.start("restart", [])
+    if not A.JOB.start("restart", []):
+        return h._error("已有操作在进行中，重启任务未启动", 409)
     return h._json({"ok": True, "job": A.JOB.snapshot()}, 202)
 
 def post_21_stop(h, path, payload, A):
