@@ -1,13 +1,13 @@
 """HTTP 路由（由 app.py 的 do_GET/do_POST 自动切分）。"""
 from __future__ import annotations
 
-def get_0_state(h, query, A):
+def get_0_state(h, path, query, A):
     return h._json(A.build_state())
 
-def get_1_job(h, query, A):
+def get_1_job(h, path, query, A):
     return h._json(A.JOB.snapshot())
 
-def get_2_logs(h, query, A):
+def get_2_logs(h, path, query, A):
     which = (query.get("file") or ["err"])[0]
     lines = max(20, min(1000, A.as_int((query.get("lines") or ["240"])[0], 240)))
     mapping = {
@@ -20,22 +20,22 @@ def get_2_logs(h, query, A):
     tail = text.splitlines()[-lines:]
     return h._json({"file": str(target), "exists": target.exists(), "lines": tail})
 
-def get_3_fs_attach(h, query, A):
+def get_3_fs_attach(h, path, query, A):
     try:
         return h._json(A.fs_attach(str((query.get("path") or [""])[0])))
     except (ValueError, FileNotFoundError, PermissionError) as exc:
         return h._error(str(exc), 400)
 
-def get_4_sessions(h, query, A):
+def get_4_sessions(h, path, query, A):
     data = A.load_sessions()
     if data is None:
         return h._json({"exists": False, "data": None, "file": str(A.SESS_FILE)})
     return h._json({"exists": True, "data": data, "file": str(A.SESS_FILE)})
 
-def get_5_models_scan(h, query, A):
+def get_5_models_scan(h, path, query, A):
     return h._json(A.scan_models(A.parse_conf()))
 
-def get_6_trust_suggest(h, query, A):
+def get_6_trust_suggest(h, path, query, A):
     role = str((query.get("model") or [""])[0]).strip().lower()
     file_rel = str((query.get("file") or [""])[0]).strip()
     if file_rel:
@@ -47,7 +47,7 @@ def get_6_trust_suggest(h, query, A):
         return h._error(f"未知模型：{role}", 400)
     return h._json({"ok": True, "role": role, **A.trust_suggestion(values, role)})
 
-def get_7_skins(h, query, A):
+def get_7_skins(h, path, query, A):
     target = A.SKIN_DIR / "skins.json"
     if not target.exists():
         return h._json({"version": 0, "default": "night", "models": {}, "skins": {}})
@@ -56,7 +56,7 @@ def get_7_skins(h, query, A):
     except ValueError as exc:
         return h._error(f"skins.json 解析失败: {exc}", 500)
 
-def get_8_vendor(h, query, A):
+def get_8_vendor(h, path, query, A):
     rel = A.urllib.parse.unquote(path[len("/vendor/"):])
     try:
         target = A.vendor_file(rel)
@@ -67,7 +67,7 @@ def get_8_vendor(h, query, A):
     ctype = A.VENDOR_MIME.get(target.suffix.lower(), "application/octet-stream")
     return h._send(200, target.read_bytes(), ctype)
 
-def get_9_skins(h, query, A):
+def get_9_skins(h, path, query, A):
     rel = A.urllib.parse.unquote(path[len("/skins/"):])
     try:
         target = A.skin_file(rel)
@@ -78,10 +78,10 @@ def get_9_skins(h, query, A):
     ctype = A.SKIN_MIME.get(target.suffix.lower(), "application/octet-stream")
     return h._send(200, target.read_bytes(), ctype)
 
-def get_10_tools(h, query, A):
+def get_10_tools(h, path, query, A):
     return h._json(A.tools_state())
 
-def get_11_fs(h, query, A):
+def get_11_fs(h, path, query, A):
     target = (query.get("path") or [""])[0]
     try:
         return h._json(A.fs_list(target))
