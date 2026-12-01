@@ -1,0 +1,34 @@
+// core.js —— 控制台模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  const $ = (s) => document.querySelector(s);
+  const state = { data: null, selected: "base", jobTimer: null, pollTimer: null, logTimer: null, busy: false };
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+
+  const fmtGB = (bytes) => bytes ? (bytes / 1073741824).toFixed(2) + " GB" : "—";
+  const fmtNum = (n) => (n === null || n === undefined) ? "—" : Number(n).toLocaleString("zh-CN");
+
+  function toast(msg, isError) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.toggle("err", !!isError);
+    el.classList.add("show");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove("show"), 3200);
+  }
+
+  async function api(path, opts) {
+    const res = await fetch(path, opts);
+    let body = {};
+    try { body = await res.json(); } catch (e) { /* ignore */ }
+    if (!res.ok) throw new Error(body.error || (res.status + " " + res.statusText));
+    return body;
+  }
+
+  function quantOf(file) {
+    const m = String(file || "").match(/(IQ\d+_[A-Z]+|Q\d+_[A-Z]+(?:_[A-Z]+)?|Q\d+_\d|int8|fp16|F16)/i);
+    return m ? m[1].toUpperCase() : "GGUF";
+  }

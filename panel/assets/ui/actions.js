@@ -1,0 +1,353 @@
+// actions.js —— 控制台模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  // ---------------- 动作 ----------------
+  function watchJob() {
+    clearInterval(state.jobTimer);
+    state.jobTimer = setInterval(async () => {
+      try {
+        const job = await api("/api/job");
+        if (state.data) { state.data.job = job; renderStatus(); }
+        if (!job.running) {
+          clearInterval(state.jobTimer);
+          await refresh();
+          const doneText = {
+            apply: "模型已切换/参数已生效",
+            restart: "服务已重启",
+            stop: "服务已停止",
+            "pool-apply": "常驻实例参数已生效",
+            "pool-restart": "常驻实例已重启",
+            "pool-off": "已恢复单实例 8080",
+          }[job.kind] || "操作完成";
+          if (job.ok) toast("完成：" + doneText);
+          else toast("启动失败，请查看下方日志", true);
+        }
+      } catch (e) { /* 轮询失败忽略 */ }
+    }, 900);
+  }
+
+  async function doApply() {
+    const payload = {
+      model: state.selected,
+      ngl: Number($("#ngl").value),
+      ctx: Number($("#ctx").value),
+      threads: Number($("#threads").value),
+      parallel: Number($("#parallel").value),
+      ctk: $("#ctk").value,
+      ctv: $("#ctv").value,
+      flash_attn: $("#fa").checked,
+      vision: $("#vision").checked,
+      temp: $("#sTemp").value,
+      top_p: $("#sTopP").value,
+      top_k: $("#sTopK").value,
+      min_p: $("#sMinP").value,
+      presence_penalty: $("#sPres").value,
+      frequency_penalty: $("#sFreq").value,
+      repeat_penalty: $("#sRep").value,
+      repeat_last_n: $("#sRepN").value,
+      dry_multiplier: $("#sDry").value,
+      max_tokens: $("#sMaxTok").value,
+    };
+    const d = state.data || {};
+    const pool = d.pool || {};
+    const inst = (pool.instances || {})[state.selected] || null;
+    const inPool = !!(pool.models || []).includes(state.selected);
+    const poolMode = !!pool.enabled && (pool.models || []).length > 0;
+    let tip;
+    if (poolMode) {
+      const where = inPool
+        ? ("常驻实例 :" + (inst ? inst.port : "?") + (inst && inst.running ? "（运行中，重启后生效）" : "（未运行，会启动它）"))
+        : "不在常驻集合（只写配置，不重启任何服务）";
+      tip = `将写入配置：\n模型 ${state.selected} · ngl ${payload.ngl} · ctx ${payload.ctx}\n\n常驻模式：${where}\n8080 单实例不受影响。继续？`;
+    } else {
+      tip = `将写入配置并重启服务：\n模型 ${state.selected} · ngl ${payload.ngl} · ctx ${payload.ctx}\n\n当前服务会短暂中断。继续？`;
+    }
+    if (!confirm(tip)) return;
+    try {
+      $("#jobLog").classList.remove("empty");
+      $("#jobLog").textContent = "正在写入配置…";
+      const r = await api("/api/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (r && r.message) toast(r.message);
+      if (r && r.job && r.job.running) {
+        state.data.job = { running: true, kind: r.job.kind || "apply", elapsed: 0, output: ["正在写入配置…", "启动 llama-server…"] };
+        renderStatus();
+        watchJob();
+      } else {
+        await refresh();
+      }
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function doRestart() {
+    const d = state.data || {};
+    const pool = d.pool || {};
+    const n = (pool.models || []).length;
+    const poolMode = !!pool.enabled && n > 0;
+    if (poolMode && !confirm(`重启全部常驻实例（${n} 个）？\n\n会逐个停掉再启动，可能要一两分钟；8080 单实例不参与。继续？`)) return;
+    try {
+      const r = await api("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (r && r.message) toast(r.message);
+      state.data.job = { running: true, kind: (r.job && r.job.kind) || "restart", elapsed: 0, output: ["正在重启…"] };
+      renderStatus();
+      watchJob();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function doStop() {
+    const d = state.data || {};
+    const pool = d.pool || {};
+    const n = (pool.models || []).length;
+    const poolMode = !!pool.enabled && n > 0;
+    const tip = poolMode
+      ? `停止全部常驻实例（最多 ${n} 个）？\n\n常驻集合保留，之后可以再启动；保活任务（每 3 分钟）会把它们重新拉起。`
+      : "停止 llama-server？\n保活任务（每 3 分钟）会把它重新拉起。";
+    if (!confirm(tip)) return;
+    try {
+      const r = await api("/api/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      toast(r.message || (r.ok ? "已停止" : "停止失败：" + (r.output || "")), !r.ok);
+      setTimeout(refresh, 600);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function doTest() {
+    const btn = $("#btnTest");
+    btn.disabled = true;
+    btn.textContent = "生成中…";
+    $("#testText").classList.remove("empty");
+    $("#testText").textContent = "等待模型响应…";
+    try {
+      const r = await api("/api/test", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: $("#testPrompt").value, max_tokens: 64 }),
+      });
+      $("#mTps").textContent = r.tps || "—";
+      $("#mTokens").textContent = r.completion_tokens ?? "—";
+      $("#mMs").textContent = r.elapsed_ms;
+      $("#testText").textContent = (r.text || "").trim() || "（空响应）";
+      toast(`生成完成：${r.tps} tok/s`);
+    } catch (e) {
+      $("#testText").textContent = "失败：" + e.message;
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "运行";
+    }
+  }
+
+  // ---------------- 日志 ----------------
+  async function renderLogs() {
+    try {
+      const file = $("#logFile").value;
+      const r = await api(`/api/logs?file=${encodeURIComponent(file)}&lines=240`);
+      const pre = $("#logPre");
+      if (!r.lines || !r.lines.length) {
+        pre.textContent = r.exists ? "（日志为空）" : "（文件不存在）";
+        pre.classList.add("empty");
+        return;
+      }
+      pre.classList.remove("empty");
+      pre.innerHTML = r.lines.map((line) => {
+        const cls = /\bE\b|\berror\b|failed/i.test(line) ? "e" : /\bW\b|\bwarn/i.test(line) ? "w" : "";
+        return `<span class="log-line ${cls}">${esc(line)}</span>`;
+      }).join("");
+      pre.scrollTop = pre.scrollHeight;
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---------------- 绑定 ----------------
+  // ---- 多模型常驻：估显存、开关、单实例启停 ----
+  function estimateVramGB(m) {
+    const weights = (m.size || 0) / (1024 ** 3);
+    const kv = ((m.ctx || 0) * (m.ngl || 0) * 2 * 0.5) / (1024 ** 3);   // q4_0 粗估
+    return weights + kv;
+  }
+  function poolRamBudget(models, pool) {
+    let total = 0;
+    (pool.models || []).forEach((role) => {
+      const m = models[role];
+      if (m) total += estimateRamGB(m, role);
+    });
+    return total;
+  }
+  function estimateRamGB(m, role) {
+    const size = (m.size || 0) / (1024 ** 3);
+    const isMoe = /moe|a3b|a2b|a22b|a3b/i.test(String(m.file || "")) || (m.ngl || 99) < 20;
+    if (isMoe) {
+      const kv = ((m.ctx || 0) / 1024) * Math.max(0, 48 - (m.ngl || 0)) * 0.45 / 1024;
+      return size * 0.9 + kv;
+    }
+    return size * 0.1;
+  }
+
+  function poolBudget(models, pool) {
+    let total = 0;
+    (pool.models || []).forEach((role) => { if (models[role]) total += estimateVramGB(models[role]); });
+    return total;
+  }
+  async function poolSetConfig(patch) {
+    const r = await fetch("/api/pool", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  }
+  async function poolInstance(role, action) {
+    toast((action === "start" ? "正在加载 " : "正在停止 ") + role + "…");
+    const r = await fetch("/api/pool/instance", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role, action }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    if (!j.ok) throw new Error((j.output || "启动失败").split("\n").slice(-3).join(" "));
+    return j;
+  }
+
+  $("#poolOn").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    const d = state.data || {};
+    const models = d.models || {};
+    const pool = d.pool || {};
+    if (on) {
+      const roles = Object.keys(models).filter((k) => models[k].exists);
+      const needV = poolBudget(models, { models: roles });
+      const needR = poolRamBudget(models, { models: roles });
+      const haveV = ((d.gpu && (d.gpu.total_mb || d.gpu.total)) || 0) / (d.gpu && d.gpu.total_mb ? 1024 : 1024);
+      const haveR = (d.memory && d.memory.total_gb) || 0;
+      const shortV = haveV > 0 && needV > haveV;
+      const shortR = haveR > 0 && needR > haveR;
+      if (shortV || shortR) {
+        const lines = ["开启「多模型常驻」可能跑不动", ""];
+        if (shortV) {
+          lines.push("· 显存：需要约 " + needV.toFixed(1) + " GB，可用约 " + haveV.toFixed(1) + " GB");
+        }
+        if (shortR) {
+          lines.push("· 内存：需要约 " + needR.toFixed(1) + " GB，本机共 " + haveR.toFixed(1) + " GB");
+        }
+        lines.push("");
+        lines.push("不够时后加载的模型会直接失败（不影响已经跑起来的），");
+        lines.push("也可能把系统拖慢。建议先取消用不到的勾选，或调低上下文 / GPU 层数。");
+        const go = await confirm(lines.join("\n"));
+        if (!go) { e.target.checked = false; return; }
+      }
+      if (!(pool.models || []).length) {
+        const first = Object.keys(models).find((k) => models[k].exists);
+        try {
+          const j = await poolSetConfig({ enabled: true, models: first ? [first] : [] });
+          if (j && j.message) toast(j.message);
+        }
+        catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
+      } else {
+        try {
+          const j = await poolSetConfig({ enabled: true });
+          if (j && j.message) toast(j.message);
+        }
+        catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
+      }
+    } else {
+      try {
+        const j = await poolSetConfig({ enabled: false });
+        if (j && j.message) toast(j.message);
+      }
+      catch (err) { toast("关闭失败：" + err.message, true); e.target.checked = true; return; }
+    }
+    refresh();
+  });
+
+  $("#modelList").addEventListener("click", async (ev) => {
+    const poolBox = ev.target.closest("[data-pool]");
+    if (poolBox) {
+      ev.stopPropagation();
+      const role = poolBox.dataset.pool;
+      const d = state.data || {};
+      const cur = (d.pool && d.pool.models) || [];
+      const next = poolBox.checked ? Array.from(new Set(cur.concat([role]))) : cur.filter((x) => x !== role);
+      try {
+        await poolSetConfig({ models: next });
+        // 取消勾选时后端改集合前已按旧端口停掉实例，这里不再重复调用 stop
+        if (poolBox.checked) await poolInstance(role, "start");
+      } catch (err) {
+        toast(err.message, true);
+        poolBox.checked = !poolBox.checked;
+      }
+      refresh();
+      return;
+    }
+    const copy = ev.target.closest(".m-copy");
+    if (copy) {
+      ev.stopPropagation();
+      navigator.clipboard?.writeText(copy.dataset.copy).then(() => toast("已复制模型 ID：" + copy.dataset.copy));
+      return;
+    }
+    const card = ev.target.closest(".model");
+    if (!card) return;
+    state.selected = card.dataset.role;
+    renderModels();
+    fillForm();
+  });
+
+  $("#nglRange").addEventListener("input", () => {
+    $("#ngl").value = $("#nglRange").value;
+    paintRange();
+  });
+  $("#ngl").addEventListener("input", () => {
+    $("#nglRange").value = Math.min(128, Number($("#ngl").value) || 0);
+    paintRange();
+  });
+  document.querySelectorAll("[data-ngl]").forEach((b) => b.addEventListener("click", () => {
+    $("#ngl").value = b.dataset.ngl;
+    $("#nglRange").value = Math.min(128, Number(b.dataset.ngl));
+    paintRange();
+  }));
+  document.querySelectorAll("[data-ctx]").forEach((b) => b.addEventListener("click", () => {
+    $("#ctx").value = b.dataset.ctx;
+  }));
+  $("#fa").addEventListener("change", () => { $("#faLbl").textContent = $("#fa").checked ? "开启" : "关闭"; });
+  $("#vision").addEventListener("change", () => { $("#visionLbl").textContent = $("#vision").checked ? "开启" : "关闭"; });
+
+  $("#btnApply").addEventListener("click", doApply);
+  // 「对话」：外壳里切回聊天面板；普通浏览器里开新标签（不动当前页）
+  $("#btnApp").addEventListener("click", () => {
+    try {
+      if (window.__llamaShell) { window.__llamaShell({ type: "open-chat" }); return; }
+      const wv = window.chrome && window.chrome.webview;
+      if (wv) { wv.postMessage(JSON.stringify({ type: "open-chat" })); return; }
+    } catch (e) { /* 退回浏览器方式 */ }
+    window.open("/chat", "_blank", "noopener");
+  });
+
+  $("#btnRestart").addEventListener("click", doRestart);
+  $("#btnStop").addEventListener("click", doStop);
+  $("#btnTest").addEventListener("click", doTest);
+  $("#testPrompt").addEventListener("keydown", (e) => { if (e.key === "Enter") doTest(); });
+  $("#btnLogRefresh").addEventListener("click", renderLogs);
+  $("#logFile").addEventListener("change", renderLogs);
+  $("#logAuto").addEventListener("change", () => {
+    if ($("#logAuto").checked) renderLogs();
+  });
+  $("#keepalive").addEventListener("change", async (ev) => {
+    const enabled = ev.target.checked;
+    ev.target.disabled = true;
+    try {
+      const r = await api("/api/keepalive", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      if (!r.ok) throw new Error(r.output || "切换失败");
+      toast(enabled ? "保活已开启：服务挂掉会自动拉起" : "保活已关闭：服务停止后不再自动拉起");
+      if (state.data) { state.data.keepalive = r.state; }
+    } catch (err) {
+      ev.target.checked = !enabled;
+      toast(err.message, true);
+    } finally {
+      ev.target.disabled = false;
+      if (state.data) renderStatus();
+    }
+  });
+
+  $("#btnQuit").addEventListener("click", async () => {
+    if (!confirm("关闭面板后端？llama-server 不受影响。")) return;
+    try { await api("/api/quit", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) {}
+    document.body.innerHTML = '<div style="display:grid;place-items:center;height:70vh;color:#8b99ad;font-family:sans-serif">面板已关闭，可关闭此标签页。</div>';
+  });

@@ -1,0 +1,120 @@
+// state.js —— 对话页模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  // ---------------- 状态 ----------------
+  function newConv(title) { return { id: uid(), title: title || "新会话", createdAt: Date.now(), perm: null, autoApprove: [], trustAsked: [], ctxUsed: 0, messages: [], draft: "" }; }
+  function newWs(name, folder) {
+    return { id: uid(), name: name || "工作区", folder: folder || "", includeListing: false, convs: [newConv()] };
+  }
+  function normalize(raw) {
+    const s = Object.assign({}, DEF_SETTINGS, raw.settings || {});
+    // base 是运行期算出来的（面板地址 / 常驻实例端口），旧版本存进会话文件的值直接丢掉
+    delete s.base;
+    if (!s.maxtokFor || typeof s.maxtokFor !== "object") s.maxtokFor = {};
+    const list = Array.isArray(raw.workspaces) ? raw.workspaces : [];
+    const workspaces = list.map((w) => ({
+      id: w.id || uid(),
+      name: w.name || "工作区",
+      folder: w.folder || "",
+      includeListing: !!w.includeListing,
+      convs: (Array.isArray(w.convs) ? w.convs : []).map((c) => ({
+        id: c.id || uid(), title: c.title || "新会话", createdAt: c.createdAt || Date.now(), perm: c.perm || null,
+  autoApprove: Array.isArray(c.autoApprove) ? c.autoApprove : [],
+  trustAsked: Array.isArray(c.trustAsked) ? c.trustAsked : [],
+  draft: typeof c.draft === "string" ? c.draft : "",
+  model: c.model || "",
+  userPick: !!c.userPick,     // 用户是否在右上角下拉框里主动选过模型
+  ctxUsed: Number(c.ctxUsed) || 0,
+  summary: c.summary || "",
+  summaryUpTo: Number(c.summaryUpTo) || 0,
+        messages: Array.isArray(c.messages) ? c.messages.filter((x) => x && x.role !== "system") : [],
+      })),
+    }));
+    if (!workspaces.length) workspaces.push(newWs("默认工作区", ""));
+    workspaces.forEach((w) => { if (!w.convs.length) w.convs.push(newConv()); });
+    let activeWs = raw.activeWs;
+    if (!workspaces.some((w) => w.id === activeWs)) activeWs = workspaces[0].id;
+    const ws = workspaces.find((w) => w.id === activeWs);
+    let activeConv = raw.activeConv;
+    if (!ws.convs.some((c) => c.id === activeConv)) activeConv = ws.convs[0].id;
+    return { v: 3, settings: s, workspaces, activeWs, activeConv };
+  }
+  async function loadState() {
+    let remote = null, err = null;
+    try {
+      const j = await apiGet("/api/sessions");
+      if (j.exists && j.data) remote = j.data;
+    } catch (e) { err = e; }
+
+    if (remote) { setSync("已从服务端加载"); return normalize(remote); }
+
+    // 服务端还没有：迁移旧数据（含上一版的 localStorage）
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); } catch (e) {}
+    if (!local) {
+      let old = null;
+      try { old = JSON.parse(localStorage.getItem("llama-chat-v2") || "null"); } catch (e) {}
+      if (old) local = old;
+      else {
+        let v1 = null;
+        try { v1 = JSON.parse(localStorage.getItem("llama-chat-settings-v1") || "null"); } catch (e) {}
+        if (v1) local = { settings: v1 };
+      }
+    }
+    const st = normalize(local || {});
+    state = st;
+    await flush(true);
+    setSync(err ? "服务端不可用，已用本地缓存" : "已创建服务端会话文件", !!err);
+    return st;
+  }
+  function setSync(text, bad) {
+    const el = $("sync");
+    el.textContent = text;
+    el.classList.toggle("bad", !!bad);
+  }
+  function save() {
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => flush(), 500);
+  }
+  async function flush(immediate) {
+    if (!dirty && !immediate) return;
+    dirty = false;
+    const snapshot = stateSnapshot();
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(snapshot)); } catch (e) {}
+    try {
+      const r = await fetch("/api/sessions", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snapshot),
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      setSync("已保存 · " + new Date().toLocaleTimeString());
+    } catch (e) {
+      setSync("服务端写入失败，数据只在本地缓存", true);
+    }
+  }
+  window.addEventListener("beforeunload", () => {
+    if (!dirty) return;
+    try { navigator.sendBeacon("/api/sessions", new Blob([JSON.stringify(stateSnapshot())], { type: "application/json" })); } catch (e) {}
+  });
+
+  const ws = () => state.workspaces.find((w) => w.id === state.activeWs);
+  const conv = () => ws().convs.find((c) => c.id === state.activeConv);
+
+  // 会话模型 → 常驻实例地址；没开常驻或实例没跑就返回空
+  function baseForModel(alias) {
+    if (!poolCfg.enabled || !alias) return "";
+    const inst = (poolCfg.instances || {})[roleOfAlias(alias)] || null;
+    return inst && inst.running && inst.base ? inst.base : "";
+  }
+  function currentBase() {
+    let model = modelId;
+    try { const c = conv(); if (c && c.model) model = c.model; } catch (e) {}
+    return baseForModel(model) || panelBase;
+  }
+  // 落盘前把 base 摘掉：它是派生值，写进会话文件只会在下次打开时误导 boot
+  function stateSnapshot() {
+    if (!state || !state.settings) return state;
+    const copy = Object.assign({}, state, { settings: Object.assign({}, state.settings) });
+    delete copy.settings.base;
+    return copy;
+  }
