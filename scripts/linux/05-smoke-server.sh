@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # ============================================================
-#  05-smoke-server.sh —— 用 Qwen3.5-9B 起一次服务并自测
+#  05-smoke-server.sh —— 起一次服务并自测
 #
-#  模型直接从 Windows 盘读： ~/WinD/llama.cpp/models/
-#  启动参数保守（上下文 32768），先保证能跑起来
+#  默认从 ~/llama.cpp 找 llama-b* 目录和 models/*.gguf；
+#  可用 BIN=/path/to/llama-bXXXX MODEL=/path/to/model.gguf 覆盖。
 # ============================================================
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-BIN="${BIN:-$HOME/llama.cpp/llama-b12681}"
-MODEL="${MODEL:-$HOME/WinD/llama.cpp/models/Qwen3.5-9B-Q4_K_M.gguf}"
+LLAMA_ROOT="${LLAMA_CPP_ROOT:-$HOME/llama.cpp}"
+BIN="${BIN:-$(ls -d "$LLAMA_ROOT"/llama-b* 2>/dev/null | sort -V | tail -1)}"
+MODEL="${MODEL:-$(find "$LLAMA_ROOT/models" -maxdepth 2 -name "*.gguf" ! -name "*mmproj*" 2>/dev/null | head -1)}"
 LOG="${LOG:-$HOME/llama-server.log}"
 PIDF="${PIDF:-$HOME/llama-server.pid}"
 PORT="${PORT:-8080}"
@@ -20,7 +21,7 @@ if [ -f "$MODEL" ]; then
   printf "  模型: %s (%.1f GB)\n" "$MODEL" "$(awk -v b="$(stat -c %s "$MODEL")" 'BEGIN{printf "%.2f", b/1073741824}')"
 else
   echo "  找不到模型: $MODEL"
-  echo "  检查: ls ~/WinD/llama.cpp/models/"
+  echo "  检查: ls \"$LLAMA_ROOT/models\" 或用 MODEL=... 指定"
   exit 1
 fi
 
