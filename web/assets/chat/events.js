@@ -403,15 +403,20 @@
   setMask.innerHTML = `<div class="dlg" style="width:560px">
     <div class="dlg-h">设置<span class="spacer"></span><button class="ghost" data-close="1">关闭</button></div>
     <div class="dlg-b">
-      <div class="fld"><label>我的名字</label><input id="sUserName" maxlength="20" placeholder="我"></div>
-      <div class="fld"><label>我的头像</label>
-        <div class="rowline">
-          <img id="sUserAvatarImg" class="av-preview" alt="">
-          <button id="btnUserAvatar" type="button">上传…</button>
-          <button id="btnUserAvatarReset" type="button">默认</button>
-          <input type="file" id="userAvatarFile" accept="image/*" hidden>
+      <div class="profile-box">
+        <div class="profile-head">我的资料</div>
+        <div class="fld"><label>名字</label><input id="sUserName" maxlength="20" placeholder="我"></div>
+        <div class="fld"><label>头像</label>
+          <div class="rowline">
+            <img id="sUserAvatarImg" class="av-preview" alt="">
+            <button id="btnUserAvatar" type="button">上传…</button>
+            <button id="btnUserAvatarReset" type="button">默认</button>
+            <input type="file" id="userAvatarFile" accept="image/*" hidden>
+          </div>
         </div>
+        <div class="hintx profile-note">仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。</div>
       </div>
+      <hr class="dlg-sep">
       <div class="fld"><label>皮肤</label>
         <select id="sSkin">
           <option value="auto">跟随模型（默认）</option>
