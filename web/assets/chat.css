@@ -27,7 +27,7 @@
   .ws,.conv{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:6px;cursor:pointer;
             color:var(--dim);font-size:13px}
   .ws:hover,.conv:hover{background:var(--hover);color:var(--text)}
-  .ws.active{background:var(--accent-soft);color:var(--accent-text)}
+  .ws.active{background:var(--accent-soft);color:var(--text)}
   .conv.active{background:var(--hover);color:var(--text)}
   .ws .nm,.conv .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ws .del,.ws .ren,.conv .del,.conv .ren{visibility:hidden;color:var(--dim2)}
