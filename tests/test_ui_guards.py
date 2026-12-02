@@ -1,0 +1,79 @@
+# -*- coding: utf-8 -*-
+"""UI 回归守卫：四个「用户看得见」的坑，各留一条静态断言，避免改回去。
+
+1. 清单胶囊白字白底：--accent-text 必须按**主题**深浅算，不能按强调色亮度 +55
+   （浅色强调色 +55 会被裁成纯白，浅色主题上就看不见了）。
+2. 输入区按键不对齐：maxtok 提示必须在下面 .meta 行，不能塞在 .inputcol 里把行撑高。
+3. 浮出的控制台标题栏不跟主题：控制台页必须把 theme 消息发给外壳。
+4. 切英文后原生菜单仍旧中文：语言切换必须通知外壳。
+"""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SKINS = (ROOT / "web" / "assets" / "chat" / "skins.js").read_text(encoding="utf-8")
+CHAT_HTML = (ROOT / "web" / "chat.html").read_text(encoding="utf-8")
+CHAT_CSS = (ROOT / "web" / "assets" / "chat.css").read_text(encoding="utf-8")
+CONSOLE_THEME = (ROOT / "panel" / "assets" / "ui" / "theme.js").read_text(encoding="utf-8")
+I18N = (ROOT / "web" / "assets" / "i18n.js").read_text(encoding="utf-8")
+PROGRAM = (ROOT / "chat-app" / "src" / "Program.cs").read_text(encoding="utf-8")
+
+
+class AccentTextTest(unittest.TestCase):
+    def test_accent_text_uses_theme_lightness(self):
+        self.assertIn("function accentTextFor(", SKINS)
+        self.assertIn('vars["--accent-text"] = accentTextFor(hex, themeIsLight);', SKINS)
+        self.assertIn("applyAccent(vars, accentColor, themeIsLight)", SKINS)
+
+    def test_no_white_clamping_for_accent_text(self):
+        # 旧写法：浅色强调色 +55 → 裁到 #ffffff → 白底白字
+        self.assertNotIn('"--accent-text": light ? shade(accent, -42) : shade(accent, 55)', SKINS)
+        self.assertNotIn('vars["--accent-text"] = light ? shade(hex, -42) : shade(hex, 55);', SKINS)
+
+    def test_accent_text_helper_guards_near_white(self):
+        block = SKINS[SKINS.index("function accentTextFor("):]
+        block = block[:block.index("\n  }") + 4]
+        self.assertIn("relLum(", block, "深色主题下要把过亮的颜色压回来")
+
+
+class ComposerLayoutTest(unittest.TestCase):
+    def test_maxtok_is_not_inside_inputrow(self):
+        row = CHAT_HTML[CHAT_HTML.index('class="inputrow"'):]
+        row = row[:row.index('class="meta"')]
+        self.assertNotIn("maxtokInfo", row, "maxtok 提示会撑高 .inputrow，导致按钮不对齐")
+
+    def test_maxtok_is_in_meta_row(self):
+        meta = CHAT_HTML[CHAT_HTML.index('class="meta"'):]
+        meta = meta[:meta.index("</div>", meta.index("btnSum"))]
+        self.assertIn("maxtokInfo", meta)
+
+    def test_inputrow_centers_children(self):
+        self.assertIn(".inputrow{display:flex;gap:8px;align-items:center}", CHAT_CSS)
+
+
+class ConsoleTitleBarTest(unittest.TestCase):
+    def test_console_page_posts_theme(self):
+        self.assertIn("function postTheme(", CONSOLE_THEME)
+        self.assertGreaterEqual(CONSOLE_THEME.count("postTheme("), 2, "apply 和 reset 都要发")
+
+    def test_shell_applies_theme_to_console_window(self):
+        # 浮出控制台的消息处理里必须有 Dwm.ApplyColors
+        idx = PROGRAM.index('\\"open-chat\\"')
+        tail = PROGRAM[idx:idx + 900]
+        self.assertIn('\\"theme\\"', tail)
+        self.assertIn("Dwm.ApplyColors", tail)
+
+
+class ShellLangTest(unittest.TestCase):
+    def test_i18n_notifies_shell(self):
+        self.assertIn('type: "lang"', I18N)
+
+    def test_shell_has_apply_lang(self):
+        self.assertIn("internal void ApplyLang(bool en)", PROGRAM)
+        self.assertIn('\\"lang\\"', PROGRAM)
+        self.assertIn("ReadLangEn()", PROGRAM)
+
+
+if __name__ == "__main__":
+    unittest.main()

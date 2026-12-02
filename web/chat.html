@@ -55,7 +55,6 @@
           <input type="file" id="fileImg" accept="image/*" multiple hidden>
           <div class="inputcol">
             <textarea id="input" rows="1" placeholder="发消息…（Enter 换行，Ctrl+Enter 发送）" data-i18n-placeholder="发消息…（Enter 换行，Ctrl+Enter 发送）"></textarea>
-            <div class="maxtok-info" id="maxtokInfo"></div>
           </div>
           <button class="primary" id="btnSend" data-i18n="发送">发送</button>
           <button class="ghost" id="btnStop" disabled data-i18n="停止">停止</button>
@@ -67,6 +66,7 @@
               <circle class="fg" cx="10" cy="10" r="7.5"></circle>
             </svg><b id="ctxPct">0%</b>
           </button>
+          <span class="maxtok-info" id="maxtokInfo"></span>
           <span id="btnSum" class="sumbtn" title="立即把较早的对话压缩成要点（不会删除聊天记录）" data-i18n="摘要" data-i18n-title="立即把较早的对话压缩成要点（不会删除聊天记录）">摘要</span></div>
       </div>
     </div>

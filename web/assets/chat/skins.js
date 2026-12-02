@@ -141,6 +141,15 @@
     return c ? hsla(c.h, c.s, c.l, a) : hex;
   }
 
+  // 压在 --accent-soft 淡底上的文字色：跟**主题**深浅走，不跟强调色亮度走。
+  // 以前用 shade(hex, ±42/55)：浅色强调色 +55 会被裁到纯白，白底上就成了「白字白底」
+  // （清单胶囊看不见就是这个）。浅主题 → 压深；深主题 → 提亮，太亮就退到固定浅色。
+  function accentTextFor(accent, themeIsLight) {
+    if (themeIsLight) return shade(accent, -46);
+    const lifted = shade(accent, 46);
+    return relLum(lifted) > 0.86 ? "#dbe6f5" : lifted;
+  }
+
   // 主题色 = 用户选的那个颜色**本身**（不再调制成一套暗色）。
   // 只按它的亮度决定文字深浅；面板/输入框是它的同色变体，保证还是同一个颜色。
   function derivePalette(hex) {
@@ -175,7 +184,7 @@
       "--accent-fg": relLum(accent) > 0.35 ? "#0f1115" : "#ffffff",
       // 用在 accent-soft 淡底上的文字：必须从**强调色**推，
       // 之前从主题底色推，白底会得到浅灰，选中行文字几乎看不见。
-      "--accent-text": light ? shade(accent, -42) : shade(accent, 55),
+      "--accent-text": accentTextFor(accent, light),
       "--danger-bg": light ? "#fdecec" : "#3a1414",
       "--danger-line": light ? "#e8b4b4" : "#6b2a2a",
       "--danger-fg": light ? "#a01f1f" : "#ffb3b3",
@@ -215,23 +224,25 @@
   }
 
   // 强调色只覆盖「有色的胶囊/按钮」，不动背景与文字
-  function applyAccent(vars, hex) {
+  function applyAccent(vars, hex, themeIsLight) {
     const c = hexToHsl(hex);
     if (!c) return;
     vars["--accent"] = hex;
-    vars["--accent-soft"] = hsla(c.h, c.s, 45, 0.24);
-    // 强调色换了，压在它上面的文字色和淡底上的文字色也要跟着换，
-    // 否则选浅色强调色会变成「白字亮黄底」，主按钮文字几乎看不见。
-    const light = relLum(hex) > 0.35;
-    vars["--accent-fg"] = light ? "#0f1115" : "#ffffff";
-    vars["--accent-text"] = light ? shade(hex, -42) : shade(hex, 55);
+    vars["--accent-soft"] = hsla(c.h, c.s, 45, themeIsLight ? 0.16 : 0.24);
+    // 两种文字色要分开算：
+    //   --accent-fg   = 压在强调色实底（主按钮）上的文字 → 看强调色亮度
+    //   --accent-text = 压在 accent-soft 淡底（胶囊/选中行）上的文字 → 看主题深浅
+    const onFillLight = relLum(hex) > 0.35;
+    vars["--accent-fg"] = onFillLight ? "#0f1115" : "#ffffff";
+    vars["--accent-text"] = accentTextFor(hex, themeIsLight);
   }
 
   function applySkin(skin, themeColor, imageUrl, accentColor) {
     if (!skin) return;
     // 主题色 = 整套配色（背景/面板/边框/文字）；强调色 = 胶囊/按钮
     const vars = (themeColor && derivePalette(themeColor)) || defaultVars(skin);
-    if (accentColor) applyAccent(vars, accentColor);
+    const themeIsLight = !!(themeColor && relLum(normHex(themeColor)) > 0.35);
+    if (accentColor) applyAccent(vars, accentColor, themeIsLight);
     VARS.forEach((k) => setVar(k, vars[k]));
     crossfade(imageUrl || "");
     const tint = $("tint");

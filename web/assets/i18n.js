@@ -54,6 +54,11 @@
     apply(document);
     if (changed) {
       document.dispatchEvent(new CustomEvent("llama-langchange", { detail: { lang } }));
+      // 外壳的原生菜单栏不归网页管，得主动告诉它换语言（浏览器里没有这个对象，静默跳过）
+      try {
+        const wv = window.chrome && window.chrome.webview;
+        if (wv) wv.postMessage(JSON.stringify({ type: "lang", value: lang }));
+      } catch (e) {}
     }
     return lang;
   }
