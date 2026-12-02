@@ -429,7 +429,7 @@
           <option value="zh" data-i18n="简体中文">简体中文</option>
           <option value="en" data-i18n="English">English</option>
         </select>
-        <div class="hintx" data-i18n="界面语言。技术日志、后端错误和模型输出暂不翻译。">界面语言。技术日志、后端错误和模型输出暂不翻译。</div>
+        <div class="hintx" data-i18n="界面语言。技术日志、模型输出和部分动态技术文案仍保留原文。">界面语言。技术日志、模型输出和部分动态技术文案仍保留原文。</div>
       </div>
 <div class="fld"><label data-i18n="总工作区">总工作区</label>
         <div class="rowline"><input id="sRootFolder"><button data-act="pickRoot" type="button" data-i18n="浏览…">浏览…</button><button id="sMigrateLegacy" type="button" disabled data-i18n="迁入旧路径">迁入旧路径</button></div>

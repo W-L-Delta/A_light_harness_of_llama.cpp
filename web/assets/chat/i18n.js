@@ -115,8 +115,8 @@ I18N.register({
   "语言": "Language",
   "简体中文": "Simplified Chinese",
   "English": "English",
-  "界面语言。技术日志、后端错误和模型输出暂不翻译。":
-    "UI language. Technical logs, backend errors and model output are not translated yet.",
+  "界面语言。技术日志、模型输出和部分动态技术文案仍保留原文。":
+    "UI language. Raw logs, model output and some dynamic technical text remain in their source language.",
   "会话 · {name}": "Chats · {name}",
   "≠ 原用 {name}": "≠ originally {name}",
   "本会话之前用的是「{prev}」，当前服务端加载的是「{cur}」":
