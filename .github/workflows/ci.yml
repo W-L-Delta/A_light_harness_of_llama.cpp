@@ -1,0 +1,115 @@
+# CI：静态检查 + 测试
+#
+# 设计取舍（写清楚，免得以后有人"顺手"改坏）：
+#   * **只跑单元测试在有 Windows 的机器上**：这个项目的主线是 Windows（外壳 + 计划任务 +
+#     PowerShell 启动器），Linux 分支只是部署目标。Windows runner 上跑全量测试才有意义。
+#   * **Linux runner 跑静态检查**：compileall / node --check / bash -n —— 覆盖"文档和脚本
+#     在另一端能不能被解析"，不需要真起 llama.cpp。
+#   * **lint 只阻塞硬错误**（未定义名/语法），全量 ruff 单独一个非阻塞 job，
+#     免得一上来 500+ 条风格问题把 CI 变成红色噪音。
+#   * 不装 llama.cpp、不下载模型：所有测试都是纯标准库 + 假数据。
+
+name: CI
+
+on:
+  push:
+    branches: [linux, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  # ---------------------------------------------------------------- 静态检查
+  static:
+    name: static (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 ruff
+        run: python -m pip install --disable-pip-version-check --quiet ruff
+
+      - name: ruff（只查硬错误）
+        run: ruff check --select E9,F63,F7,F82 panel tests
+
+      - name: compileall（语法）
+        run: python -m compileall -q panel tests
+
+      - name: node --check（前端每个 js 都能解析）
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(git ls-files '*.js' | grep -v -E '(^|/)vendor/' || true)
+          count=0
+          for f in $files; do
+            node --check "$f"
+            count=$((count + 1))
+          done
+          echo "checked $count js files"
+
+      - name: bash -n（壳脚本语法，仅 Linux）
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(git ls-files '*.sh')
+          count=0
+          for f in $files; do
+            bash -n "$f"
+            count=$((count + 1))
+          done
+          echo "checked $count shell scripts"
+
+  # ------------------------------------------------------------------- 测试
+  tests:
+    name: tests (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: 全量单元测试
+        run: python -m unittest discover -s tests -v
+
+  # ------------------------------------------------- 全量 lint（非阻塞，只看趋势）
+  lint-report:
+    name: lint report (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 ruff
+        run: python -m pip install --disable-pip-version-check --quiet ruff
+
+      - name: ruff 全量（仅报告）
+        run: ruff check panel tests --statistics || true
+
+      - name: ruff format 检查（仅报告）
+        run: ruff format --check panel tests || true
