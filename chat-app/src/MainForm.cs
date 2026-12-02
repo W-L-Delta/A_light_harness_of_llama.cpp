@@ -1,0 +1,322 @@
+// MainForm.cs —— 主窗口：双面板切换 / 浮出控制台 / 菜单语言与配色
+
+using System;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace LlamaChat
+{
+    internal sealed class MainForm : Form
+    {
+        private readonly WebView2 chatView;
+        private readonly WebView2 consoleView;     // 内嵌控制台（和聊天双面板切换）
+        private readonly MenuStrip menu;
+        private readonly ToolStripMenuItem floatItem;
+        private ToolStripMenuItem miChat;              // 菜单文字由 ApplyLang 统一刷
+        private ToolStripMenuItem miConsole;
+        private ToolStripMenuItem miRefresh;
+        private bool langEn;                           // 当前界面语言是否英文
+        private CoreWebView2Environment env;
+        private bool consoleLoaded;                // 内嵌控制台页面是否已加载
+
+        public MainForm()
+        {
+            Text = "llama.cpp 对话";
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(1280, 860);
+            MinimumSize = new Size(900, 600);
+            BackColor = Color.FromArgb(11, 14, 20);
+            DoubleBuffered = true;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            menu = new MenuStrip
+            {
+                BackColor = Color.FromArgb(17, 21, 28),
+                ForeColor = Color.FromArgb(216, 223, 233),
+                Renderer = new DarkMenuRenderer(Color.FromArgb(17, 21, 28), Color.FromArgb(216, 223, 233)),
+            };
+            miChat = new ToolStripMenuItem("聊天", null, delegate { ShowChatTab(); });
+            miConsole = new ToolStripMenuItem("控制台", null, delegate { Program.ShowConsole(); });
+            floatItem = new ToolStripMenuItem("浮出控制台", null, delegate { ToggleFloat(); });
+            miRefresh = new ToolStripMenuItem("刷新", null, delegate { ReloadCurrent(); });
+            menu.Items.Add(miChat);
+            menu.Items.Add(miConsole);
+            menu.Items.Add(floatItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(miRefresh);
+
+            chatView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
+            consoleView = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                Visible = false,
+                DefaultBackgroundColor = Color.FromArgb(11, 14, 20),
+            };
+            Controls.Add(consoleView);
+            Controls.Add(chatView);
+            Controls.Add(menu);
+            MainMenuStrip = menu;
+
+            Program.mainForm = this;
+            WindowMemory.Restore(this, "window", false);
+            HandleCreated += delegate { Dwm.ApplyDark(Handle); };
+            Load += async (s, e) => await BootAsync();
+            WindowMemory.Track(this, "window");
+            WindowMemory.AskShutdownOnClose(this);
+        }
+
+        private async System.Threading.Tasks.Task BootAsync()
+        {
+            try
+            {
+                string dataDir = Path.Combine(Program.StateDir, "WebView2");
+                Directory.CreateDirectory(dataDir);
+                // 关掉后台节流：窗口被遮挡/最小化时也要能及时换肤
+                var options = new CoreWebView2EnvironmentOptions(
+                    "--disable-background-timer-throttling --disable-renderer-backgrounding " +
+                    "--disable-backgrounding-occluded-windows");
+                env = await CoreWebView2Environment.CreateAsync(null, dataDir, options);
+                await chatView.EnsureCoreWebView2Async(env);
+                await consoleView.EnsureCoreWebView2Async(env);
+
+                WireCommon(chatView);
+                WireCommon(consoleView);
+
+                // 聊天页：open-console = 切到内嵌控制台（浮出状态下改为聚焦那个窗口）
+                chatView.CoreWebView2.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    string raw = null;
+                    try { raw = e.TryGetWebMessageAsString(); } catch { }
+                    if (string.IsNullOrEmpty(raw)) return;
+                    if (raw.IndexOf("\"open-console\"", StringComparison.Ordinal) >= 0)
+                    {
+                        ShowConsoleTab();
+                        return;
+                    }
+                    // 语言切换：网页里的 data-i18n 会自己换，原生菜单栏得由外壳换
+                    if (raw.IndexOf("\"lang\"", StringComparison.Ordinal) >= 0)
+                    {
+                        ApplyLang(Program.StrField(raw, "value") == "en");
+                        return;
+                    }
+                    if (raw.IndexOf("\"theme\"", StringComparison.Ordinal) < 0) return;
+                    string cap = HexValue(raw, "caption");
+                    string txt = HexValue(raw, "text");
+                    Dwm.ApplyColors(Handle, cap, txt, HexValue(raw, "border"));
+                    ApplyMenuTheme(cap, txt);
+                };
+
+                // 控制台页：open-chat = 切回聊天面板
+                consoleView.CoreWebView2.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    string raw = null;
+                    try { raw = e.TryGetWebMessageAsString(); } catch { }
+                    if (string.IsNullOrEmpty(raw)) return;
+                    if (raw.IndexOf("\"open-chat\"", StringComparison.Ordinal) >= 0) ShowChatTab();
+                    if (raw.IndexOf("\"theme\"", StringComparison.Ordinal) >= 0)
+                    {
+                        string cap = Program.StrField(raw, "caption");
+                        if (cap.Length > 0)
+                        {
+                            Dwm.ApplyColors(Handle, cap, Program.StrField(raw, "text"),
+                                            Program.StrField(raw, "border"));
+                            ApplyMenuTheme(cap, Program.StrField(raw, "text"));
+                        }
+                    }
+                };
+
+                Program.EnsurePanel();
+                Program.EnsureService();
+                StartPanelWatchdog();
+                chatView.CoreWebView2.Navigate(Program.ChatUrl);
+                ApplyLang(Program.ReadLangEn());
+                if (Program.StartConsole)
+                {
+                    await System.Threading.Tasks.Task.Delay(600);
+                    ShowConsoleTab();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "启动失败：" + ex.Message, "llama.cpp 对话",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static void WireCommon(WebView2 v)
+        {
+            v.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            v.CoreWebView2.Settings.AreDevToolsEnabled = true;
+            v.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+            v.CoreWebView2.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs e)
+            {
+                e.Handled = true;
+                Program.OpenExternal(e.Uri);
+            };
+        }
+
+        // ---- 双面板切换 / 浮出 ----
+        internal void ShowChatTab()
+        {
+            if (consoleView.Visible) consoleView.Visible = false;
+            chatView.Visible = true;
+            chatView.BringToFront();
+            UpdateTitle();
+            UpdateMenuState();
+            try { Activate(); } catch { }
+        }
+
+        internal void ShowConsoleTab()
+        {
+            if (Program.ConsoleFloated)
+            {
+                Program.FocusConsole();
+                return;
+            }
+            EnsureConsoleLoaded();
+            chatView.Visible = false;
+            consoleView.Visible = true;
+            consoleView.BringToFront();
+            UpdateTitle();
+            UpdateMenuState();
+            try { Activate(); } catch { }
+        }
+
+        private void EnsureConsoleLoaded()
+        {
+            if (consoleLoaded || consoleView.CoreWebView2 == null) return;
+            consoleView.CoreWebView2.Navigate(Program.ConsoleUrl);
+            consoleLoaded = true;
+        }
+
+        private void ReloadCurrent()
+        {
+            WebView2 cur = consoleView.Visible ? consoleView : chatView;
+            if (cur.CoreWebView2 != null) cur.CoreWebView2.Reload();
+        }
+
+        private void ToggleFloat()
+        {
+            if (Program.ConsoleFloated) DockConsole();
+            else FloatConsole();
+        }
+
+        internal void FloatConsole()
+        {
+            // 顺序很重要：ShowChatTab() 结尾会 Activate() 主窗口，
+            // 必须放在浮出之前，否则刚弹出的控制台会被主窗口压到下层。
+            if (consoleView.CoreWebView2 != null && consoleView.Visible)
+            {
+                // 内嵌那份先停掉，否则两个控制台会同时轮询 /api/state（每轮都跑 nvidia-smi）
+                consoleView.CoreWebView2.Navigate("about:blank");
+            }
+            consoleLoaded = false;
+            ShowChatTab();
+            Program.OpenConsoleFloat();
+            UpdateMenuState();
+        }
+
+        internal void DockConsole()
+        {
+            Program.CloseConsoleFloat();
+            ShowConsoleTab();
+            UpdateMenuState();
+        }
+
+        internal void OnConsoleFloatClosed()
+        {
+            UpdateMenuState();
+        }
+
+        private void UpdateMenuState()
+        {
+            if (floatItem != null) floatItem.Text = Program.ConsoleFloated ? "收回控制台" : "浮出控制台";
+        }
+
+        private static Color ColorFromHex(string hex, Color fallback)
+        {
+            if (string.IsNullOrEmpty(hex) || hex[0] != '#' || hex.Length < 7) return fallback;
+            int v;
+            if (!int.TryParse(hex.Substring(1, 6), System.Globalization.NumberStyles.HexNumber, null, out v))
+                return fallback;
+            return Color.FromArgb((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+        }
+
+        /// <summary>原生菜单栏和窗口标题不归网页管：语言变了由这里统一刷新。</summary>
+        internal void ApplyLang(bool en)
+        {
+            langEn = en;
+            if (miChat != null) miChat.Text = en ? "Chat" : "聊天";
+            if (miConsole != null) miConsole.Text = en ? "Console" : "控制台";
+            if (floatItem != null) floatItem.Text = en ? "Float console" : "浮出控制台";
+            if (miRefresh != null) miRefresh.Text = en ? "Refresh" : "刷新";
+            UpdateTitle();
+            Program.ApplyConsoleLang(en);
+        }
+
+        private void UpdateTitle()
+        {
+            bool console = consoleView != null && consoleView.Visible;
+            if (langEn)
+                Text = console ? "llama.cpp Chat · Console" : "llama.cpp Chat";
+            else
+                Text = console ? "llama.cpp 对话 · 控制台" : "llama.cpp 对话";
+        }
+
+        private void ApplyMenuTheme(string captionHex, string textHex)
+        {
+            Color bg = ColorFromHex(captionHex, Color.FromArgb(17, 21, 28));
+            Color fg = ColorFromHex(textHex, Color.FromArgb(216, 223, 233));
+            menu.BackColor = bg;
+            menu.ForeColor = fg;
+            menu.Renderer = new DarkMenuRenderer(bg, fg);
+            BackColor = bg;
+            menu.Invalidate();
+        }
+
+        private static string HexValue(string json, string key)
+        {
+            string pat = "\"" + key + "\":\"";
+            int i = json.IndexOf(pat, StringComparison.Ordinal);
+            if (i < 0) return null;
+            i += pat.Length;
+            int j = json.IndexOf('"', i);
+            return j > i ? json.Substring(i, j - i) : null;
+        }
+
+        // 面板看门狗：面板进程没了就重新拉起，否则工具调用会全部失败
+        private System.Windows.Forms.Timer panelTimer;
+        private int panelFails;
+
+        private void StartPanelWatchdog()
+        {
+            panelTimer = new System.Windows.Forms.Timer { Interval = 15000 };
+            panelTimer.Tick += delegate
+            {
+                System.Threading.Tasks.Task.Run(delegate
+                {
+                    bool ok = Program.Ping(Program.StateUrl);
+                    try
+                    {
+                        BeginInvoke((Action)delegate
+                        {
+                            if (ok) { panelFails = 0; return; }
+                            panelFails++;
+                            if (panelFails >= 2)
+                            {
+                                panelFails = 0;
+                                Program.EnsurePanel();
+                            }
+                        });
+                    }
+                    catch { }
+                });
+            };
+            panelTimer.Start();
+        }
+
+    }
+}

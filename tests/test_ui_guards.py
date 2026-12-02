@@ -17,7 +17,10 @@ CHAT_HTML = (ROOT / "web" / "chat.html").read_text(encoding="utf-8")
 CHAT_CSS = (ROOT / "web" / "assets" / "chat.css").read_text(encoding="utf-8")
 CONSOLE_THEME = (ROOT / "panel" / "assets" / "ui" / "theme.js").read_text(encoding="utf-8")
 I18N = (ROOT / "web" / "assets" / "i18n.js").read_text(encoding="utf-8")
-PROGRAM = (ROOT / "chat-app" / "src" / "Program.cs").read_text(encoding="utf-8")
+# 外壳源码已按类拆成多个 .cs 文件（Program/Dwm/WindowMemory/MainForm/ConsoleForm/DarkMenuRenderer），
+# 断言按「整个外壳源码」拼接后检查，语义不变。
+SHELL_SRC = ROOT / "chat-app" / "src"
+PROGRAM = "\n".join(p.read_text(encoding="utf-8") for p in sorted(SHELL_SRC.glob("*.cs")))
 
 
 class AccentTextTest(unittest.TestCase):
