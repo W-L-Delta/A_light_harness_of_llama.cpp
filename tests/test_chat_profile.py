@@ -35,7 +35,8 @@ class ProfileDisplayOnlyTest(unittest.TestCase):
         self.assertIn("state.settings.system", body)
 
     def test_to_api_message_has_no_profile(self):
-        body = between(read("render.js"), "function toApiMessage", "function renderChat")
+        # 渲染已拆成 render-sidebar / render-ctx / render-msg；toApiMessage 在 render-msg.js
+        body = between(read("render-msg.js"), "function toApiMessage", "function renderChat")
         self.assertNotIn("userName", body)
         self.assertNotIn("userAvatar", body)
         self.assertIn("m.content", body)

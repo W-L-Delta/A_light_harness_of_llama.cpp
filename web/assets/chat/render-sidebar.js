@@ -1,0 +1,239 @@
+// render-sidebar.js —— 工作区 / 会话列表 / 顶部栏的渲染与会话操作
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  // ---------------- 渲染 ----------------
+  function renderWs() {
+    const box = $("wsList");
+    box.innerHTML = "";
+    state.workspaces.forEach((w) => {
+      const el = document.createElement("div");
+      el.className = "ws" + (w.id === state.activeWs ? " active" : "");
+      el.innerHTML = '<span>▣</span><span class="nm"></span>'
+        + '<span class="ren" title="' + I18N.t("重命名工作区") + '">✎</span>'
+        + '<span class="del" title="' + I18N.t("删除工作区") + '">×</span>';
+      el.querySelector(".nm").textContent = w.name;
+      el.title = (w.folder || w.name) + (w.legacy ? I18N.t("（旧路径）") : "");
+      el.addEventListener("click", (e) => {
+        if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
+        if (w.id === state.activeWs) return;
+        saveDraft();
+        stopStream();
+        state.activeWs = w.id;
+        state.activeConv = w.convs[0].id;
+        save(); renderAll(); applyDraft();
+        $("input").focus();
+      });
+      el.querySelector(".ren").addEventListener("click", (e) => {
+        e.stopPropagation();
+        renameWs(w);
+      });
+      el.querySelector(".del").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const ok = await confirmDlg(I18N.t("删除工作区"), I18N.t("删除「{name}」及其 {n} 个会话？此操作不可撤销。", { name: w.name, n: w.convs.length }));
+        if (!ok) return;
+        state.workspaces = state.workspaces.filter((x) => x.id !== w.id);
+        if (!state.workspaces.length) {
+          try { await createWorkspace("默认工作区"); } catch (e) { toast("创建默认工作区失败：" + e.message); }
+          return;
+        }
+        if (!state.workspaces.some((x) => x.id === state.activeWs)) {
+          state.activeWs = state.workspaces[0].id;
+          state.activeConv = state.workspaces[0].convs[0].id;
+        }
+        save(); renderAll(); applyDraft();
+      });
+      box.appendChild(el);
+    });
+    $("convHead").textContent = I18N.t("会话 · {name}", { name: ws().name });
+  }
+  async function convActions(c) {
+    const action = await dialog({
+      title: I18N.t("会话操作"),
+      body: `<div class="conv-actions">
+        <button class="ghost" data-act="rename">' + I18N.t("重命名") + '</button>
+        <button class="ghost" data-act="copy">复制到工作区…</button>
+        <button class="ghost" data-act="move">移动到工作区…</button>
+      </div><div class="hintx">「${esc(c.title || "新会话")}」</div>`,
+      ok: I18N.t("关闭"),
+      cancel: I18N.t("取消"),
+      onOpen(b, close) {
+        b.querySelectorAll("[data-act]").forEach((btn) => {
+          btn.onclick = () => close(btn.dataset.act);
+        });
+      },
+    });
+    if (action === "rename") return renameConv(c);
+    if (action === "copy" || action === "move") return convToWorkspace(c, action);
+  }
+
+  async function convToWorkspace(c, mode) {
+    const src = ws();
+    const targets = state.workspaces.filter((w) => w.id !== src.id);
+    if (!targets.length) { toast("只有一个工作区，先在左侧新建一个"); return; }
+    const box = await dialog({
+      title: I18N.t(mode === "copy" ? "复制到工作区" : "移动到工作区"),
+      body: '<div class="fld"><label>目标工作区</label><select id="cvWs">' +
+        targets.map((w) => `<option value="${w.id}">${esc(w.name)}${w.legacy ? I18N.t("（旧路径）") : ""}</option>`).join("") +
+        '</select></div><div class="hintx">' +
+        (mode === "copy" ? "复制会生成一个新会话，原会话保留。" : "移动后原会话从当前工作区移除。") +
+        '</div>',
+      ok: mode === "copy" ? "复制" : "移动",
+    });
+    if (!box) return;
+    const target = state.workspaces.find((w) => w.id === box.querySelector("#cvWs").value);
+    if (!target || target.id === src.id) return;
+
+    if (mode === "copy") {
+      const copy = JSON.parse(JSON.stringify(c));
+      copy.id = uid();
+      copy.title = (c.title || I18N.t("新会话")) + I18N.t("（副本）");
+      copy.createdAt = Date.now();
+      copy.autoApprove = [];
+      copy.trustAsked = [];
+      copy.draft = "";
+      target.convs.unshift(copy);
+      save(); renderAll();
+      toast("已复制到「" + target.name + "」");
+      return;
+    }
+
+    if (target.convs.some((x) => x.id === c.id)) { toast("目标工作区已有同一会话，已取消"); return; }
+    if (streamingConv === c.id) stopStream();
+    src.convs = src.convs.filter((x) => x.id !== c.id);
+    if (!src.convs.length) src.convs.push(newConv());
+    target.convs.unshift(c);
+    state.activeWs = target.id;
+    state.activeConv = c.id;
+    save(); renderAll(); applyDraft();
+    toast("已移动到「" + target.name + "」");
+  }
+
+  async function renameConv(c) {
+    const box = await dialog({
+      title: I18N.t("重命名会话"),
+      body: '<div class="fld"><label>名称</label><input id="rnName" maxlength="60" placeholder="会话名称"></div>' +
+            '<div class="hintx">留空则恢复为「新会话」，下次发消息会自动取首条内容命名。</div>',
+      ok: I18N.t("保存"),
+      onOpen(b, close) {
+        const input = b.querySelector("#rnName");
+        input.value = c.title === "新会话" ? "" : c.title;
+        const submit = () => close({ name: input.value.trim() });
+        b.querySelector("[data-yes]").onclick = submit;
+        input.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          if (e.isComposing || e.keyCode === 229) return;   // 输入法候选回车不提交
+          e.preventDefault(); submit();
+        });
+      },
+    });
+    if (!box) return;
+    c.title = box.name || "新会话";
+    save(); renderConvs(); renderHeader();
+  }
+
+  async function renameWs(w) {
+    const box = await dialog({
+      title: I18N.t("重命名工作区"),
+      body: '<div class="fld"><label>名称</label><input id="rwName" maxlength="40" placeholder="工作区名称"></div>' +
+            '<div class="hintx">只改显示名，不影响文件夹路径。</div>',
+      ok: "保存",
+      onOpen(b, close) {
+        const input = b.querySelector("#rwName");
+        input.value = w.name;
+        const submit = () => close({ name: input.value.trim() });
+        b.querySelector("[data-yes]").onclick = submit;
+        input.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          if (e.isComposing || e.keyCode === 229) return;   // 输入法候选回车不提交
+          e.preventDefault(); submit();
+        });
+      },
+    });
+    if (!box) return;
+    w.name = box.name || "工作区";
+    save(); renderWs(); renderConvs(); renderHeader();
+  }
+
+  // 每个会话自己的草稿：切走时存，切回时恢复
+  function saveDraft() {
+    const c = conv();
+    if (c) c.draft = $("input").value;
+  }
+  function applyDraft() {
+    const c = conv();
+    $("input").value = (c && typeof c.draft === "string") ? c.draft : "";
+    autoGrow();
+  }
+
+  function renderConvs() {
+    const box = $("convList");
+    box.innerHTML = "";
+    ws().convs.forEach((c) => {
+      const el = document.createElement("div");
+      el.className = "conv" + (c.id === state.activeConv ? " active" : "");
+      el.innerHTML = '<span>💬</span><span class="t"></span>' +
+        '<span class="ren" title="' + I18N.t("会话操作（重命名 / 复制 / 移动）") + '">✎</span><span class="del" title="' + I18N.t("删除会话") + '">×</span>';
+      el.querySelector(".t").textContent = c.title || "新会话";
+      el.addEventListener("click", (e) => {
+        if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
+        if (c.id === state.activeConv) return;
+        saveDraft();
+        stopStream();
+        state.activeConv = c.id;
+        save(); renderAll(); applyDraft();
+        $("input").focus();
+      });
+      el.querySelector(".ren").addEventListener("click", (e) => { e.stopPropagation(); convActions(c); });
+      el.querySelector(".del").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        // 先问再停：点「取消」不该把正在输出的流一起中止
+        const ok = await confirmDlg(I18N.t("删除会话"), I18N.t("删除「{name}」？此操作不可撤销。", { name: c.title || I18N.t("新会话") }));
+        if (!ok) return;
+        if (streamingConv === c.id) stopStream();
+        const w = ws();
+        w.convs = w.convs.filter((x) => x.id !== c.id);
+        if (!w.convs.length) w.convs.push(newConv());
+        if (!w.convs.some((x) => x.id === state.activeConv)) state.activeConv = w.convs[0].id;
+        save(); renderAll(); applyDraft();
+      });
+      box.appendChild(el);
+    });
+  }
+  // 线条风格文件夹图标（跟随文字颜色，透明背景）
+  const ICON_FOLDER =
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l1.8 2.2h7.2A1.5 1.5 0 0 1 19 9.7v7.8A1.5 1.5 0 0 1 17.5 19h-13A1.5 1.5 0 0 1 3 17.5z"/>' +
+    '</svg>';
+
+
+  function renderHeader() {
+    const w = ws(), c = conv();
+    $("convTitle").textContent = c.title || I18N.t("新会话");
+    $("chipFolder").innerHTML = ICON_FOLDER + "<span>" + esc(w.folder || I18N.t("未设置")) + "</span>";
+    $("chipFolder").title = (w.folder || I18N.t("未设置")) + (w.legacy ? I18N.t("（旧路径，可在设置里迁移）") : I18N.t("（只读；总工作区在设置里改）"));
+    $("chipListing").textContent = I18N.t(w.includeListing ? "清单 开" : "清单 关");
+    $("chipListing").classList.toggle("on", !!w.includeListing);
+    $("chipListing").title = w.includeListing
+      ? I18N.t("sent 时会把该目录的顶层清单放进系统提示词") : I18N.t("点击开关：把目录清单放进上下文");
+
+    // 会话绑定的模型 vs 服务端当前模型
+    const sel = $("model");
+    const warn = $("modelWarn");
+    const bound = c.model || "";
+    if (sel && bound) {
+      const has = Array.prototype.some.call(sel.options, (o) => o.value === bound);
+      if (has && !busy) sel.value = bound;
+      if (bound && modelId && bound !== modelId) {
+        warn.style.display = "";
+        warn.textContent = I18N.t("≠ 原用 {name}", { name: bound });
+        warn.title = I18N.t("本会话之前用的是「{prev}」，当前服务端加载的是「{cur}」", { prev: bound, cur: modelId });
+      } else {
+        warn.style.display = "none";
+      }
+    } else if (warn) {
+      warn.style.display = "none";
+    }
+    updatePermChip();   // 换模型后工具上限/联网跟着这张卡变
+    updateMaxtokInfo();
+  }

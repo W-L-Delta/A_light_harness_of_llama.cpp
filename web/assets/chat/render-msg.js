@@ -1,0 +1,273 @@
+// render-msg.js —— 消息渲染（气泡、思考过程、用量条、代码复制、重新生成/删除本轮）
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  function modelAvatar(id) {
+    if (!id) return "/skins/icons/default.png";
+    if (cfgAvatars[id]) return cfgAvatars[id];
+    // 不再按模型家族选图：家族概念已移除，默认图标只有一张
+    return "/skins/icons/default.png";
+  }
+
+  function userAvatar() {
+    return (state && state.settings && state.settings.userAvatar) || "/assets/avatars/user.png";
+  }
+
+  // 模型 id → 显示名（控制台「显示名」里配的，没配就用 id）
+  function nameFor(id) {
+    const t = String(id || "").trim();
+    if (!t) return "";
+    const c = (modelCatalog || []).find((x) => x.id === t);
+    return cfgNames[t] || (c && c.label) || t;
+  }
+
+  // 模型有时会把历史里的 [标识] 学过去，或把 </think> 漏进正文，这里清掉
+  function sanitizeAnswer(text) {
+    let t = String(text || "");
+    let guard = 0;
+    // 开头的 think 残片
+    while (guard++ < 4) {
+      const m = /^\s*<\/?think>\s*/i.exec(t);
+      if (!m) break;
+      t = t.slice(m[0].length);
+    }
+
+    return t.replace(/^\s+/, "");
+  }
+
+  // 头像上显示模型短名（长名截断，悬停看全称）
+  function shortModel(m) {
+    const t = nameFor(m);
+    if (!t) return "AI";
+    return t.length > 16 ? t.slice(0, 15) + "…" : t;
+  }
+
+  function addRow(role, text, images, files, reasoning, model) {
+    const row = document.createElement("div");
+    row.className = "row " + role;
+    const isUser = role === "user";
+    const userName = (state && state.settings && state.settings.userName) || "我";
+    const label = isUser ? userName : shortModel(model);
+    const av = isUser ? userAvatar() : modelAvatar(model);
+    row.innerHTML = '<div class="av' + (isUser ? "" : " model") + '" title="'
+      + esc(isUser ? userName : (nameFor(model) || "AI") + (model && nameFor(model) !== model ? "（" + model + "）" : ""))
+      + '"><img src="' + esc(av) + '" alt=""></div><div class="bub"></div>';
+    const bub = row.querySelector(".bub");
+    bub.innerHTML = md(text || "");
+    enhanceCode(bub);   // 代码块加复制按钮
+    // 思考过程：只用于显示，绝不回传给模型（见 toApiMessage）
+    if (role === "assistant" && reasoning) {
+      bub.insertAdjacentHTML("afterbegin", buildThink(reasoning));
+    }
+    if (files && files.length) {
+      const fbox = document.createElement("div");
+      fbox.className = "msg-files";
+      files.forEach((f) => {
+        const c = document.createElement("span");
+        c.className = "file-chip";
+        c.textContent = "📄 " + f.name + "（" + f.chars + " 字）";
+        fbox.appendChild(c);
+      });
+      bub.appendChild(fbox);
+    }
+    if (images && images.length) {
+      const box = document.createElement("div");
+      box.className = "msg-imgs";
+      images.forEach((u) => {
+        const im = document.createElement("img");
+        im.src = u;
+        im.addEventListener("click", () => showImage(u));
+        box.appendChild(im);
+      });
+      bub.appendChild(box);
+    }
+    $("thread").appendChild(row);
+    scrollBottom();
+    return bub;
+  }
+
+  // 注意：reasoning（思考过程）只存不传。回传会白吃几百到上千 token，
+  // 且 DeepSeek 官方建议 reasoning_content 不放进后续 messages。
+  // 思考过程落盘上限：避免把超长推演写进会话文件
+  const MAX_REASONING = 20000;
+  function capReasoning(s) {
+    const t = s || "";
+    return t.length > MAX_REASONING ? (t.slice(0, MAX_REASONING) + "\n…（思考过长，已截断）") : t;
+  }
+
+  // ---------------- 每条回答的用量条 ----------------
+  // meta = { p: prompt, c: completion, t: 合计, ms: 本轮耗时, at: 完成时间戳 }
+  // 跟 reasoning 一样存进消息对象 → 随会话落盘，刷新/换设备后还在；不会回传给模型
+  function fmtTok(n) {
+    const v = Math.max(0, Number(n) || 0);
+    if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
+    if (v >= 1e4) return Math.round(v / 1e3) + "K";
+    if (v >= 1e3) return (v / 1e3).toFixed(1) + "K";
+    return String(v);
+  }
+  function fmtClock(at) {
+    const d = new Date(Number(at) || Date.now());
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+  async function copyText(text) {
+    const t = String(text || "");
+    if (!t) return false;
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* 回退 */ }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = t;
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) { return false; }
+  }
+  function appendMsgMeta(bub, meta, text, isLast) {
+    if (!bub || !meta) return;
+    const tok = Math.max(0, Number(meta.t) || 0);
+    const ms = Math.max(0, Number(meta.ms) || 0);
+    const speed = (Number(meta.c) > 0 && ms > 0) ? (Number(meta.c) / (ms / 1000)) : 0;
+    const box = document.createElement("div");
+    box.className = "amsg-meta";
+    box.innerHTML =
+      '<button class="copy" type="button" title="复制这条回答的原文">⧉ 复制</button>'
+      // 只有最后一条回答能重新生成/删除：中间的轮次一改，后面的对话和工具调用就接不上了
+      + (isLast ? '<button class="act regen" type="button" title="重新生成这条回答">↻ 重新生成</button>'
+                + '<button class="act del" type="button" title="删除这一轮（提问+回答）">✕ 删除本轮</button>' : "")
+      + (tok ? '<span class="tok" title="prompt ' + (Number(meta.p) || 0)
+              + " · completion " + (Number(meta.c) || 0) + '">⚡ ' + fmtTok(tok) + " tok</span>" : "")
+      + (speed ? '<span class="spd" title="completion ÷ 本轮耗时">' + speed.toFixed(1) + " tok/s</span>" : "")
+      + '<span class="spacer"></span>'
+      + (meta.at ? '<span class="atime" title="回答完成时间">' + fmtClock(meta.at) + "</span>" : "");
+    const btn = box.querySelector(".copy");
+    if (btn) {
+      btn.addEventListener("click", async () => {
+        const ok = await copyText(text);
+        btn.classList.toggle("ok", ok);
+        btn.textContent = ok ? "✓ 已复制" : "× 复制失败";
+        clearTimeout(btn._t);
+        btn._t = setTimeout(() => { btn.textContent = "⧉ 复制"; btn.classList.remove("ok"); }, 1500);
+      });
+    }
+    const regen = box.querySelector(".regen");
+    if (regen) regen.addEventListener("click", () => regenerateAnswer());
+    const del = box.querySelector(".del");
+    if (del) del.addEventListener("click", () => deleteRound());
+    bub.appendChild(box);
+  }
+
+  // 给渲染出来的代码块加「复制」按钮（hover 出现；innerHTML 重绘后要重新加）
+  function enhanceCode(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll("pre").forEach((pre) => {
+      if (pre.querySelector(".code-copy")) return;
+      const code = pre.querySelector("code");
+      if (!code || !code.textContent.trim()) return;
+      const btn = document.createElement("button");
+      btn.className = "code-copy";
+      btn.type = "button";
+      btn.textContent = "复制";
+      btn.title = I18N.t("复制这段代码");
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const ok = await copyText(code.textContent.replace(/\n$/, ""));
+        btn.classList.toggle("ok", ok);
+        btn.textContent = ok ? "已复制" : "失败";
+        clearTimeout(btn._t);
+        btn._t = setTimeout(() => { btn.textContent = "复制"; btn.classList.remove("ok"); }, 1400);
+      });
+      pre.appendChild(btn);
+    });
+  }
+
+  // 单轮工具输出总预算：小模型上下文有限，工具结果堆太多会把问题和历史挤掉
+  let toolBudgetLeft = 20000;
+  function clipToolOutput(text) {
+    const cap = Math.min(8000, Math.max(0, toolBudgetLeft));
+    if (text.length <= cap) { toolBudgetLeft -= text.length; return text; }
+    toolBudgetLeft -= cap;
+    return text.slice(0, cap) + "\n…（本轮工具输出已达上限，需要细节请缩小范围再查）";
+  }
+
+  // 「重新生成」和「删除本轮」都只作用于最后一轮：中间的轮次一动，后面的 tool_calls 配对就断了
+  function lastUserIndex(c) {
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === "user") return i;
+    }
+    return -1;
+  }
+  async function regenerateAnswer() {
+    if (busy) return;
+    const c = conv();
+    const ui = lastUserIndex(c);
+    if (ui < 0) return;
+    c.messages.splice(ui + 1);      // 丢掉这轮的回答（含工具消息），提问保留
+    save();
+    renderChat();
+    await send({ regen: true });
+  }
+  async function deleteRound() {
+    if (busy) return;
+    const c = conv();
+    const ui = lastUserIndex(c);
+    if (ui < 0) return;
+    const ok = await confirmDlg(I18N.t("删除这一轮"), I18N.t("删掉这一轮的提问和回答？此操作不可撤销。"));
+    if (!ok) return;
+    c.messages.splice(ui);
+    save();
+    renderChat();
+    toast("已删除这一轮");
+  }
+
+  // 这个会话里参与过的模型（去重，含当前选中的）
+
+  // 多模型会话：给每条助手消息加 [模型名] 前缀，让当前模型知道哪句是谁说的
+  function toApiMessage(m, tag) {
+    const withTag = (msg) => {
+      // 已移除多模型会话：不再给助手消息加 [模型名] 前缀
+      return msg;
+    };
+    if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
+    if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
+    if (m.role === "assistant" && m.tool_calls) {
+      return { role: "assistant", content: m.content || "", tool_calls: m.tool_calls };
+    }
+    if (!m.images || !m.images.length) {
+      const msg = { role: m.role, content: m.content };
+      return withTag(msg);
+    }
+    const parts = [];
+    if (m.content) parts.push({ type: "text", text: m.content });
+    m.images.forEach((u) => parts.push({ type: "image_url", image_url: { url: u } }));
+    return withTag({ role: m.role, content: parts });
+  }
+  function renderChat() {
+    // 流式输出期间不要重建线程，否则实时气泡会被销毁
+    if (streamingConv && conv().id === streamingConv) return;
+    const box = $("thread");
+    box.innerHTML = "";
+    const c = conv();
+    if (!c.messages.length) {
+      box.innerHTML = '<div class="empty"><b>开始新的对话</b></div>';
+      return;
+    }
+    c.messages.forEach((m, i) => {
+      if (m.role === "tool" || m.role === "system") return;
+      const hasText = !!(m.content && m.content.trim());
+      const bub = (m.tool_calls && !hasText && !m.reasoning)
+        ? null : addRow(m.role, m.content, m.images, m.files, m.reasoning, m.model || c.model || "");
+      // 历史回答：用量条跟思考过程一样从消息里恢复（只有最后一条显示重新生成/删除）
+      if (bub && m.role === "assistant" && m.meta) {
+        appendMsgMeta(bub, m.meta, m.content, i === c.messages.length - 1);
+      }
+      if (m.role === "assistant" && Array.isArray(m.created)) m.created.forEach((f) => renderFilePill($("thread"), f));
+      if (m.tool_calls) {
+        m.tool_calls.forEach((tc) => {
+          const tr = c.messages.slice(i + 1).find((x) => x.role === "tool" && x.tool_call_id === tc.id);
+          renderTrace(bub, tc, tr ? tr.content : "");
+        });
+      }
+    });
+  }
+  function scrollBottom() { const c = $("chatScroll"); if (c) c.scrollTop = c.scrollHeight; }
