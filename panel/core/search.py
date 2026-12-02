@@ -12,7 +12,7 @@ import re
 import time
 import urllib.parse
 
-from core import htmltext, net
+from core import htmltext, net, providers
 from core.webconf import WEB
 def _clean_snippet(text: str) -> str:
     text = html_mod.unescape(text or "")
@@ -246,6 +246,38 @@ def engine_pool() -> list[str]:
     return pool
 
 
+PROVIDER_LABELS = {
+    "bing": "Bing",
+    "360": "360",
+    **providers.LABELS,
+}
+
+
+def engine_label_of(name: str) -> str:
+    """引擎 / provider 的展示名。"""
+    key = str(name or "").strip().lower()
+    return PROVIDER_LABELS.get(key, str(name or "未知"))
+
+
+def provider_chain(query: str = "") -> list[str]:
+    """按优先级排出一条搜索链：
+
+    自建 SearXNG → 自定义 JSON API → 垂类定向（百科/GitHub/arXiv/HN）→ 网页引擎主/兜底。
+    用户没配前两级时，行为与旧版完全一致（只有 bing / 360）。
+    """
+    chain: list[str] = []
+    chain += providers.configured()
+    chain += providers.vertical_hits(query or "")
+    chain += engine_pool()
+    seen: set[str] = set()
+    out: list[str] = []
+    for name in chain:
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
 def engine_ready(name: str) -> bool:
     st = _ENGINE_STATE.get(name) or {}
     return float(st.get("until", 0)) <= time.time()
@@ -269,7 +301,7 @@ def engine_note(name: str, ok: bool) -> None:
 def engine_status() -> dict:
     now = time.time()
     out = {}
-    for name in engine_pool():
+    for name in provider_chain(""):
         st = _ENGINE_STATE.get(name) or {}
         left = float(st.get("until", 0)) - now
         out[name] = {"ok": int(st.get("ok", 0)), "fails": int(st.get("fails", 0)),
@@ -292,6 +324,9 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
     def _one(eng: str) -> tuple[list[tuple[str, str, str]], str]:
         if eng == "360":
             return _fetch_360_pool(query, pages)
+        if eng in providers.PROVIDERS:
+            # provider 只返回结果行、没有可展示的落地页；引擎名由上层补
+            return providers.fetch(eng, query, max(10, int(pages) * 10)), ""
         q = urllib.parse.quote(query)
         seen: set[str] = set()
         rows: list[tuple[str, str, str]] = []
@@ -421,9 +456,10 @@ def web_search(query: str, count: int = 5) -> str:
 
     # 缓存 key 必须包含影响结果的参数，否则改 count / 引擎池后会命中旧结果
     cache_key = "|".join([
-        q, str(n), str(pages), ",".join(engine_pool()),
+        q, str(n), str(pages), ",".join(provider_chain(q)),
         "1" if WEB.get("jina", True) else "0",
         "1" if WEB.get("site_api", True) else "0",
+        str(WEB.get("searxng") or ""), str(WEB.get("custom_api") or ""),
     ])
     cached = _SEARCH_CACHE.get(cache_key)
     if cached and time.time() - cached[0] < SEARCH_CACHE_TTL:
@@ -436,11 +472,11 @@ def web_search(query: str, count: int = 5) -> str:
         while len(_SEARCH_CACHE) > 64:
             _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
 
-    engines = engine_pool() or ["bing"]
+    engines = provider_chain(q) or ["bing"]
     cooled = [e for e in engines if not engine_ready(e)]
     engines = [e for e in engines if engine_ready(e)]
     if not engines:                     # 全都在熔断：这次照旧试一遍
-        engines = engine_pool() or ["bing"]
+        engines = provider_chain(q) or ["bing"]
         cooled = []
 
     budget = float(WEB.get("search_budget", 90) or 90)
@@ -528,18 +564,20 @@ def web_search(query: str, count: int = 5) -> str:
         return text
 
     picked = best["rows"][:n]
-    engine_label = "Bing" if best["engine"] == "bing" else "360"
+    label = engine_label_of(best["engine"])
     lines = []
     if best["query"] != q:
         lines.append(f"（原查询「{q}」相关性不足，已自动改用「{best['query']}」重试）")
     if best["engine"] != engines[0]:
-        lines.append(f"（{engines[0]} 无可用结果，已自动切到 {engine_label}）")
+        lines.append(f"（{engine_label_of(engines[0])} 无可用结果，已自动切到 {label}）")
     if cooled:
-        lines.append(f"（{'、'.join(cooled)} 连续失败已临时停用，稍后自动恢复）")
-    used = "、".join(dict.fromkeys([x["engine"] for x in results if x["rows"]]))
-    fused_note = f"{used} 融合" if len([x for x in results if x["rows"]]) > 1 else engine_label
+        cooled_note = "、".join(engine_label_of(c) for c in cooled)
+        lines.append(f"（{cooled_note} 连续失败已临时停用，稍后自动恢复）")
+    used = "、".join(dict.fromkeys([engine_label_of(x["engine"]) for x in results if x["rows"]]))
+    fused_note = f"{used} 融合" if len([x for x in results if x["rows"]]) > 1 else label
     lines.append(f"搜索：{best['query']}（{fused_note}，候选 {best['pool']} 条，采用 {len(picked)} 条）")
-    lines.append(f"来源：{best['final']}")
+    src = best["final"] or f"（{label} 接口）"
+    lines.append(f"来源：{src}")
     lines.append("")
     for i, (title, link, desc) in enumerate(picked, 1):
         lines.append(f"{i}. {title}")

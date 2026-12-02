@@ -382,7 +382,8 @@ def post_10_web_config(h, path, payload, A):
                 "render", "render_timeout", "render_max_kb", "site_api",
                 "search_fallback", "jina", "jina_base", "use_system_proxy",
                 "engine_fail_limit", "engine_cooldown", "fallback",
-                "fetch_pages", "scan_pages"):
+                "fetch_pages", "scan_pages", "searxng", "custom_api",
+                "custom_api_headers"):
         if key in payload:
             val = payload[key]
             if key in bool_keys:

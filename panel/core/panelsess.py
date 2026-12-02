@@ -78,6 +78,9 @@ def web_cfg(values: dict) -> dict:
         "engine_cooldown": as_int(cfg_get(values, "web", "engine_cooldown", "300"), 300),
         "jina": cfg_get(values, "web", "jina", "true").strip().lower() in ("true", "1", "yes", "on"),
         "jina_base": cfg_get(values, "web", "jina_base", "https://r.jina.ai/"),
+        "searxng": cfg_get(values, "web", "searxng", "").strip(),
+        "custom_api": cfg_get(values, "web", "custom_api", "").strip(),
+        "custom_api_headers": cfg_get(values, "web", "custom_api_headers", "").strip(),
     }
 
 

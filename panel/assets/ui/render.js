@@ -154,6 +154,8 @@
     $("#webFallbackSearchLbl").textContent = web.search_fallback ? T("搜索兜底") : T("搜索兜底关");
     const wj = $("#webJina"); if (wj) { wj.checked = web.jina !== false; $("#webJinaLbl").textContent = wj.checked ? T("Jina 兜底") : T("Jina 兜底关"); }
     const wp = $("#webProxy"); if (wp) { wp.checked = !!web.use_system_proxy; $("#webProxyLbl").textContent = wp.checked ? T("系统代理") : T("直连"); }
+    const wsx = $("#webSearxng"); if (wsx && document.activeElement !== wsx) wsx.value = web.searxng || "";
+    const wca = $("#webCustomApi"); if (wca && document.activeElement !== wca) wca.value = web.custom_api || "";
     const we = $("#webEngines");
     if (we) {
       const st = web.engines || {};
@@ -357,6 +359,10 @@
     $("#webProxyLbl").textContent = on ? T("系统代理") : T("直连");
     saveWeb({ use_system_proxy: on }, () => { e.target.checked = !on; });
   });
+  const wsxEl = $("#webSearxng");
+  if (wsxEl) wsxEl.addEventListener("change", (e) => saveWeb({ searxng: e.target.value.trim() }));
+  const wcaEl = $("#webCustomApi");
+  if (wcaEl) wcaEl.addEventListener("change", (e) => saveWeb({ custom_api: e.target.value.trim() }));
 
   $("#webEnabled").addEventListener("change", async (e) => {
     const on = e.target.checked;
