@@ -106,7 +106,8 @@
     const custom = themeFor(model);
     // 优先级：模型卡主题色 > 设置里的默认主题色 > 默认主题自带色
     const accent = custom.accent || cfg.accent || "";
-    const imageUrl = custom.image || "";
+    // sidecar 里的字段叫 background（不是 image）
+    const imageUrl = custom.background || "";
     const brandName = $("brandName");
     if (brandName) {
       const label = skin.title || "llama.cpp";
