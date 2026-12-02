@@ -10,6 +10,8 @@ sys.path.insert(0, str(ROOT / "panel"))
 
 import tools  # noqa: E402
 from core import net as net_mod  # noqa: E402
+from core import fetch as fetch_mod  # noqa: E402
+from core import search as search_mod  # noqa: E402
 
 RSS_OK = (
     '<rss><channel><item><title>alpha beta</title>'
@@ -34,10 +36,10 @@ class _WebTestCase(unittest.TestCase):
             "jina": False,
             "site_api": False,
         })
-        tools.clear_search_cache()
-        tools._ENGINE_STATE.clear()
-        self.addCleanup(tools.clear_search_cache)
-        self.addCleanup(tools._ENGINE_STATE.clear)
+        search_mod.clear_search_cache()
+        search_mod._ENGINE_STATE.clear()
+        self.addCleanup(search_mod.clear_search_cache)
+        self.addCleanup(search_mod._ENGINE_STATE.clear)
 
     def _restore_web(self):
         tools.WEB.clear()
@@ -48,20 +50,20 @@ class SearchFailureTest(_WebTestCase):
     def test_fetch_pool_raises_runtime_error_not_name_error(self):
         with mock.patch.object(net_mod, "_http_get", side_effect=OSError("network down")):
             with self.assertRaises(RuntimeError) as ctx:
-                tools._fetch_pool("alpha", 1, "bing")
+                search_mod._fetch_pool("alpha", 1, "bing")
         self.assertIn("network down", str(ctx.exception))
         self.assertIn("bing", str(ctx.exception))
 
     def test_360_fetch_pool_reports_failure(self):
         with mock.patch.object(net_mod, "_http_get", side_effect=OSError("network down")):
             with self.assertRaises(RuntimeError) as ctx:
-                tools._fetch_pool("alpha", 1, "360")
+                search_mod._fetch_pool("alpha", 1, "360")
         self.assertIn("360", str(ctx.exception))
 
     def test_all_engines_failed_branch_reachable(self):
         with mock.patch.object(net_mod, "_http_get", side_effect=OSError("network down")):
             with self.assertRaises(ValueError) as ctx:
-                tools.web_search("alpha")
+                search_mod.web_search("alpha")
         message = str(ctx.exception)
         self.assertIn("搜索引擎全部失败", message)
         # 要提示这是网络/反爬故障，而不是「网上没有」
@@ -76,9 +78,9 @@ class SearchFailureTest(_WebTestCase):
             return ("https://cn.bing.com/search", "application/rss+xml", RSS_OK)
 
         with mock.patch.object(net_mod, "_http_get", side_effect=fake_http):
-            first = tools.web_search("alpha")
+            first = search_mod.web_search("alpha")
             after_first = len(calls)
-            second = tools.web_search("alpha")
+            second = search_mod.web_search("alpha")
         self.assertIn("alpha beta", first)
         self.assertEqual(first, second)
         self.assertEqual(len(calls), after_first, "第二次同一查询应命中缓存，不再发网络请求")
@@ -90,8 +92,8 @@ class SnippetEngineLabelTest(_WebTestCase):
         rows = [("示例标题", "https://example.com/a", "示例描述")]
         fake_fetch = lambda *a, **k: (rows, "https://cn.bing.com/search?q=example", "bing")
         with mock.patch.object(net_mod, "safe_url", lambda url: url), \
-             mock.patch.object(tools, "_fetch_pool", side_effect=fake_fetch):
-            text = tools.search_snippets("https://example.com/page")
+             mock.patch.object(search_mod, "_fetch_pool", side_effect=fake_fetch):
+            text = fetch_mod.search_snippets("https://example.com/page")
         first_line = text.splitlines()[0]
         self.assertIn("引擎：Bing", first_line)
         self.assertNotIn("https://", first_line)
@@ -100,8 +102,8 @@ class SnippetEngineLabelTest(_WebTestCase):
         rows = [("示例标题", "https://example.com/a", "")]
         fake_fetch = lambda *a, **k: (rows, "https://www.so.com/s?q=x", "360")
         with mock.patch.object(net_mod, "safe_url", lambda url: url), \
-             mock.patch.object(tools, "_fetch_pool", side_effect=fake_fetch):
-            text = tools.search_snippets("https://example.com/page")
+             mock.patch.object(search_mod, "_fetch_pool", side_effect=fake_fetch):
+            text = fetch_mod.search_snippets("https://example.com/page")
         self.assertIn("引擎：360", text.splitlines()[0])
 
 
