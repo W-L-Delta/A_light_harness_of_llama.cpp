@@ -222,7 +222,7 @@ class FsListCompatTest(unittest.TestCase):
 
 
 class GuardHostOriginTest(unittest.TestCase):
-    class _Handler:
+    class _Handler(app.Handler):     # 继承真实 Handler：_guard 读的是类属性
         def __init__(self, headers):
             self.headers = headers
             self.errors = []
@@ -231,15 +231,16 @@ class GuardHostOriginTest(unittest.TestCase):
             self.errors.append((message, status))
 
     def setUp(self):
-        self._old_port = app.PANEL_PORT
-        self._old_bind = app.BIND_HOST
-        app.PANEL_PORT = 18090
-        app.BIND_HOST = "127.0.0.1"
+        # 拆分后 _guard 在 httpbase.PanelHTTPBase 里，端口/绑定地址是 Handler 的类属性
+        self._old_port = app.Handler.panel_port
+        self._old_bind = app.Handler.bind_host
+        app.Handler.panel_port = 18090
+        app.Handler.bind_host = "127.0.0.1"
         self.addCleanup(self._restore)
 
     def _restore(self):
-        app.PANEL_PORT = self._old_port
-        app.BIND_HOST = self._old_bind
+        app.Handler.panel_port = self._old_port
+        app.Handler.bind_host = self._old_bind
 
     def _guard(self, **headers):
         handler = self._Handler(headers)

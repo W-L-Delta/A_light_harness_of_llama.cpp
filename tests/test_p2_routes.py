@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "panel"))
 
 import app  # noqa: E402
+import ops  # noqa: E402
 from api import post_routes  # noqa: E402
 
 
@@ -49,17 +50,18 @@ class AsBoolTest(unittest.TestCase):
 class KeepaliveBoolRouteTest(unittest.TestCase):
     def setUp(self):
         self.seen = []
-        self._old = app.set_keepalive
+        # _keepalive 现在在 ops.OpsMixin 里，patch 目标要指到 ops
+        self._old = ops.set_keepalive
 
         def fake_set_keepalive(enabled):
             self.seen.append(enabled)
             return {"enabled": enabled}
 
-        app.set_keepalive = fake_set_keepalive
+        ops.set_keepalive = fake_set_keepalive
         self.addCleanup(self._restore)
 
     def _restore(self):
-        app.set_keepalive = self._old
+        ops.set_keepalive = self._old
 
     def _call(self, payload):
         handler = _FakeHandler()

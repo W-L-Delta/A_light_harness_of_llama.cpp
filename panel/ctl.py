@@ -1,0 +1,290 @@
+# -*- coding: utf-8 -*-
+"""控制面（不碰 HTTP 的纯业务）：
+
+* 工具配置与执行（含 shell 白名单/确认闸门）
+* 模型信任等级（问不问 / 问多细 / 能连用几步）
+* /api/state 的状态汇总
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+import i18n as local_i18n
+import tools as local_tools
+from config import (CONF, ROOT, backup_conf, cfg_get, parse_conf, resolve_path,
+                    update_conf)
+from core import authguard, modellook, shellguard
+from core.gguf import gguf_meta
+from core.jobrunner import JOB
+from core.panelhwinfo import gpu_info, memory_info
+from core.panelfs import _protected_path_reason
+from core.panelpaths import (CREATE_NO_WINDOW, IS_WIN, PID_FILE, log)
+from core.panelproc import (CACHE_TYPES, health, keepalive_state, last_eval,
+                            loaded_model, pid_alive, pool_cfg,
+                            pool_instance_info, server_port)
+from core.panelsess import chat_cfg, tools_state, web_cfg
+from core.tuning import SAMPLING_KEYS
+from core.workspace import normalize_workspace  # noqa: F401  (保持与 app 原导入一致)
+from models import (ROLE_KEY_RE, all_roles, as_int, build_models, card_settings,
+                    family_of, image_size, quant_of)
+from trust import (TRUST_ASK_MODES, TRUST_LEVELS, trust_judge, trust_policy)
+
+
+def apply_tool_config(payload: dict) -> dict:
+    level = str(payload.get("level") or "off").strip().lower()
+    if level not in local_tools.LEVELS:
+        raise ValueError("level 只能是 off / read / write / full")
+    updates = {"tools": {"level": level}}
+    ws = str(payload.get("workspace") or "").strip()
+    if ws:
+        try:
+            target = Path(ws).expanduser()
+        except RuntimeError:
+            raise ValueError(f"无法展开用户目录：{ws}") from None
+        if not target.is_absolute():
+            raise ValueError(f"工作区必须是绝对路径：{ws}")
+        if not target.is_dir():
+            # 工作区本来就是「用来放文件的目录」，不存在就建出来，别为难用户；
+            # 但和 fs_mkdir 用同一套安全边界，别让接口变成任意建目录。
+            reason = _protected_path_reason(target)
+            if reason:
+                raise ValueError(reason)
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise ValueError(f"无法创建工作区目录 {target}：{exc}") from exc
+        updates["tools"]["workspace"] = str(target)
+    update_conf(updates)
+    return tools_state()
+
+
+def exec_tool(payload: dict) -> dict:
+    name = str(payload.get("name") or "")
+    args = payload.get("args") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            raise ValueError("args 不是合法 JSON")
+    st = tools_state()
+    values = parse_conf()
+    local_tools.set_web_config(web_cfg(values))
+    level = str(payload.get("level") or st["level"]).strip().lower()
+    if level not in local_tools.LEVELS:
+        raise ValueError("level 非法")
+    role = str(payload.get("role") or "").strip().lower()
+    web_ok = None
+    if role and role in all_roles(values):
+        # 按卡上限：会话里选得再高，也不能越过这张卡自己的上限
+        card = card_settings(values, role)
+        card_ceiling = card.get("tools_level") or "off"
+        web_ok = bool(card.get("web"))
+        if local_tools.LEVELS[level] > local_tools.LEVELS.get(card_ceiling, 0):
+            raise ValueError(f"「{role}」这张卡的工具上限是 {card_ceiling}，不能按 {level} 执行")
+        if name in ("web_search", "web_fetch") and not card.get("web"):
+            return {"ok": False, "tool": name, "error": f"「{role}」这张卡没有开联网",
+                    "hint": "在这张卡的一键配置里打开联网，或换一张允许联网的卡"}
+    if local_tools.LEVELS[level] > local_tools.LEVELS[st["ceiling"]]:
+        raise ValueError(f"超出本机允许的上限（{st['ceiling']}）")
+    # 会话按自己的工作区文件夹指定沙箱根；没传才用 [tools] workspace 的默认值。
+    # 只接受绝对、存在、是目录的路径，避免相对路径在面板进程 cwd 下解析出歧义。
+    workspace = st["workspace"]
+    ws_param = str(payload.get("workspace") or "").strip()
+    if ws_param:
+        try:
+            p = Path(ws_param).expanduser()
+        except RuntimeError:
+            return {"ok": False, "tool": name, "error": f"无法展开用户目录：{ws_param}",
+                    "hint": "点聊天顶栏的文件夹重新选一个目录"}
+        if not p.is_absolute():
+            return {"ok": False, "tool": name, "error": "工作区必须是绝对路径",
+                    "hint": "点聊天顶栏的文件夹重新选一个目录"}
+        try:
+            p = p.resolve()
+        except OSError as exc:  # noqa: BLE001
+            return {"ok": False, "tool": name, "error": f"工作区路径无法解析：{exc}",
+                    "hint": "点聊天顶栏的文件夹重新选一个目录"}
+        if not p.is_dir():
+            return {"ok": False, "tool": name, "error": f"工作区目录不存在：{p}",
+                    "hint": "点聊天顶栏的文件夹重新选一个存在的目录"}
+        workspace = str(p)
+    # shell 是唯一能在本机产生副作用的工具：没有显式 confirm 一律不执行。
+    # 「完全权限 + 从不询问」这条最容易打穿的路，前端也会强制确认一次。
+    shell_command = ""
+    shell_risks: list[str] = []
+    if name == "shell":
+        shell_command = str(args.get("command") or "") if isinstance(args, dict) else ""
+        shell_risks = shellguard.risk_reasons(shell_command)
+        if not bool(payload.get("confirm")):
+            shellguard.audit({"event": "shell-refused", "reason": "no-confirm",
+                              "command": shell_command[:2000], "level": level, "role": role,
+                              "workspace": workspace, "risks": shell_risks})
+            return {"ok": False, "tool": name, "needs_confirm": True, "risks": shell_risks,
+                    "error": "shell 需要用户显式确认后才执行",
+                    "hint": "在聊天弹窗里点「允许」；「完全权限 + 从不询问」下也会强制确认一次"}
+        # 可选白名单：留空不限制；配了就必须全部命中（逐段检查命令，见 shellguard）
+        blocked = shellguard.check_policy(
+            shell_command, workspace,
+            shellguard.parse_allow(cfg_get(values, "shell", "allow_commands", "")),
+            shellguard.parse_allow(cfg_get(values, "shell", "allow_dirs", "")),
+        )
+        if blocked:
+            shellguard.audit({"event": "shell-refused", "reason": blocked["reason"],
+                              "command": shell_command[:2000], "level": level, "role": role,
+                              "workspace": workspace, "risks": shell_risks})
+            return {"ok": False, "tool": name, "error": blocked["error"],
+                    "hint": blocked["hint"], "risks": shell_risks}
+
+    result = local_tools.run(name, args, level, workspace, web_ok=web_ok)
+    result = local_i18n.localize_tool_result(
+        name, result, local_i18n.normalize_lang(payload.get("lang")))
+    if name == "shell":
+        m = re.search(r"exit=(-?\d+)", str(result.get("output") or ""))
+        shellguard.audit({"event": "shell-run", "command": shell_command[:2000],
+                          "exit": int(m.group(1)) if m else None,
+                          "ok": result.get("ok"), "elapsed": result.get("elapsed"),
+                          "level": level, "role": role, "workspace": workspace,
+                          "risks": shell_risks})
+    log(f"tool {name} level={level} role={role or '-'} ceiling={st['ceiling']} ok={result.get('ok')}")
+    return result
+
+
+def trust_suggestion(values: dict, role: str) -> dict:
+    info = build_models(values).get(role) or {}
+    rel = info.get("file") or ""
+    return trust_judge(gguf_meta(info.get("path") or ""), info.get("size") or 0,
+                        quant_of(rel), info.get("family") or "", rel)
+
+
+def trust_from_file(rel: str) -> dict:
+    """建卡时还没写配置，直接按文件判。"""
+    try:
+        path = resolve_path(rel)
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    return trust_judge(gguf_meta(str(resolve_path(rel)) if rel else ""), size,
+                        quant_of(rel), family_of(rel), rel)
+
+
+def set_trust(payload: dict) -> dict:
+    values = parse_conf()
+    role = str(payload.get("model") or "").strip().lower()
+    roles = all_roles(values)
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    level = str(payload.get("trust") or "").strip().lower()
+    if level not in TRUST_LEVELS:
+        raise ValueError("信任等级只能是 conservative / standard / lenient / custom")
+    section = "gpu" if role == "base" else role
+    update = {"trust": level}
+    if level == "custom":
+        ask = str(payload.get("ask") or "kind").strip().lower()
+        if ask not in TRUST_ASK_MODES:
+            raise ValueError("询问策略只能是 always / kind / risk / never")
+        steps = max(1, min(50, as_int(payload.get("steps"), 8)))
+        update["trust_ask"] = ask
+        update["trust_steps"] = str(steps)
+    backup_conf()
+    update_conf({section: update})
+    log(f"trust set: {role} -> {level}"
+        + (f" ask={update.get('trust_ask')} steps={update.get('trust_steps')}" if level == "custom" else ""))
+    return {"ok": True, "role": role, **trust_policy(parse_conf(), role)}
+
+
+def load_conf_for_state() -> tuple[dict, str]:
+    """读取配置，区分「不存在」与「存在但为空/损坏」。
+
+    * 文件不存在：FileNotFoundError（前端显示明确的「找不到配置文件」）；
+    * 文件存在但解析不出任何内容（空文件 / 损坏 / 读到一半被清空）：
+      返回空配置 + 一句 warning，让 /api/state 照常出页面，而不是 500。
+    """
+    values = parse_conf()
+    if values:
+        return values, ""
+    if not CONF.exists():
+        raise FileNotFoundError(f"找不到配置文件: {CONF}")
+    return {}, (f"配置文件为空或无法解析：{CONF}"
+                "（当前按默认值显示；写配置前请先检查该文件是否损坏）")
+
+
+def build_state() -> dict:
+    values, warning = load_conf_for_state()
+    if warning:
+        log(f"WARN {warning}")
+
+    port = server_port(values)
+    alive = health(port)
+    loaded = loaded_model(port) if alive else None
+
+    pid = 0
+    try:
+        pid = int(PID_FILE.read_text(encoding="utf-8-sig").strip())
+    except (OSError, ValueError):
+        pid = 0
+
+    uptime = 0
+    try:
+        uptime = int(time.time() - PID_FILE.stat().st_mtime)
+    except OSError:
+        pass
+
+    models_all = build_models(values)
+    # 所有槽位都给前端：没有模型文件的槽位由前端显示成「空卡槽」，
+    # 这样新用户/没下载模型时页面不会空着，也看得出该往哪配。
+    models = models_all
+    active = cfg_get(values, "models", "active", "base").lower()
+    if models and active not in models:
+        active = next(iter(models))
+
+    roles = {m["path"] for m in models_all.values() if m["path"]}
+    others = []
+    models_dir = ROOT / "models"
+    if models_dir.is_dir():
+        for item in sorted(models_dir.glob("*.gguf")):
+            if str(item) in roles:
+                continue
+            others.append({"name": item.name, "size": image_size(item)})
+
+    return {
+        "root": str(ROOT),
+        "conf": str(CONF),
+        "warning": warning,
+        "chat": chat_cfg(values),
+        "web": {**web_cfg(values), "engines": local_tools.engine_status()},
+
+        "server": {
+            "host": cfg_get(values, "server", "host", "127.0.0.1"),
+            "port": port,
+            "base": f"http://127.0.0.1:{port}",
+        },
+        "running": alive,
+        "pid": pid,
+        "pid_alive": pid_alive(pid),
+        "uptime": uptime,
+        "loaded": loaded,
+        "gpu": gpu_info(),
+        "memory": memory_info(pid),
+        "active": active,
+        "models": models,
+        "pool": {**pool_cfg(values), "instances": pool_instance_info(values)},
+        "other_files": others,
+        "platform": "win" if IS_WIN else "linux",
+        "auth": authguard.state_info(values),
+        "modelLook": modellook.state_look(),
+        "settings": {
+            "threads": as_int(cfg_get(values, "server", "threads", "8"), 8),
+            "parallel": as_int(cfg_get(values, "server", "parallel", "1"), 1),
+            "flash_attn": cfg_get(values, "gpu", "flash_attn", "on").lower() in ("on", "true", "1", "yes"),
+            "vision": cfg_get(values, "vision", "enabled", "false").lower() == "true",
+        },
+        "job": JOB.snapshot(),
+        "last_eval": last_eval(),
+        "keepalive": keepalive_state(),
+        "cache_types": sorted(CACHE_TYPES),
+        "sampling": {k: cfg_get(values, "sampling", k, "") for k in SAMPLING_KEYS},
+    }
+

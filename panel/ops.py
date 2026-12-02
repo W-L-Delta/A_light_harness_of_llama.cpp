@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+"""控制台业务动作：应用参数、常驻重启、保活开关、跑一次对话测速。
+
+做成 mixin 而不是函数：路由里是 h._apply(payload) 这样的调用，混进来 MRO 不变。
+"""
+from __future__ import annotations
+
+import time
+
+from config import backup_conf, cfg_get, parse_conf, update_conf
+from core.helpers import as_bool
+from core.jobrunner import JOB
+from core.panelpaths import log
+from core.panelproc import (CACHE_TYPES, health, http_json, loaded_model,
+                            pool_cfg, pool_instance_cmd, pool_port_map,
+                            server_port, set_keepalive)
+from core.tuning import save_bench
+from models import SAMPLING_KEYS, all_roles, as_int, build_models, save_vision
+
+
+class OpsMixin:
+    # ---- 业务 ----
+    def _apply(self, payload: dict):
+        if JOB.snapshot()["running"]:
+            return self._error("已有操作在进行中，请稍候", 409)
+
+        values = parse_conf()
+        role = str(payload.get("model") or cfg_get(values, "models", "active", "base")).lower()
+        if role not in all_roles(values):
+            return self._error(f"未知模型: {role}")
+
+        section = "gpu" if role == "base" else role
+        ngl = as_int(payload.get("ngl"), -1)
+        ctx = as_int(payload.get("ctx"), -1)
+        threads = as_int(payload.get("threads"), -1)
+        parallel = as_int(payload.get("parallel"), -1)
+        ctk = str(payload.get("ctk") or "").lower()
+        ctv = str(payload.get("ctv") or "").lower()
+        fa = as_bool(payload.get("flash_attn"))
+        vision = as_bool(payload.get("vision"))   # 家族过滤在下面统一处理
+
+        if not 0 <= ngl <= 256:
+            return self._error("-ngl 需在 0..256 之间")
+        if not 512 <= ctx <= 1048576:
+            return self._error("上下文需在 512..1048576 之间")
+        if not 1 <= threads <= 64:
+            return self._error("线程数需在 1..64 之间")
+        if not 1 <= parallel <= 16:
+            return self._error("并发槽需在 1..16 之间")
+        if ctk not in CACHE_TYPES or ctv not in CACHE_TYPES:
+            return self._error("KV cache 类型不支持")
+
+        updates = {
+            section: {
+                "n_gpu_layers": str(ngl),
+                "ctx_size": str(ctx),
+                "cache_type_k": ctk,
+                "cache_type_v": ctv,
+                "flash_attn": "on" if fa else "off",
+                # 并发槽和视觉改成按卡写（启动器按卡读、回落全局）
+                "parallel": str(parallel),
+                "vision": "true" if vision else "false",
+            },
+            "server": {"threads": str(threads)},
+        }
+        # 记住这个模型对视觉投影的意愿（换模型再切回来时恢复）
+        try:
+            save_vision(role, vision)
+        except ValueError:
+            pass
+        _ri = all_roles(values).get(role) or {}
+        _info = build_models(values).get(role) or {}
+        if not _info.get("vision_ok"):
+            # 投影缺失或与模型名不匹配时不能开视觉，否则 llama-server 起不来
+            updates[section]["vision"] = "false"
+            log(f"vision disabled for {role}: {_info.get('vision_reason') or '不可用'}")
+
+        sampling = {}
+        for key in SAMPLING_KEYS:
+            raw = payload.get(key)
+            if raw in (None, ""):
+                continue
+            text = str(raw).strip()
+            try:
+                float(text)
+            except ValueError:
+                return self._error(f"采样参数 {key} 不是数字：{text}")
+            sampling[key] = text
+        if "temp" in sampling and not 0.0 <= float(sampling["temp"]) <= 2.0:
+            return self._error("temperature 需在 0..2 之间")
+        if "top_p" in sampling and not 0.0 <= float(sampling["top_p"]) <= 1.0:
+            return self._error("top_p 需在 0..1 之间")
+        if "top_k" in sampling and not 0 <= int(float(sampling["top_k"])) <= 256:
+            return self._error("top_k 需在 0..256 之间")
+        if "repeat_last_n" in sampling and not 0 <= int(float(sampling["repeat_last_n"])) <= 8192:
+            return self._error("repeat_last_n 需在 0..8192 之间")
+        if sampling:
+            # 写进该模型自己的段，互不影响
+            updates.setdefault(section, {}).update(sampling)
+
+        max_tokens = as_int(payload.get("max_tokens"), -1)
+        if max_tokens >= 0:
+            if not 16 <= max_tokens <= 32768:
+                return self._error("max_tokens 需在 16..32768 之间")
+            updates.setdefault(section, {})["max_tokens"] = str(max_tokens)
+
+        # threads 是 [server] 里的全局项；并发/视觉已经按卡写，不再算全局变更
+        old_threads = as_int(cfg_get(values, "server", "threads", "0"), 0)
+        global_changed = (old_threads != threads)
+
+        backup_conf()
+        try:
+            update_conf(updates)
+        except ValueError as exc:
+            return self._error(str(exc), 400)
+
+        pool = pool_cfg(parse_conf())
+        if pool["enabled"]:
+            return self._apply_pool(role, updates, pool, global_changed)
+
+        if not JOB.start("apply", [_ri.get("switch") or role]):
+            return self._error("启动任务失败", 409)
+        return self._json({"ok": True, "written": updates, "job": JOB.snapshot()}, 202)
+
+    def _apply_pool(self, role: str, updates: dict, pool: dict, global_changed: bool):
+        """常驻模式下的「应用并重启」：只动实例，绝不碰 8080。
+
+        8080 在常驻模式下本来就是停的，以前这里会拉起单实例去抢显存；
+        而且对运行中的实例写配置也不生效（实例只在启动时读配置）。
+        """
+        values = parse_conf()
+        ports = pool_port_map(values)
+        models = build_models(values)
+        labels = {r: (models.get(r) or {}).get("label") or r for r in pool["models"]}
+        running = [r for r in pool["models"] if ports.get(r) and health(ports[r])]
+        steps: list[list[str]] = []
+        targets: list[str] = []
+        if global_changed and running:
+            # 全局项变了：所有运行中的实例都得重启，只重启一个会留下参数不一致
+            for r in running:
+                steps.append(pool_instance_cmd(r, "stop"))
+                steps.append(pool_instance_cmd(r, "start"))
+                targets.append(f"{labels.get(r, r)}:{ports[r]}")
+            message = ("配置已写入。threads 是全局项，正在重启全部 "
+                       + str(len(targets)) + " 个运行中的实例：" + "、".join(targets))
+        elif role in ports and role in running:
+            steps = [pool_instance_cmd(role, "stop"), pool_instance_cmd(role, "start")]
+            targets = [f"{labels.get(role, role)}:{ports[role]}"]
+            message = ("配置已写入，正在重启 " + targets[0] + "；8080 单实例不受影响。")
+        elif role in ports:
+            steps = [pool_instance_cmd(role, "start")]
+            targets = [f"{labels.get(role, role)}:{ports[role]}"]
+            message = ("配置已写入，正在启动 " + targets[0] + "；8080 单实例不受影响。")
+        else:
+            message = ("配置已写入（" + labels.get(role, role) + "）。该模型不在常驻集合里，"
+                       "启动实例后生效；8080 单实例不受影响。")
+        if not steps:
+            return self._json({"ok": True, "written": updates, "pool": True,
+                               "restarted": [], "message": message})
+        if not JOB.start("pool-apply", steps=steps):
+            return self._error("启动任务失败（已有操作在进行中）", 409)
+        return self._json({"ok": True, "written": updates, "pool": True,
+                           "restarted": targets, "message": message,
+                           "job": JOB.snapshot()}, 202)
+
+    def _keepalive(self, payload: dict):
+        if "enabled" not in payload:
+            return self._error("缺少 enabled 参数")
+        result = set_keepalive(as_bool(payload.get("enabled")))
+        return self._json(result)
+
+    def _test(self, payload: dict):
+        values = parse_conf()
+        port = server_port(values)
+        if not health(port):
+            return self._error("llama-server 未运行", 409)
+        loaded = loaded_model(port)
+        if not loaded or not loaded.get("id"):
+            return self._error("拿不到已加载模型", 409)
+
+        prompt = str(payload.get("prompt") or "用一句话介绍你自己。")[:2000]
+        max_tokens = max(8, min(512, as_int(payload.get("max_tokens"), 64)))
+        started = time.time()
+        try:
+            result = http_json(
+                f"http://127.0.0.1:{port}/v1/chat/completions",
+                timeout=300,
+                payload={
+                    "model": loaded["id"],
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": max_tokens,
+                    "temperature": 0.2,
+                    "stream": False,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            return self._error(f"请求失败: {exc}", 502)
+
+        elapsed = time.time() - started
+        usage = result.get("usage") or {}
+        timings = result.get("timings") or {}
+        completion = usage.get("completion_tokens") or 0
+        content = ""
+        try:
+            message = result["choices"][0]["message"]
+            content = message.get("content") or ""
+            if not content.strip():
+                # R1 这类推理模型在 max_tokens 较小时，正文可能为空，
+                # 内容全在 reasoning_content（思考过程）里。
+                reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
+                if reasoning.strip():
+                    content = "（思考过程）" + reasoning.strip()
+        except (KeyError, IndexError, TypeError):
+            pass
+        tps_val = round(timings.get("predicted_per_second")
+                        or (completion / elapsed if elapsed else 0), 1)
+        # 记下这张卡的实测速度，一键推荐里优先用它（比按带宽估的准）
+        bench_role = str(payload.get("role") or "").strip().lower()
+        if not bench_role:
+            for r, m in (build_models(values) or {}).items():
+                if m.get("alias") == loaded.get("id"):
+                    bench_role = r
+                    break
+        if not bench_role:
+            bench_role = cfg_get(values, "models", "active", "base")
+        try:
+            save_bench(bench_role, {"tps": tps_val,
+                                    "ctx": int(loaded.get("n_ctx") or 0),
+                                    "ts": int(time.time())})
+        except Exception:  # noqa: BLE001
+            pass
+        return self._json({
+            "ok": True,
+            "model": loaded["id"],
+            "elapsed_ms": round(elapsed * 1000),
+            "completion_tokens": completion,
+            "prompt_tokens": usage.get("prompt_tokens"),
+            "tps": tps_val,
+            "prompt_tps": round(timings.get("prompt_per_second") or 0, 1) or None,
+            "text": content[:400],
+        })
+
+
