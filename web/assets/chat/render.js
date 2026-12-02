@@ -29,7 +29,7 @@
       });
       el.querySelector(".del").addEventListener("click", async (e) => {
         e.stopPropagation();
-        const ok = await confirmDlg("删除工作区", `删除「${w.name}」及其 ${w.convs.length} 个会话？此操作不可撤销。`);
+        const ok = await confirmDlg(I18N.t("删除工作区"), I18N.t("删除「{name}」及其 {n} 个会话？此操作不可撤销。", { name: w.name, n: w.convs.length }));
         if (!ok) return;
         state.workspaces = state.workspaces.filter((x) => x.id !== w.id);
         if (!state.workspaces.length) {
@@ -44,18 +44,18 @@
       });
       box.appendChild(el);
     });
-    $("convHead").textContent = "会话 · " + ws().name;
+    $("convHead").textContent = I18N.t("会话 · {name}", { name: ws().name });
   }
   async function convActions(c) {
     const action = await dialog({
-      title: "会话操作",
+      title: I18N.t("会话操作"),
       body: `<div class="conv-actions">
         <button class="ghost" data-act="rename">重命名</button>
         <button class="ghost" data-act="copy">复制到工作区…</button>
         <button class="ghost" data-act="move">移动到工作区…</button>
       </div><div class="hintx">「${esc(c.title || "新会话")}」</div>`,
-      ok: "关闭",
-      cancel: "取消",
+      ok: I18N.t("关闭"),
+      cancel: I18N.t("取消"),
       onOpen(b, close) {
         b.querySelectorAll("[data-act]").forEach((btn) => {
           btn.onclick = () => close(btn.dataset.act);
@@ -110,10 +110,10 @@
 
   async function renameConv(c) {
     const box = await dialog({
-      title: "重命名会话",
+      title: I18N.t("重命名会话"),
       body: '<div class="fld"><label>名称</label><input id="rnName" maxlength="60" placeholder="会话名称"></div>' +
             '<div class="hintx">留空则恢复为「新会话」，下次发消息会自动取首条内容命名。</div>',
-      ok: "保存",
+      ok: I18N.t("保存"),
       onOpen(b, close) {
         const input = b.querySelector("#rnName");
         input.value = c.title === "新会话" ? "" : c.title;
@@ -133,7 +133,7 @@
 
   async function renameWs(w) {
     const box = await dialog({
-      title: "重命名工作区",
+      title: I18N.t("重命名工作区"),
       body: '<div class="fld"><label>名称</label><input id="rwName" maxlength="40" placeholder="工作区名称"></div>' +
             '<div class="hintx">只改显示名，不影响文件夹路径。</div>',
       ok: "保存",
@@ -187,7 +187,7 @@
       el.querySelector(".del").addEventListener("click", async (e) => {
         e.stopPropagation();
         // 先问再停：点「取消」不该把正在输出的流一起中止
-        const ok = await confirmDlg("删除会话", `删除「${c.title || "新会话"}」？此操作不可撤销。`);
+        const ok = await confirmDlg(I18N.t("删除会话"), I18N.t("删除「{name}」？此操作不可撤销。", { name: c.title || I18N.t("新会话") }));
         if (!ok) return;
         if (streamingConv === c.id) stopStream();
         const w = ws();
@@ -209,13 +209,13 @@
 
   function renderHeader() {
     const w = ws(), c = conv();
-    $("convTitle").textContent = c.title || "新会话";
-    $("chipFolder").innerHTML = ICON_FOLDER + "<span>" + esc(w.folder || "未设置") + "</span>";
-    $("chipFolder").title = (w.folder || "未设置") + (w.legacy ? "（旧路径，可在设置里迁移）" : "（只读；总工作区在设置里改）");
-    $("chipListing").textContent = w.includeListing ? "清单 开" : "清单 关";
+    $("convTitle").textContent = c.title || I18N.t("新会话");
+    $("chipFolder").innerHTML = ICON_FOLDER + "<span>" + esc(w.folder || I18N.t("未设置")) + "</span>";
+    $("chipFolder").title = (w.folder || I18N.t("未设置")) + (w.legacy ? I18N.t("（旧路径，可在设置里迁移）") : I18N.t("（只读；总工作区在设置里改）"));
+    $("chipListing").textContent = I18N.t(w.includeListing ? "清单 开" : "清单 关");
     $("chipListing").classList.toggle("on", !!w.includeListing);
     $("chipListing").title = w.includeListing
-      ? "sent 时会把该目录的顶层清单放进系统提示词" : "点击开关：把目录清单放进上下文";
+      ? I18N.t("sent 时会把该目录的顶层清单放进系统提示词") : I18N.t("点击开关：把目录清单放进上下文");
 
     // 会话绑定的模型 vs 服务端当前模型
     const sel = $("model");
@@ -226,8 +226,8 @@
       if (has && !busy) sel.value = bound;
       if (bound && modelId && bound !== modelId) {
         warn.style.display = "";
-        warn.textContent = "≠ 原用 " + bound;
-        warn.title = "本会话之前用的是「" + bound + "」，当前服务端加载的是「" + modelId + "」";
+        warn.textContent = I18N.t("≠ 原用 {name}", { name: bound });
+        warn.title = I18N.t("本会话之前用的是「{prev}」，当前服务端加载的是「{cur}」", { prev: bound, cur: modelId });
       } else {
         warn.style.display = "none";
       }
@@ -551,7 +551,7 @@
     const c = conv();
     const ui = lastUserIndex(c);
     if (ui < 0) return;
-    const ok = await confirmDlg("删除这一轮", "删掉这一轮的提问和回答？此操作不可撤销。");
+    const ok = await confirmDlg(I18N.t("删除这一轮"), I18N.t("删掉这一轮的提问和回答？此操作不可撤销。"));
     if (!ok) return;
     c.messages.splice(ui);
     save();
@@ -610,7 +610,7 @@
     });
   }
   function scrollBottom() { const c = $("chatScroll"); if (c) c.scrollTop = c.scrollHeight; }
-  function renderAll() { renderWs(); renderConvs(); renderHeader(); renderChat(); fillSettings(); updatePermChip(); refreshCtx(); }
+  function renderAll() { renderWs(); renderConvs(); renderHeader(); renderChat(); fillSettings(); updatePermChip(); refreshCtx(); if (window.I18N) I18N.apply(document); }
 
   // ---------------- 连接 ----------------
   let modelMisses = 0;

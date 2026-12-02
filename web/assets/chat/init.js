@@ -6,6 +6,9 @@
     try {
       state = await loadState();
       // 用上次持久化的信任签名做基线：没变就不要清「已批准」记录
+      I18N.setLang((state.settings && state.settings.language) || I18N.getLang(), { persist: false });
+      document.title = I18N.t("llama.cpp 对话");
+      document.addEventListener("llama-langchange", () => { document.title = I18N.t("llama.cpp 对话"); });
       trustSig = (state.settings && state.settings.trustSig) || "";
       const rooted = await ensureRootAndMigrate();
       if (!rooted) setSync("未设置总工作区（可稍后在设置里补选）", true);

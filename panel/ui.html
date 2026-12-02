@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>llama.cpp 控制台</title>
+<title data-i18n="llama.cpp 控制台">llama.cpp 控制台</title>
 <link rel="stylesheet" href="/ui-assets/ui.css">
 </head>
 <body>
@@ -12,20 +12,20 @@
   <div class="brand">
     <div class="logo">◈</div>
     <div>
-      <h1>llama.cpp 控制台</h1>
+      <h1 data-i18n="llama.cpp 控制台">llama.cpp 控制台</h1>
       <p class="sub" id="subPath">D:\llama.cpp</p>
     </div>
   </div>
   <div class="hstats">
-    <span class="pill" id="pill">检测中</span>
-    <label class="switch ka-switch" id="kaWrap" title="保活任务：每 3 分钟检查一次 llama-server">
+    <span class="pill" id="pill" data-i18n="检测中">检测中</span>
+    <label class="switch ka-switch" id="kaWrap" title="保活任务：每 3 分钟检查一次 llama-server" data-i18n-title="保活任务：每 3 分钟检查一次 llama-server">
       <input type="checkbox" id="keepalive">
       <span class="track"></span>
-      <span class="lbl">保活</span>
+      <span class="lbl" data-i18n="保活">保活</span>
     </label>
-    <button class="ghost" id="btnApp" title="切换到对话面板">对话</button>
-    <button class="ghost" id="btnRestart">重启</button>
-    <button class="ghost danger" id="btnStop">停止</button>
+    <button class="ghost" id="btnApp" title="切换到对话面板" data-i18n-title="切换到对话面板" data-i18n="对话">对话</button>
+    <button class="ghost" id="btnRestart" data-i18n="重启">重启</button>
+    <button class="ghost danger" id="btnStop" data-i18n="停止">停止</button>
   </div>
 </header>
 
@@ -36,18 +36,18 @@
   <!-- 模型 -->
   <section class="card" id="modelsCard">
     <div class="card-head">
-      <h2>加载的模型</h2>
-      <span class="hint" id="cardHint">同一时刻只能常驻一个模型</span>
-      <label class="switch" style="margin-left:auto" title="让多个模型同时占着显存，切模型就不用重启">
+      <h2 data-i18n="加载的模型">加载的模型</h2>
+      <span class="hint" id="cardHint" data-i18n="同一时刻只能常驻一个模型">同一时刻只能常驻一个模型</span>
+      <label class="switch" style="margin-left:auto" title="让多个模型同时占着显存，切模型就不用重启" data-i18n-title="让多个模型同时占着显存，切模型就不用重启">
         <input type="checkbox" id="poolOn"><span class="track"></span>
-        <span class="lbl" id="poolLbl">多模型常驻</span>
+        <span class="lbl" id="poolLbl" data-i18n="多模型常驻">多模型常驻</span>
       </label>
     </div>
     <div class="models" id="modelList"></div>
     <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
-      <button class="btn ghost" id="btnScan" type="button">扫描 models\ 目录</button>
-      <button class="btn" id="btnNewModel" type="button">＋ 新建模型卡</button>
-      <span class="hint" id="scanHint">找出目录里还没配置的 gguf，可一键填到槽位</span>
+      <button class="btn ghost" id="btnScan" type="button" data-i18n="扫描 models\ 目录">扫描 models\ 目录</button>
+      <button class="btn" id="btnNewModel" type="button" data-i18n="＋ 新建模型卡">＋ 新建模型卡</button>
+      <span class="hint" id="scanHint" data-i18n="找出目录里还没配置的 gguf，可一键填到槽位">找出目录里还没配置的 gguf，可一键填到槽位</span>
     </div>
     <div id="scanBox" style="display:none;margin-top:10px"></div>
   </section>
@@ -56,16 +56,16 @@
   <!-- 参数 -->
   <section class="card" id="paramsCard">
     <div class="card-head param-head">
-      <h2>模型参数</h2>
+      <h2 data-i18n="模型参数">模型参数</h2>
       <span class="hint" id="sectHint">写入 [gpu] 段</span>
       <span class="spacer"></span>
-      <span class="hint" id="applyNote">改动写入 llama.conf.ini 后重启服务</span>
-      <button class="btn" id="btnRecommend" type="button" title="按这台机器的硬件和你这张卡的用途，给出一套参数">一键推荐</button>
-      <button class="primary" id="btnApply">应用并重启</button>
+      <span class="hint" id="applyNote" data-i18n="改动写入 llama.conf.ini 后重启服务">改动写入 llama.conf.ini 后重启服务</span>
+      <button class="btn" id="btnRecommend" type="button" title="按这台机器的硬件和你这张卡的用途，给出一套参数" data-i18n-title="按这台机器的硬件和你这张卡的用途，给出一套参数" data-i18n="一键推荐">一键推荐</button>
+      <button class="primary" id="btnApply" data-i18n="应用并重启">应用并重启</button>
     </div>
     <div class="params">
       <div class="field">
-        <label><b>GPU 层数</b><span class="k">-ngl / n_gpu_layers</span></label>
+        <label><b data-i18n="GPU 层数">GPU 层数</b><span class="k">-ngl / n_gpu_layers</span></label>
         <div class="ctl">
           <input type="range" id="nglRange" min="0" max="128" step="1">
           <input type="number" id="ngl" min="0" max="256" step="1">
@@ -79,7 +79,7 @@
       </div>
 
       <div class="field">
-        <label><b>上下文</b><span class="k">-c / ctx_size</span></label>
+        <label><b data-i18n="上下文">上下文</b><span class="k">-c / ctx_size</span></label>
         <div class="ctl">
           <input type="number" id="ctx" min="512" max="1048576" step="1024">
           <div class="chips">
@@ -93,17 +93,17 @@
       </div>
 
       <div class="field">
-        <label><b>线程 / 并发</b><span class="k">-t / -np</span></label>
+        <label><b data-i18n="线程 / 并发">线程 / 并发</b><span class="k">-t / -np</span></label>
         <div class="ctl">
           <input type="number" id="threads" min="1" max="64">
-          <span class="hint">线程</span>
+          <span class="hint" data-i18n="线程">线程</span>
           <input type="number" id="parallel" min="1" max="16">
-          <span class="hint">槽位</span>
+          <span class="hint" data-i18n="槽位">槽位</span>
         </div>
       </div>
 
       <div class="field">
-        <label><b>KV 缓存</b><span class="k">cache-type-k / v</span></label>
+        <label><b data-i18n="KV 缓存">KV 缓存</b><span class="k">cache-type-k / v</span></label>
         <div class="ctl">
           <select id="ctk"></select>
           <span class="hint">K</span>
@@ -115,109 +115,109 @@
       <div class="field">
         <label><b>Flash Attn</b><span class="k">-fa</span></label>
         <div class="ctl">
-          <label class="switch"><input type="checkbox" id="fa"><span class="track"></span><span class="lbl" id="faLbl">开启</span></label>
+          <label class="switch"><input type="checkbox" id="fa"><span class="track"></span><span class="lbl" id="faLbl" data-i18n="开启">开启</span></label>
         </div>
       </div>
 
       <div class="field">
-        <label><b>视觉投影</b><span class="k">--mmproj</span></label>
+        <label><b data-i18n="视觉投影">视觉投影</b><span class="k">--mmproj</span></label>
         <div class="ctl">
-          <label class="switch"><input type="checkbox" id="vision"><span class="track"></span><span class="lbl" id="visionLbl">关闭</span></label>
+          <label class="switch"><input type="checkbox" id="vision"><span class="track"></span><span class="lbl" id="visionLbl" data-i18n="关闭">关闭</span></label>
           <span class="hint" id="visionHint">—</span>
         </div>
       </div>
 
       <div class="field">
-        <label><b>联网</b><span class="k">web_search / web_fetch</span></label>
+        <label><b data-i18n="联网">联网</b><span class="k">web_search / web_fetch</span></label>
         <div class="ctl">
-          <label class="switch"><input type="checkbox" id="webEnabled"><span class="track"></span><span class="lbl" id="webLbl">关闭</span></label>
+          <label class="switch"><input type="checkbox" id="webEnabled"><span class="track"></span><span class="lbl" id="webLbl" data-i18n="关闭">关闭</span></label>
           <span class="hint" id="webHint">—</span>
         </div>
         <div style="grid-column:2/-1;display:grid;gap:8px;margin-top:2px">
           <div class="ctl">
-            <span class="hint" style="min-width:56px">渲染</span>
+            <span class="hint" style="min-width:56px" data-i18n="渲染">渲染</span>
             <select id="webRender" style="width:172px">
-              <option value="off">关闭（最快）</option>
-              <option value="auto">自动（抓不到才渲染）</option>
-              <option value="always">总是渲染（最慢）</option>
+              <option value="off" data-i18n="关闭（最快）">关闭（最快）</option>
+              <option value="auto" data-i18n="自动（抓不到才渲染）">自动（抓不到才渲染）</option>
+              <option value="always" data-i18n="总是渲染（最慢）">总是渲染（最慢）</option>
             </select>
-            <span class="hint">直连 403 或正文太短时用 Edge 无头渲染</span>
+            <span class="hint" data-i18n="直连 403 或正文太短时用 Edge 无头渲染">直连 403 或正文太短时用 Edge 无头渲染</span>
           </div>
           <div class="ctl">
-            <label class="switch"><input type="checkbox" id="webSiteApi"><span class="track"></span><span class="lbl" id="webSiteApiLbl">站点接口</span></label>
-            <span class="hint">B 站 / GitHub / 知乎走官方接口，比抓页面稳</span>
+            <label class="switch"><input type="checkbox" id="webSiteApi"><span class="track"></span><span class="lbl" id="webSiteApiLbl" data-i18n="站点接口">站点接口</span></label>
+            <span class="hint" data-i18n="B 站 / GitHub / 知乎走官方接口，比抓页面稳">B 站 / GitHub / 知乎走官方接口，比抓页面稳</span>
           </div>
           <div class="ctl">
-            <label class="switch"><input type="checkbox" id="webFallbackSearch"><span class="track"></span><span class="lbl" id="webFallbackSearchLbl">搜索兜底</span></label>
-            <span class="hint">前面都失败时用搜索摘要顶上（会标注不完整）</span>
+            <label class="switch"><input type="checkbox" id="webFallbackSearch"><span class="track"></span><span class="lbl" id="webFallbackSearchLbl" data-i18n="搜索兜底">搜索兜底</span></label>
+            <span class="hint" data-i18n="前面都失败时用搜索摘要顶上（会标注不完整）">前面都失败时用搜索摘要顶上（会标注不完整）</span>
           </div>
           <div class="ctl">
-            <label class="switch"><input type="checkbox" id="webJina"><span class="track"></span><span class="lbl" id="webJinaLbl">Jina 兜底</span></label>
-            <span class="hint">直连失败时用 r.jina.ai 转正文（JS 重页面 / PDF）</span>
+            <label class="switch"><input type="checkbox" id="webJina"><span class="track"></span><span class="lbl" id="webJinaLbl" data-i18n="Jina 兜底">Jina 兜底</span></label>
+            <span class="hint" data-i18n="直连失败时用 r.jina.ai 转正文（JS 重页面 / PDF）">直连失败时用 r.jina.ai 转正文（JS 重页面 / PDF）</span>
           </div>
           <div class="ctl">
-            <label class="switch"><input type="checkbox" id="webProxy"><span class="track"></span><span class="lbl" id="webProxyLbl">系统代理</span></label>
-            <span class="hint">走 Clash / 加速器；关掉则强制直连</span>
+            <label class="switch"><input type="checkbox" id="webProxy"><span class="track"></span><span class="lbl" id="webProxyLbl" data-i18n="系统代理">系统代理</span></label>
+            <span class="hint" data-i18n="走 Clash / 加速器；关掉则强制直连">走 Clash / 加速器；关掉则强制直连</span>
           </div>
           <div class="ctl">
-            <span class="hint" id="webEngines" style="min-width:0">引擎：—</span>
+            <span class="hint" id="webEngines" style="min-width:0" data-i18n="引擎：—">引擎：—</span>
           </div>
         </div>
       </div>
 
       <div class="field">
-        <label><b>历史摘要</b><span class="k">全局 · 上下文超过阈值时压缩旧对话</span></label>
+        <label><b data-i18n="历史摘要">历史摘要</b><span class="k" data-i18n="全局 · 上下文超过阈值时压缩旧对话">全局 · 上下文超过阈值时压缩旧对话</span></label>
         <div class="ctl" style="flex-wrap:wrap">
-          <label class="switch"><input type="checkbox" id="sumOn"><span class="track"></span><span class="lbl" id="sumOnLbl">关闭</span></label>
-          <span class="hint">占用超过</span>
+          <label class="switch"><input type="checkbox" id="sumOn"><span class="track"></span><span class="lbl" id="sumOnLbl" data-i18n="关闭">关闭</span></label>
+          <span class="hint" data-i18n="占用超过">占用超过</span>
           <input type="number" id="sumThreshold" min="10" max="95" step="5" style="width:74px">
-          <span class="hint">% 时触发 · 保留最近</span>
+          <span class="hint" data-i18n="% 时触发 · 保留最近">% 时触发 · 保留最近</span>
           <input type="number" id="sumKeep" min="1" max="50" step="1" style="width:64px">
-          <span class="hint">轮原文</span>
+          <span class="hint" data-i18n="轮原文">轮原文</span>
         </div>
       </div>
 
       <div class="field">
-        <label><b>单次上限</b><span class="k">max_tokens</span></label>
+        <label><b data-i18n="单次上限">单次上限</b><span class="k">max_tokens</span></label>
         <div class="ctl">
           <input type="number" id="sMaxTok" min="16" max="32768" step="512" style="width:120px">
-          <span class="hint">对话程序的默认上限；那边若单独改过会优先用自己的值</span>
+          <span class="hint" data-i18n="对话程序的默认上限；那边若单独改过会优先用自己的值">对话程序的默认上限；那边若单独改过会优先用自己的值</span>
         </div>
       </div>
 
       <div class="field">
-        <label><b>显示名</b><span class="k">对话里显示的名字</span></label>
+        <label><b data-i18n="显示名">显示名</b><span class="k" data-i18n="对话里显示的名字">对话里显示的名字</span></label>
         <div class="ctl">
-          <input id="sModelName" maxlength="40" placeholder="留空则用模型 id，例如：小南" style="width:240px">
-          <span class="hint" id="nameHint">改完自动保存；对话程序的头像、模型列表、模型列表都会用它</span>
+          <input id="sModelName" maxlength="40" placeholder="留空则用模型 id，例如：小南" data-i18n-placeholder="留空则用模型 id，例如：小南" style="width:240px">
+          <span class="hint" id="nameHint" data-i18n="改完自动保存；对话程序的头像、模型列表、模型列表都会用它">改完自动保存；对话程序的头像、模型列表、模型列表都会用它</span>
         </div>
       </div>
 
       <div class="field">
-        <label><b>头像</b><span class="k">对话里显示</span></label>
+        <label><b data-i18n="头像">头像</b><span class="k" data-i18n="对话里显示">对话里显示</span></label>
         <div class="ctl avatar-row">
           <img id="sModelAvatar" class="avatar-preview" alt="">
-          <button class="btn" id="btnAvatarUpload" type="button">上传…</button>
-          <button class="btn" id="btnAvatarReset" type="button">恢复默认</button>
+          <button class="btn" id="btnAvatarUpload" type="button" data-i18n="上传…">上传…</button>
+          <button class="btn" id="btnAvatarReset" type="button" data-i18n="恢复默认">恢复默认</button>
           <input type="file" id="avatarFile" accept="image/*" hidden>
-          <span class="hint" id="avatarHint">默认按模型家族选图标</span>
+          <span class="hint" id="avatarHint" data-i18n="默认按模型家族选图标">默认按模型家族选图标</span>
         </div>
       </div>
 
       <div class="field" style="align-items:flex-start">
-        <label><b>模型提示词</b><span class="k">仅对该模型生效</span></label>
+        <label><b data-i18n="模型提示词">模型提示词</b><span class="k" data-i18n="仅对该模型生效">仅对该模型生效</span></label>
         <div class="ctl" style="flex-direction:column;align-items:stretch;gap:6px">
-          <textarea id="sModelPrompt" rows="4" placeholder="例如：你叫 Qwen，回答尽量简短，代码一律用 C 风格。"
+          <textarea id="sModelPrompt" rows="4" placeholder="例如：你叫 Qwen，回答尽量简短，代码一律用 C 风格。" data-i18n-placeholder="例如：你叫 Qwen，回答尽量简短，代码一律用 C 风格。"
             style="width:100%;resize:vertical;min-height:76px"></textarea>
           <div style="display:flex;align-items:center;gap:10px">
-            <button class="btn" id="btnSavePrompt" type="button">保存提示词</button>
-            <span class="hint" id="promptHint">与对话程序设置里的系统提示词叠加；改完自动保存，下一条消息生效</span>
+            <button class="btn" id="btnSavePrompt" type="button" data-i18n="保存提示词">保存提示词</button>
+            <span class="hint" id="promptHint" data-i18n="与对话程序设置里的系统提示词叠加；改完自动保存，下一条消息生效">与对话程序设置里的系统提示词叠加；改完自动保存，下一条消息生效</span>
           </div>
         </div>
       </div>
 
       <div class="field">
-        <label><b>采样参数</b><span class="k" id="samplingHint">该模型自己的段</span></label>
+        <label><b data-i18n="采样参数">采样参数</b><span class="k" id="samplingHint" data-i18n="该模型自己的段">该模型自己的段</span></label>
         <div class="ctl">
           <div class="sampler">
             <div><label>temperature</label><input type="number" id="sTemp" step="0.05" min="0" max="2"></div>
@@ -228,9 +228,9 @@
             <div><label>frequency_penalty</label><input type="number" id="sFreq" step="0.1" min="-2" max="2"></div>
             <div><label>repeat_penalty</label><input type="number" id="sRep" step="0.05" min="0" max="2"></div>
             <div><label>repeat_last_n</label><input type="number" id="sRepN" step="1" min="0" max="8192"></div>
-            <div><label>dry_multiplier</label><input type="number" id="sDry" step="0.1" min="0" max="5" placeholder="空=关闭"></div>
+            <div><label>dry_multiplier</label><input type="number" id="sDry" step="0.1" min="0" max="5" placeholder="空=关闭" data-i18n-placeholder="空=关闭"></div>
           </div>
-          <span class="hint">Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6</span>
+          <span class="hint" data-i18n="Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6">Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6</span>
         </div>
       </div>
     </div>
@@ -242,55 +242,55 @@
   <!-- 信任等级 -->
   <section class="card" id="trustCard">
     <div class="card-head">
-      <h2>模型信任等级</h2>
+      <h2 data-i18n="模型信任等级">模型信任等级</h2>
       <span class="hint" id="trustWho">—</span>
     </div>
     <div class="trust-pills" id="trustPills">
-      <button type="button" data-trust="conservative">保守</button>
-      <button type="button" data-trust="standard">标准</button>
-      <button type="button" data-trust="lenient">宽松</button>
-      <button type="button" data-trust="custom">自定义</button>
+      <button type="button" data-trust="conservative" data-i18n="保守">保守</button>
+      <button type="button" data-trust="standard" data-i18n="标准">标准</button>
+      <button type="button" data-trust="lenient" data-i18n="宽松">宽松</button>
+      <button type="button" data-trust="custom" data-i18n="自定义">自定义</button>
     </div>
     <div class="trust-line" id="trustLine">—</div>
     <div id="trustCustom" style="display:none">
-      <label>询问
+      <label><span data-i18n="询问">询问</span>
         <select id="trustAsk">
-          <option value="always">每次都问</option>
-          <option value="kind">同类问一次</option>
-          <option value="risk">只问高危</option>
-          <option value="never">从不询问</option>
+          <option value="always" data-i18n="每次都问">每次都问</option>
+          <option value="kind" data-i18n="同类问一次">同类问一次</option>
+          <option value="risk" data-i18n="只问高危">只问高危</option>
+          <option value="never" data-i18n="从不询问">从不询问</option>
         </select>
       </label>
-      <label>最多步数
+      <label><span data-i18n="最多步数">最多步数</span>
         <input id="trustSteps" type="number" min="1" max="50" step="1" value="8">
       </label>
-      <button class="btn" id="trustSave" type="button">保存</button>
+      <button class="btn" id="trustSave" type="button" data-i18n="保存">保存</button>
     </div>
     <div class="trust-auto" id="trustAuto"></div>
-    <div class="trust-note">这不是权限：权限决定能不能用工具，信任等级决定用的时候问不问、能连用几步。</div>
+    <div class="trust-note" data-i18n="这不是权限：权限决定能不能用工具，信任等级决定用的时候问不问、能连用几步。">这不是权限：权限决定能不能用工具，信任等级决定用的时候问不问、能连用几步。</div>
   </section>
 
   <!-- 状态 -->
   <section class="card" id="statusCard">
     <div class="card-head">
-      <h2>服务状态</h2>
+      <h2 data-i18n="服务状态">服务状态</h2>
       <span class="hint" id="uptime">—</span>
     </div>
 
     <div class="stat-top">
       <div>
-        <div class="loaded-name" id="loadedName">未运行</div>
+        <div class="loaded-name" id="loadedName" data-i18n="未运行">未运行</div>
         <div class="loaded-alias mono" id="loadedAlias">—</div>
       </div>
     </div>
 
     <div class="facts">
-      <div class="fact"><div class="lab">已加载上下文</div><div class="val" id="fCtx">—</div></div>
-      <div class="fact"><div class="lab">量化 / 参数量</div><div class="val" id="fQuant">—</div></div>
-      <div class="fact"><div class="lab">进程 PID</div><div class="val" id="fPid">—</div></div>
-      <div class="fact"><div class="lab">上次生成速度</div><div class="val" id="fTps">—</div></div>
-      <div class="fact"><div class="lab">保活任务</div><div class="val" id="fKeepalive">—</div></div>
-      <div class="fact"><div class="lab">下次检查</div><div class="val" id="fNextRun">—</div></div>
+      <div class="fact"><div class="lab" data-i18n="已加载上下文">已加载上下文</div><div class="val" id="fCtx">—</div></div>
+      <div class="fact"><div class="lab" data-i18n="量化 / 参数量">量化 / 参数量</div><div class="val" id="fQuant">—</div></div>
+      <div class="fact"><div class="lab" data-i18n="进程 PID">进程 PID</div><div class="val" id="fPid">—</div></div>
+      <div class="fact"><div class="lab" data-i18n="上次生成速度">上次生成速度</div><div class="val" id="fTps">—</div></div>
+      <div class="fact"><div class="lab" data-i18n="保活任务">保活任务</div><div class="val" id="fKeepalive">—</div></div>
+      <div class="fact"><div class="lab" data-i18n="下次检查">下次检查</div><div class="val" id="fNextRun">—</div></div>
     </div>
 
     <div class="gpu">
@@ -300,13 +300,13 @@
     </div>
 
     <div class="gpu">
-      <div class="gpu-head"><span>系统内存 RAM</span><span id="ramVal" class="mono">—</span></div>
+      <div class="gpu-head"><span data-i18n="系统内存 RAM">系统内存 RAM</span><span id="ramVal" class="mono">—</span></div>
       <div class="bar"><i id="ramBar"></i></div>
       <div class="hint" id="ramProc" style="margin-top:5px"></div>
     </div>
 
     <div class="jobbox">
-      <div class="job-head"><span id="jobState">空闲</span><span id="jobTime" class="mono"></span></div>
+      <div class="job-head"><span id="jobState" data-i18n="空闲">空闲</span><span id="jobTime" class="mono"></span></div>
       <pre id="jobLog" class="empty">等待操作…</pre>
     </div>
   </section>
@@ -314,17 +314,17 @@
   <!-- 测速 -->
   <section class="card" id="testCard">
     <div class="card-head">
-      <h2>对话测速</h2>
-      <span class="hint">调完参数跑一次，验证稳定性与速度</span>
+      <h2 data-i18n="对话测速">对话测速</h2>
+      <span class="hint" data-i18n="调完参数跑一次，验证稳定性与速度">调完参数跑一次，验证稳定性与速度</span>
     </div>
     <div class="test-row">
       <input type="text" id="testPrompt" value="用一句话介绍你自己。" maxlength="500">
-      <button id="btnTest">运行</button>
+      <button id="btnTest" data-i18n="运行">运行</button>
     </div>
     <div class="test-result">
-      <div class="metric"><div class="v" id="mTps">—</div><div class="l">生成 tok/s</div></div>
-      <div class="metric"><div class="v" id="mTokens">—</div><div class="l">生成 tokens</div></div>
-      <div class="metric"><div class="v" id="mMs">—</div><div class="l">总耗时 ms</div></div>
+      <div class="metric"><div class="v" id="mTps">—</div><div class="l" data-i18n="生成 tok/s">生成 tok/s</div></div>
+      <div class="metric"><div class="v" id="mTokens">—</div><div class="l" data-i18n="生成 tokens">生成 tokens</div></div>
+      <div class="metric"><div class="v" id="mMs">—</div><div class="l" data-i18n="总耗时 ms">总耗时 ms</div></div>
     </div>
     <pre id="testText" class="empty">结果会显示在这里</pre>
   </section>
@@ -332,8 +332,8 @@
   <!-- 提示 -->
   <section class="card" id="tipsCard">
     <div class="card-head">
-      <h2>调参参考</h2>
-      <span class="hint">本机 GPU</span>
+      <h2 data-i18n="调参参考">调参参考</h2>
+      <span class="hint" data-i18n="本机 GPU">本机 GPU</span>
     </div>
     <ul class="tips">
       <li><b>-ngl 35</b> 已是全部 32 层上 GPU，再往上加没有收益；往下调显存省得很少、速度掉很多。</li>
@@ -348,7 +348,7 @@
   <!-- 日志 -->
   <section class="card" id="logsCard">
     <div class="card-head logs-head">
-      <h2>运行日志</h2>
+      <h2 data-i18n="运行日志">运行日志</h2>
       <span class="spacer"></span>
       <select id="logFile">
         <option value="err">llama-server.err.log</option>
@@ -356,24 +356,26 @@
         <option value="guard">guard.log</option>
       </select>
       <label class="switch" style="margin-left:4px">
-        <input type="checkbox" id="logAuto" checked><span class="track"></span><span class="lbl">自动刷新</span>
+        <input type="checkbox" id="logAuto" checked><span class="track"></span><span class="lbl" data-i18n="自动刷新">自动刷新</span>
       </label>
-      <button class="ghost" id="btnLogRefresh">刷新</button>
+      <button class="ghost" id="btnLogRefresh" data-i18n="刷新">刷新</button>
     </div>
     <pre id="logPre" class="empty">加载中…</pre>
   </section>
 </main>
 
 <footer>
-  <div>配置 <code id="footConf">—</code> · 备份 <code>llama-panel/backups</code></div>
+  <div><span data-i18n="配置">配置</span> <code id="footConf">—</code> · <span data-i18n="备份">备份</span> <code>llama-panel/backups</code></div>
   <div style="display:flex;gap:10px;align-items:center">
-    <span>仅本机可访问</span>
-    <button class="ghost" id="btnQuit">关闭面板</button>
+    <span data-i18n="仅本机可访问">仅本机可访问</span>
+    <button class="ghost" id="btnQuit" data-i18n="关闭面板">关闭面板</button>
   </div>
 </footer>
 
 <div id="toast"></div>
 
+<script src="/assets/i18n.js"></script>
+<script src="/ui-assets/ui/i18n.js"></script>
 <script src="/ui-assets/ui/core.js"></script>
 <script src="/ui-assets/ui/render.js"></script>
 <script src="/ui-assets/ui/actions.js"></script>

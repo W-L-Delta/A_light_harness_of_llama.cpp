@@ -5,8 +5,8 @@
   const recMask = document.createElement("div");
   recMask.className = "rec-mask";
   recMask.innerHTML = '<div class="rec-dlg">'
-    + '<div class="rec-h"><span>一键推荐</span><span class="hint" id="recTitle"></span>'
-    + '<span class="spacer"></span><button class="ghost" data-rec-close="1">关闭</button></div>'
+    + '<div class="rec-h"><span data-i18n="一键推荐">一键推荐</span><span class="hint" id="recTitle"></span>'
+    + '<span class="spacer"></span><button class="ghost" data-rec-close="1" data-i18n="关闭窗口">关闭窗口</button></div>'
     + '<div class="rec-b" id="recBody"></div><div class="rec-f" id="recFoot"></div></div>';
   document.body.appendChild(recMask);
   let recData = null;
@@ -41,31 +41,31 @@
     const ctxOpts = REC_CTX.map((v) => '<option value="' + v + '"'
       + (v === cur.ctx_per ? " selected" : "") + ">" + (v / 1024) + "K</option>").join("");
     const sesOpts = [1, 2, 3, 4].map((v) => '<option value="' + v + '"'
-      + (v === cur.sessions ? " selected" : "") + ">" + (v === 1 ? "1（单会话）" : v + " 个") + "</option>").join("");
+      + (v === cur.sessions ? " selected" : "") + ">" + (v === 1 ? esc(T("1（单会话）")) : esc(T("{n} 个", { n: v }))) + "</option>").join("");
     const toolsOpts = [["off", "关闭"], ["read", "只读"], ["write", "可写"], ["full", "可执行"]]
-      .map(([v, l]) => '<option value="' + v + '"' + (v === cur.tools_level ? " selected" : "") + ">" + l + "</option>").join("");
+      .map(([v, l]) => '<option value="' + v + '"' + (v === cur.tools_level ? " selected" : "") + ">" + esc(T(l)) + "</option>").join("");
     const purposes = REC_PURPOSES.map(([v, l]) => '<label class="rec-opt' + (cur.purposes.indexOf(v) >= 0 ? " on" : "")
       + '"><input type="checkbox" name="recP" value="' + v + '"' + (cur.purposes.indexOf(v) >= 0 ? " checked" : "")
-      + ">" + l + "</label>").join("");
+      + ">" + esc(T(l)) + "</label>").join("");
     const vDisabled = !m.vision_ok;
     return '<div class="rec-grid">'
-      + '<div class="full"><div class="rec-q">这张卡主要干什么（可多选）</div><div class="rec-opts">' + purposes + "</div></div>"
-      + '<div class="full"><div class="rec-q">速度 ↔ 质量：<b id="recQVal">' + cur.quality + "%</b>"
-      + '<span class="hint">（往右更准但更吃显存，往左更快）</span></div>'
+      + '<div class="full"><div class="rec-q">' + esc(T("这张卡主要干什么（可多选）")) + '</div><div class="rec-opts">' + purposes + "</div></div>"
+      + '<div class="full"><div class="rec-q">' + esc(T("速度 ↔ 质量：")) + '<b id="recQVal">' + cur.quality + "%</b>"
+      + '<span class="hint">' + esc(T("（往右更准但更吃显存，往左更快）")) + "</span></div>"
       + '<input type="range" id="recQuality" min="0" max="100" step="5" value="' + cur.quality + '" style="width:100%"></div>'
-      + '<div><div class="rec-q">每个会话上下文</div><select id="recCtx">' + ctxOpts + "</select></div>"
-      + '<div><div class="rec-q">同时开几个会话</div><select id="recSessions">' + sesOpts + "</select></div>"
-      + '<div><div class="rec-q">显存不够时</div><label class="rec-row"><input type="checkbox" id="recOffload"'
-      + (cur.offload ? " checked" : "") + "> 允许溢出到内存（慢一点但跑得起来）</label></div>"
-      + '<div><div class="rec-q">能力开关</div><div class="rec-opts">'
+      + '<div><div class="rec-q">' + esc(T("每个会话上下文")) + '</div><select id="recCtx">' + ctxOpts + "</select></div>"
+      + '<div><div class="rec-q">' + esc(T("同时开几个会话")) + '</div><select id="recSessions">' + sesOpts + "</select></div>"
+      + '<div><div class="rec-q">' + esc(T("显存不够时")) + '</div><label class="rec-row"><input type="checkbox" id="recOffload"'
+      + (cur.offload ? " checked" : "") + "> " + esc(T("允许溢出到内存（慢一点但跑得起来）")) + "</label></div>"
+      + '<div><div class="rec-q">' + esc(T("能力开关")) + '</div><div class="rec-opts">'
       + '<label class="rec-opt' + (cur.vision && !vDisabled ? " on" : "") + '"'
-      + (vDisabled ? ' title="' + esc(m.vision_reason || "没有可用投影") + '"' : "")
+      + (vDisabled ? ' title="' + esc(visionReasonText(m.vision_reason) || T("没有可用投影")) + '"' : "")
       + '><input type="checkbox" id="recVision"' + (cur.vision && !vDisabled ? " checked" : "")
-      + (vDisabled ? " disabled" : "") + "> 图片</label>"
+      + (vDisabled ? " disabled" : "") + "> " + esc(T("图片")) + "</label>"
       + '<label class="rec-opt' + (cur.web ? " on" : "") + '"><input type="checkbox" id="recWeb"'
-      + (cur.web ? " checked" : "") + "> 联网</label></div></div>"
-      + '<div><div class="rec-q">工具权限上限</div><select id="recTools">' + toolsOpts + "</select></div>"
-      + '<div class="full"><details><summary class="rec-q" style="cursor:pointer">高级：KV 量化 / extra_args</summary>'
+      + (cur.web ? " checked" : "") + "> " + esc(T("联网")) + "</label></div></div>"
+      + '<div><div class="rec-q">' + esc(T("工具权限上限")) + '</div><select id="recTools">' + toolsOpts + "</select></div>"
+      + '<div class="full"><details><summary class="rec-q" style="cursor:pointer">' + esc(T("高级：KV 量化 / extra_args")) + '</summary>'
       + '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">'
       + '<label class="rec-row">KV <select id="recKv">' + REC_KV.map((v) => '<option value="' + v + '"'
       + (v === cur.kv ? " selected" : "") + ">" + v + "</option>").join("") + "</select></label>"
@@ -91,7 +91,7 @@
 
   function openRecommend() {
     const m = recCard();
-    if (!m || !m.exists) { toast("先选一张有模型文件的卡", true); return; }
+    if (!m || !m.exists) { toast(T("先选一张有模型文件的卡"), true); return; }
     const cur = {
       purposes: ["chat"], quality: 60,
       ctx_per: nearestCtx(Number(m.ctx) || 32768),
@@ -99,10 +99,11 @@
       offload: true, vision: !!m.vision, web: m.web !== false,
       tools_level: m.tools_level || "read", kv: "auto", extra: m.extra_args || "",
     };
-    $("#recTitle").textContent = (m.label || state.selected) + "（" + (m.section || state.selected) + "）";
+    $("#recTitle").textContent = (m.label || state.selected)
+      + T("（{section}）", { section: m.section || state.selected });
     $("#recBody").innerHTML = recFormHtml(cur, m);
-    $("#recFoot").innerHTML = '<span class="hint">只写这张卡，不动别的卡；不会自动重启</span>'
-      + '<span class="spacer"></span><button class="btn" id="recNext">生成建议</button>';
+    $("#recFoot").innerHTML = '<span class="hint">' + esc(T("只写这张卡，不动别的卡；不会自动重启")) + '</span>'
+      + '<span class="spacer"></span><button class="btn" id="recNext">' + esc(T("生成建议")) + "</button>";
     bindRecForm();
     $("#recNext").addEventListener("click", recAsk);
     recMask.classList.add("show");
@@ -134,7 +135,7 @@
   };
   function recShow(key, val) {
     const map = REC_SHOW[key];
-    return (map && map[val] !== undefined) ? map[val] : String(val);
+    return (map && map[val] !== undefined) ? T(map[val]) : String(val);
   }
 
   function recFieldRow(key, label, kind, val, proposed) {
@@ -149,10 +150,10 @@
       ctl = '<select data-rec-key="' + key + '"><option' + (init !== "off" ? " selected" : "") + ">on</option><option" + (init === "off" ? " selected" : "") + ">off</option></select>";
     } else if (kind === "tools") {
       ctl = '<select data-rec-key="' + key + '">' + [["off", "关闭"], ["read", "只读"], ["write", "可写"], ["full", "可执行"]]
-        .map(([v, l]) => '<option value="' + v + '"' + (v === init ? " selected" : "") + ">" + l + "</option>").join("") + "</select>";
+        .map(([v, l]) => '<option value="' + v + '"' + (v === init ? " selected" : "") + ">" + esc(T(l)) + "</option>").join("") + "</select>";
     } else if (kind === "bool") {
       ctl = '<label class="rec-row"><input type="checkbox" data-rec-key="' + key + '"'
-        + (init === "true" ? " checked" : "") + "> 开</label>";
+        + (init === "true" ? " checked" : "") + "> " + esc(T("开")) + "</label>";
     } else {
       ctl = '<input type="text" data-rec-key="' + key + '" value="' + esc(init) + '">';
     }
@@ -166,40 +167,45 @@
     const p = r.proposed || {};
     const c = r.current || {};
     const rows = [
-      ["n_gpu_layers", "GPU 层数", "number"],
-      ["ctx_size", "总上下文", "number"],
-      ["parallel", "并发槽", "number"],
+      ["n_gpu_layers", T("GPU 层数"), "number"],
+      ["ctx_size", T("总上下文"), "number"],
+      ["parallel", T("并发槽"), "number"],
       ["cache_type_k", "KV K", "kv"],
       ["cache_type_v", "KV V", "kv"],
       ["flash_attn", "Flash Attn", "fa"],
       ["max_tokens", "max_tokens", "number"],
-      ["tools_level", "工具上限", "tools"],
-      ["vision", "视觉", "bool"],
-      ["web", "联网", "bool"],
+      ["tools_level", T("工具上限"), "tools"],
+      ["vision", T("视觉"), "bool"],
+      ["web", T("联网"), "bool"],
     ];
-    const table = '<table class="rec-table"><thead><tr><th>项</th><th>当前</th><th>建议（可改）</th></tr></thead><tbody>'
+    const table = '<table class="rec-table"><thead><tr><th>' + esc(T("项")) + "</th><th>" + esc(T("当前")) + "</th><th>"
+      + esc(T("建议（可改）")) + "</th></tr></thead><tbody>"
       + rows.map(([k, label, kind]) => recFieldRow(k, label, kind, c[k], p[k])).join("")
       + '<tr class="wide"><td>extra_args</td><td>' + esc(String(c.extra_args || "")) + "</td><td>"
       + '<input type="text" data-rec-key="extra_args" value="' + esc(String(p.extra_args || "")) + '"></td></tr>'
       + "</tbody></table>";
     const sampling = REC_SAMPLING.map((k) => k + " " + (p[k] || "—")).join(" · ");
-    const fitsTxt = b.fits ? '<span style="color:#2fbf8f">装得下</span>'
-      : '<span style="color:var(--amber)">装不下（会 OOM 或需要降配）</span>';
+    const fitsTxt = b.fits ? '<span style="color:#2fbf8f">' + esc(T("装得下")) + "</span>"
+      : '<span style="color:var(--amber)">' + esc(T("装不下（会 OOM 或需要降配）")) + "</span>";
     const budget = '<div class="rec-budget">'
-      + "显存：<b>" + b.vram_total_mb + "</b> MiB 总 · 其它实例占 " + b.vram_others_mb + " · 预留 " + b.reserve_mb
-      + " → 可用 <b>" + b.available_mb + "</b> MiB<br>"
-      + "本次占用（GPU 侧）：权重 " + b.weights_gpu_mb + "/" + b.weights_mb
-      + " + KV " + b.kv_gpu_mb + "/" + b.kv_mb + " + 缓冲 " + b.buffer_mb
-      + (b.mmproj_mb ? " + 投影 " + b.mmproj_mb : "") + " = <b>" + b.peak_mb + "</b> MiB → " + fitsTxt
-      + (b.gpu_share < 1 ? '<span style="color:var(--dim2)">（GPU 份额 ' + Math.round(b.gpu_share * 100) + "%）</span>" : "")
-      + (b.peak_mb > b.available_mb ? '<br><span style="color:var(--amber)">超出 ' + (b.peak_mb - b.available_mb) + " MiB</span>" : "")
-      + "<br>预计速度：<b>" + (r.estimate && r.estimate.tps ? r.estimate.tps + " tok/s" : "待实测")
-      + "</b>（" + ((r.estimate && r.estimate.tps_src) || "") + "）· 质量档：<b>"
-      + ((r.estimate && r.estimate.quality_tier) || "未知") + "</b>（经验值）"
-      + "<br><span style=\"color:var(--dim2)\">采样：" + esc(sampling) + "</span>"
-      + (r.gguf && r.gguf.ok ? "<br><span style=\"color:var(--dim2)\">GGUF：" + r.gguf.layers + " 层 · "
-         + r.gguf.heads + " 头 / KV " + r.gguf.heads_kv + " · 训练上下文 " + r.gguf.ctx_train
-         + (r.gguf.experts ? " · 专家 " + r.gguf.experts : "") + "</span>" : "")
+      + T("显存：<b>{total}</b> MiB 总 · 其它实例占 {others} · 预留 {reserve} → 可用 <b>{avail}</b> MiB", {
+        total: b.vram_total_mb, others: b.vram_others_mb, reserve: b.reserve_mb, avail: b.available_mb,
+      }) + "<br>"
+      + T("本次占用（GPU 侧）：权重 {weights}/{weightsAll} + KV {kv}/{kvAll} + 缓冲 {buffer}", {
+        weights: b.weights_gpu_mb, weightsAll: b.weights_mb, kv: b.kv_gpu_mb, kvAll: b.kv_mb, buffer: b.buffer_mb,
+      })
+      + (b.mmproj_mb ? T(" + 投影 {mb}", { mb: b.mmproj_mb }) : "") + " = <b>" + b.peak_mb + "</b> MiB → " + fitsTxt
+      + (b.gpu_share < 1 ? '<span style="color:var(--dim2)">' + esc(T("（GPU 份额 {pct}%）", { pct: Math.round(b.gpu_share * 100) })) + "</span>" : "")
+      + (b.peak_mb > b.available_mb ? '<br><span style="color:var(--amber)">' + esc(T("超出 {mb} MiB", { mb: b.peak_mb - b.available_mb })) + "</span>" : "")
+      + "<br>" + T("预计速度：<b>{tps}</b>（{src}）· 质量档：<b>{tier}</b>（经验值）", {
+        tps: (r.estimate && r.estimate.tps) ? r.estimate.tps + " tok/s" : T("待实测"),
+        src: esc(T((r.estimate && r.estimate.tps_src) || "")),
+        tier: esc(T((r.estimate && r.estimate.quality_tier) || "未知")),
+      })
+      + "<br><span style=\"color:var(--dim2)\">" + esc(T("采样：{list}", { list: sampling })) + "</span>"
+      + (r.gguf && r.gguf.ok ? "<br><span style=\"color:var(--dim2)\">" + esc(T("GGUF：{layers} 层 · {heads} 头 / KV {kv} · 训练上下文 {ctx}", {
+          layers: r.gguf.layers, heads: r.gguf.heads, kv: r.gguf.heads_kv, ctx: r.gguf.ctx_train,
+        })) + (r.gguf.experts ? esc(T(" · 专家 {n}", { n: r.gguf.experts })) : "") + "</span>" : "")
       + "</div>";
     const why = (r.reasons || []).length ? '<div class="rec-why">' + r.reasons.map(esc).join("<br>") + "</div>" : "";
     const notes = (r.notes || []).length ? '<div class="rec-notes">' + r.notes.map(esc).join("<br>") + "</div>" : "";
@@ -207,19 +213,20 @@
       // 探测不到显存：不给建议、不给写入，只解释原因
       $("#recBody").innerHTML = '<div class="rec-notes" style="margin-top:0">'
         + (r.notes || []).map(esc).join("<br>") + "</div>"
-        + '<div class="rec-budget" style="margin-top:10px">当前配置保持不变：GPU 层数 '
-        + esc(((r.current || {}).n_gpu_layers) || "—") + " · 上下文 " + esc(((r.current || {}).ctx_size) || "—")
-        + "</div>";
-      $("#recFoot").innerHTML = '<button class="btn ghost" id="recBack">返回修改</button>'
-        + '<span class="spacer"></span><span class="hint">没有可写入的建议</span>';
+        + '<div class="rec-budget" style="margin-top:10px">' + T("当前配置保持不变：GPU 层数 {ngl} · 上下文 {ctx}", {
+          ngl: esc(((r.current || {}).n_gpu_layers) || "—"),
+          ctx: esc(((r.current || {}).ctx_size) || "—"),
+        }) + "</div>";
+      $("#recFoot").innerHTML = '<button class="btn ghost" id="recBack">' + esc(T("返回修改")) + "</button>"
+        + '<span class="spacer"></span><span class="hint">' + esc(T("没有可写入的建议")) + "</span>";
       $("#recBack").addEventListener("click", recBackToForm);
       return;
     }
     $("#recBody").innerHTML = table + budget + why + notes;
-    $("#recFoot").innerHTML = '<button class="btn ghost" id="recBack">返回修改</button>'
+    $("#recFoot").innerHTML = '<button class="btn ghost" id="recBack">' + esc(T("返回修改")) + "</button>"
       + '<span class="spacer"></span>'
-      + '<span class="hint">只写配置，不重启</span>'
-      + '<button class="primary" id="recApply">写入这张卡</button>';
+      + '<span class="hint">' + esc(T("只写配置，不重启")) + "</span>"
+      + '<button class="primary" id="recApply">' + esc(T("写入这张卡")) + "</button>";
     $("#recBack").addEventListener("click", recBackToForm);
     $("#recApply").addEventListener("click", recApply);
   }
@@ -231,8 +238,8 @@
     };
     $("#recBody").innerHTML = recFormHtml(cur, recCard());
     bindRecForm();
-    $("#recFoot").innerHTML = '<span class="hint">只写这张卡，不动别的卡；不会自动重启</span>'
-      + '<span class="spacer"></span><button class="btn" id="recNext">生成建议</button>';
+    $("#recFoot").innerHTML = '<span class="hint">' + esc(T("只写这张卡，不动别的卡；不会自动重启")) + '</span>'
+      + '<span class="spacer"></span><button class="btn" id="recNext">' + esc(T("生成建议")) + "</button>";
     $("#recNext").addEventListener("click", recAsk);
     $("#recTitle").textContent = (recCard().label || state.selected);
   }
@@ -273,11 +280,27 @@
       recClose();
       await refresh();
       if (state.data) fillForm();
-      toast("已写入这张卡，点「应用并重启」后生效");
-      $("#applyNote").textContent = "一键推荐已写入（未重启）；点「应用并重启」生效";
+      toast(T("已写入这张卡，点「应用并重启」后生效"));
+      $("#applyNote").textContent = T("一键推荐已写入（未重启）；点「应用并重启」生效");
     } catch (e) {
       toast(e.message, true);
     }
+  }
+
+  // 语言切换后：推荐弹窗开着的话按新语言重画（问卷页保留已选项，结果页直接用已有结果）
+  function rerenderRecommendIfOpen() {
+    if (!recMask.classList.contains("show")) return;
+    if (recData) { renderRecPreview(recData); return; }
+    try {
+      const cur = recCollect();
+      $("#recBody").innerHTML = recFormHtml(cur, recCard());
+      bindRecForm();
+      $("#recFoot").innerHTML = '<span class="hint">' + esc(T("只写这张卡，不动别的卡；不会自动重启")) + '</span>'
+        + '<span class="spacer"></span><button class="btn" id="recNext">' + esc(T("生成建议")) + "</button>";
+      $("#recNext").addEventListener("click", recAsk);
+      $("#recTitle").textContent = (recCard().label || state.selected)
+        + T("（{section}）", { section: recCard().section || state.selected });
+    } catch (e) { /* 弹窗结构变了就保持原样，不打断用户 */ }
   }
 
   $("#btnRecommend").addEventListener("click", openRecommend);
