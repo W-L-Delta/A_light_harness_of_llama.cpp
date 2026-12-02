@@ -45,7 +45,7 @@ ok "目标：$DEST"
 say "1. 备份将被覆盖的文件"
 mkdir -p "$BAK" || die "创建备份目录失败：$BAK"
 for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
-           panel/core/__init__.py panel/core/fetch.py panel/core/gguf.py panel/core/htmltext.py panel/core/net.py panel/core/panelfs.py panel/core/panelpaths.py panel/core/panelsess.py panel/core/paths.py panel/core/platform.py panel/core/recommend.py panel/core/search.py panel/core/webconf.py panel/core/workspace.py \
+           panel/core/__init__.py panel/core/fetch.py panel/core/gguf.py panel/core/htmltext.py panel/core/net.py panel/core/panelfs.py panel/core/panelhwinfo.py panel/core/panelpaths.py panel/core/panelproc.py panel/core/panelsess.py panel/core/paths.py panel/core/platform.py panel/core/recommend.py panel/core/search.py panel/core/webconf.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
            web/assets/i18n.js web/assets/chat/i18n.js \
            web/assets/chat.css web/assets/avatars/user.png \
@@ -74,7 +74,7 @@ copy_one() {
   ok "$rel"
 }
 for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
-           panel/core/__init__.py panel/core/fetch.py panel/core/gguf.py panel/core/htmltext.py panel/core/net.py panel/core/panelfs.py panel/core/panelpaths.py panel/core/panelsess.py panel/core/paths.py panel/core/platform.py panel/core/recommend.py panel/core/search.py panel/core/webconf.py panel/core/workspace.py \
+           panel/core/__init__.py panel/core/fetch.py panel/core/gguf.py panel/core/htmltext.py panel/core/net.py panel/core/panelfs.py panel/core/panelhwinfo.py panel/core/panelpaths.py panel/core/panelproc.py panel/core/panelsess.py panel/core/paths.py panel/core/platform.py panel/core/recommend.py panel/core/search.py panel/core/webconf.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
            web/assets/i18n.js web/assets/chat/i18n.js \
            web/assets/chat.css web/assets/avatars/user.png \
