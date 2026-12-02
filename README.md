@@ -208,7 +208,7 @@ Linux 上没有 WinForms 外壳。安装脚本装的是 **浏览器入口 + syst
 最省事：一条命令完成 clone + setup（参数会透传，例如 `| bash -s -- --backend vulkan`）：
 
 ```bash
-curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/A_light_harness_of_llama.cpp/linux/scripts/install-linux.sh | bash
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/llama-local-chat/linux/scripts/install-linux.sh | bash
 ```
 
 > 这条命令会执行远端脚本。想更稳就先下载、看一眼再运行：
@@ -217,7 +217,7 @@ curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delt
 也可以手动 clone 后跑 `setup-linux.sh`：
 
 ```bash
-git clone -b linux --depth 1 https://github.com/W-L-Delta/A_light_harness_of_llama.cpp.git ~/llama-local \
+git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-chat.git ~/llama-local \
   && bash ~/llama-local/scripts/setup-linux.sh
 ```
 
