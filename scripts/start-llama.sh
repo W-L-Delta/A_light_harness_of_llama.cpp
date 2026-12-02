@@ -191,6 +191,7 @@ build_args() {
   fi
 
   [ -n "$model" ] || die "配置里 [model] 没写模型文件（当前角色 $role）"
+  [ -n "$alias" ] || alias="llama"
   local raw_model="$model"
   model="$(resolve_model "$raw_model")" || {
     warn "找不到模型文件：$raw_model"
@@ -203,30 +204,31 @@ build_args() {
   host="$(gv server host 127.0.0.1)"
   port="$(gv server port 8080)"
   if [ -n "$INSTANCE_PORT" ]; then port="$INSTANCE_PORT"; fi
-  threads="$(gv server threads 0)"
+  threads="$(gv server threads 8)"
   parallel="$(gvr "$section" server parallel 1)"
   ngl="$(gvr "$section" gpu n_gpu_layers 99)"
-  ctx="$(gvr "$section" gpu ctx_size 32768)"
+  ctx="$(gvr "$section" gpu ctx_size 8192)"
   CTX_SIZE="$ctx"
-  ctk="$(gvr "$section" gpu cache_type_k '')"
-  ctv="$(gvr "$section" gpu cache_type_v '')"
+  ctk="$(gvr "$section" gpu cache_type_k 'q8_0')"
+  ctv="$(gvr "$section" gpu cache_type_v 'q8_0')"
   fa="$(gvr "$section" gpu flash_attn on)"
+  # 与 Windows 启动器一致：这两个值统一小写，避免同一份 conf 产出不同 argv
+  ctk="${ctk,,}"; ctv="${ctv,,}"; fa="${fa,,}"
   reason="$(gvr "$section" gpu reasoning_format '')"
 
   # KV cache 量化必须配 flash-attn：在拼参数之前就把 fa 改好，
   # 避免先加一个 -fa off、后面又补一个 -fa on 的重复参数。
-  if [ -n "$ctk$ctv" ] && [ "$fa" = "off" ]; then
+  if [ "$fa" = "off" ] && { [ "$ctk" != "f16" ] || [ "$ctv" != "f16" ]; }; then
     warn "KV cache 用了 $ctk/$ctv，必须开 flash-attn，已自动改为 on"
     fa="on"
   fi
 
-  ARGS=(--model "$model" --host "$host" --port "$port"
-        --ctx-size "$ctx" --n-gpu-layers "$ngl" --parallel "$parallel")
-  [ -n "$alias" ] && ARGS+=(--alias "$alias")
-  [ "$threads" != "0" ] && ARGS+=(--threads "$threads")
-  [ -n "$ctk" ] && ARGS+=(--cache-type-k "$ctk")
-  [ -n "$ctv" ] && ARGS+=(--cache-type-v "$ctv")
+  # 参数顺序与 scripts/start-llama.ps1 逐项一致：同一份 conf 必须产出同一串 argv
+  # （两端漂移过：ctx 默认 8192 vs 32768、cache-type 默认 q8_0 vs 不传、extra 顺序相反）
+  ARGS=(--model "$model" --alias "$alias" --host "$host" --port "$port"
+        --ctx-size "$ctx" --n-gpu-layers "$ngl" --threads "$threads" --parallel "$parallel")
   case "$fa" in on|off|auto) ARGS+=(-fa "$fa") ;; esac
+  ARGS+=(--cache-type-k "$ctk" --cache-type-v "$ctv")
   [ -n "$reason" ] && ARGS+=(--reasoning-format "$reason")
   # 工具调用依赖 chat template：默认开启 --jinja（可在 [server] jinja = false 关掉）
   local jinja; jinja="$(gv server jinja true)"
@@ -266,8 +268,9 @@ EOF
   local role_extra extra
   role_extra="$(gvr "$section" gpu extra_args '')"
   extra="$(gv extra args '')"
-  if [ -n "$role_extra" ]; then read -r -a _tmp <<< "$role_extra"; ARGS+=("${_tmp[@]}"); fi
+  # 顺序与 Windows 一致：先 [extra] args，再角色段 extra_args（后面的覆盖前面的）
   if [ -n "$extra" ];      then read -r -a _tmp <<< "$extra";      ARGS+=("${_tmp[@]}"); fi
+  if [ -n "$role_extra" ]; then read -r -a _tmp <<< "$role_extra"; ARGS+=("${_tmp[@]}"); fi
   # shellcheck disable=SC2034
   ROLE_NAME="$role"
   MODEL_PATH="$model"
@@ -400,7 +403,15 @@ CTX_SIZE=""
 INSTANCE_ROLE=""
 INSTANCE_PORT=""
 ACTION="start"
+PRINT_ARGS=0
+EXPECT=""          # 上一个参数需要消费下一个值（for 循环里 shift 不管用）
 for a in "$@"; do
+  if [ -n "$EXPECT" ]; then
+    case "$EXPECT" in
+      conf) CONF="$a" ;;
+    esac
+    EXPECT=""; continue
+  fi
   case "$a" in
     -h|--help|help)                sed -n '2,20p' "$0"; exit 0 ;;
     --stop|-Stop|stop)             ACTION="stop" ;;
@@ -411,6 +422,8 @@ for a in "$@"; do
     --instance-role)               ACTION="instance"; INSTANCE_ROLE="${2:-}"; shift 2 ;;
     --instance-port)               ACTION="instance"; INSTANCE_PORT="${2:-}"; shift 2 ;;
     --stop-instance)               ACTION="instance-stop"; INSTANCE_PORT="${2:-}"; shift 2 ;;
+    --conf)                        EXPECT="conf" ;;
+    --print-args|-PrintArgs)       PRINT_ARGS=1; ACTION="printargs" ;;
     --[a-z0-9_]*|-*)               # 自建模型卡：--<槽位名>
       _r="$(printf '%s' "$a" | sed -E 's/^-+//' | tr '[:upper:]' '[:lower:]')"
       if printf '%s' "$_r" | grep -qE '^[a-z0-9_]{2,24}$'; then
@@ -421,6 +434,9 @@ for a in "$@"; do
     *) warn "忽略未知参数：$a" ;;
   esac
 done
+
+# --print-args 只把 argv 送到 stdout：先把人类可读输出整体改到 stderr
+if [ "$PRINT_ARGS" = "1" ]; then exec 3>&1 1>&2; fi
 
 if [ -f "$CONF" ] || [ "$ACTION" = "status" ]; then :; else
   die "找不到配置 $CONF（先复制 scripts/llama.conf.example.ini）"
@@ -449,6 +465,10 @@ case "$ACTION" in
   instance)
     ROLE_ARG="$INSTANCE_ROLE"
     do_start ;;
+  printargs)
+    build_args
+    printf '%s\n' "${ARGS[@]}" >&3
+    exit 0 ;;
   stop)       do_stop ;;
   status)     do_status ;;
   foreground) do_foreground ;;

@@ -1,0 +1,137 @@
+# -*- coding: utf-8 -*-
+"""两端启动器一致性：同一份 conf 必须产出同一串 llama-server argv。
+
+背景：Windows 的 start-llama.ps1 和 Linux 的 start-llama.sh 各自拼参数，
+曾经漂移过（ctx 默认 8192 vs 32768、cache-type 默认 q8_0 vs 不传、extra 顺序相反）。
+现在两边都提供只读的 `-PrintArgs` / `--print-args`，这里直接用真脚本对比。
+
+只在既有 PowerShell 又有 bash 的机器上跑（Windows）；其它平台跳过。
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CONF = """[models]
+active = base
+
+[model]
+model = {model}
+
+[server]
+host = 127.0.0.1
+port = 18080
+threads = 8
+parallel = 2
+jinja = true
+
+[gpu]
+n_gpu_layers = 20
+ctx_size = 16384
+cache_type_k = Q4_0
+cache_type_v = q4_0
+flash_attn = off
+
+[extra]
+args = --no-warmup --verbose
+"""
+
+
+def _find_bash() -> str:
+    found = shutil.which("bash")
+    if found:
+        return found
+    cands = []
+    git = shutil.which("git")
+    if git:
+        g = Path(git).resolve()
+        # <git>\cmd\git.exe、<git>\bin\git.exe 两种布局都要覆盖
+        cands += [g.parent / "bash.exe",
+                  g.parent.parent / "usr" / "bin" / "bash.exe",
+                  g.parent.parent / "bin" / "bash.exe"]
+    cands.append(Path(r"C:\Program Files\Git\usr\bin\bash.exe"))
+    for cand in cands:
+        if cand.exists():
+            return str(cand)
+    return ""
+
+
+def _find_powershell() -> str:
+    found = shutil.which("powershell")
+    if found:
+        return found
+    cand = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(cand) if cand.exists() else ""
+
+
+@unittest.skipUnless(_find_bash() and _find_powershell()
+                     and (ROOT / "scripts" / "start-llama.sh").exists(),
+                     "需要 bash + PowerShell，且当前分支带 Linux 启动器")
+class LauncherParityTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="launcher-parity-"))
+        model = cls.tmp / "m.gguf"
+        model.write_text("not-a-real-model", encoding="ascii")
+        cls.conf = cls.tmp / "c.ini"
+        # 正斜杠路径：bash 与 PowerShell 都会原样返回，避免格式差异干扰对比
+        cls.conf.write_text(CONF.format(model=str(model).replace("\\", "/")), encoding="utf-8")
+        cls.bash = _find_bash()
+        cls.pwsh = _find_powershell()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _run(self, cmd):
+        env = dict(os.environ)
+        git_usr = str(Path(self.bash).parent) if self.bash.lower().endswith("bash.exe") else ""
+        if git_usr:
+            env["PATH"] = git_usr + os.pathsep + env.get("PATH", "")
+        proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env=env, timeout=120)
+        self.assertEqual(proc.returncode, 0, f"命令失败: {cmd}\nstderr={proc.stderr[-800:]}")
+        return proc.stdout.split()
+
+    def test_bash_prints_args(self):
+        tokens = self._run([self.bash, "scripts/start-llama.sh",
+                            "--conf", str(self.conf), "--print-args"])
+        self.assertIn("--ctx-size", tokens)
+        self.assertIn("16384", tokens)
+
+    def test_powershell_prints_args(self):
+        tokens = self._run([self.pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                            "-File", "scripts/start-llama.ps1",
+                            "-PrintArgs", "-ConfOverride", str(self.conf)])
+        self.assertIn("--ctx-size", tokens)
+        self.assertIn("16384", tokens)
+
+    def test_both_sides_agree(self):
+        sh = self._run([self.bash, "scripts/start-llama.sh",
+                        "--conf", str(self.conf), "--print-args"])
+        ps = self._run([self.pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", "scripts/start-llama.ps1",
+                        "-PrintArgs", "-ConfOverride", str(self.conf)])
+        self.assertEqual(sh, ps, "两端 argv 不一致 —— 同一份 conf 必须产出同一串参数")
+
+    def test_shared_expectations(self):
+        """把两年踩过的坑固化成断言：KV+fa 联动、q4_0 小写、extra 在后。"""
+        for tokens in (
+            self._run([self.bash, "scripts/start-llama.sh",
+                       "--conf", str(self.conf), "--print-args"]),
+        ):
+            i = tokens.index("-fa")
+            self.assertEqual(tokens[i + 1], "on", "KV 用了 q4_0 就必须自动开 flash-attn")
+            k = tokens.index("--cache-type-k")
+            self.assertEqual(tokens[k + 1], "q4_0", "cache-type 必须统一小写")
+            self.assertEqual(tokens[-2:], ["--no-warmup", "--verbose"],
+                             "[extra] args 必须排在最后")
+
+
+if __name__ == "__main__":
+    unittest.main()
