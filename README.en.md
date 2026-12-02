@@ -6,35 +6,37 @@ LM Studio is too bulky, and llama.cpp's built-in frontend isn't pleasant to use.
 
 On Windows it runs as a native window (WinForms + WebView2); **on Linux the default entry point is the browser** (`open-panel.sh` opens `127.0.0.1:8090/chat`), and the repo also ships an **optional GTK3 + WebKit2 shell** (`shell/llama_chat.py`; you install the GTK/WebKit dependencies yourself, and it is not part of the default setup flow). Chat, console, tool approvals and trust levels all share the same panel and frontend. The Linux build lives on the `linux` branch and is installed differently from Windows (`install-linux.sh` / `setup-linux.sh` + a systemd user service); see [Linux](#linux-linux-branch) below. Everything runs on your machine: no account, no cloud connection.
 
-> Current version **v0.2.3.1** · Aimed at **everyone running LLMs locally with llama.cpp**: a single GPU with little VRAM, multiple GPUs with plenty of VRAM, and MoE setups are all supported.
+> Current version **v0.2.4** · Aimed at **everyone running LLMs locally with llama.cpp**: a single GPU with little VRAM, multiple GPUs with plenty of VRAM, and MoE setups are all supported.
+> v0.2.4: **new default appearance — white theme + blue accent** (old accent-colour semantics are migrated once); each model card can set its own display name / avatar / chat background / theme colour / accent colour in the console's "Model appearance"; the floating console's title bar follows the theme, and native menus / window titles follow the UI language; pre-release audit fixes (shell timeout, non-ASCII token, theme variables, workspace-confirmation bypass, etc.); internal modularisation refactor (no behaviour change).
 > v0.2.3.1: UI language (Simplified Chinese / English, switched in Settings, for both chat and console); bilingual README; English backend API errors and tool results; dynamic tuning reference based on local hardware and the current model; console display fixes.
-> v0.2.3: workspaces reorganized into three levels ("master workspace → workspace → session"); model cards / user avatars; token info for each answer; settings / floating console / skins; unit tests + API smoke tests.
+> v0.2.3: workspaces reorganized into three levels ("master workspace → workspace → session"); model cards / user avatars; token info for each answer; settings / floating console; unit tests + API smoke tests.
 > How models are placed, how large the context is and how parameters are tuned can all be changed, tested and saved in the console; **one parameter set per model card**, so switching models needs no re-tuning.
 > Factory defaults are tuned for a single 8 GB GPU; for anything else, one click on "One-click recommendation" recalculates them for your actual VRAM.
 
-![Chat interface](docs/img/chat.png)
+Chat (default appearance: white theme + blue accent; user / AI avatars are customisable, code blocks have a copy button):
 
-Console (top: model cards / parameters / one-click recommendation / trust level / service status / speed test; bottom: history / display name / avatar / prompt / sampling / logs):
+![Chat · default appearance](docs/img/chat-1.png)
+
+Chat (same page, model card with a custom appearance: black theme + orange accent + chat background; formulas rendered with KaTeX):
+
+![Chat · custom appearance](docs/img/chat-2.jpg)
+
+Console (top: model cards / parameters / one-click recommendation / trust level / service status / speed test; bottom: model appearance / prompt / sampling / logs / command audit):
 
 The console also has a **Model appearance** card (display name / avatar / chat background / theme & accent colour, per model card) and a **Command audit** card (shell runs and refusals).
 ![Console · top](docs/img/console-1.png)
 ![Console · bottom](docs/img/console-2.png)
 
-Settings (profile / master workspace / system prompt / default tool permissions / skin):
+Settings (profile / default theme & accent colour / language / master workspace / system prompt / default tool permissions):
 
 ![Settings](docs/img/settings.png)
 
-Floating console (a separate window from the shell; can be dragged to a second monitor):
+Floating console (a separate window from the shell; can be dragged to a second monitor; its title bar follows the theme):
 
 ![Floating console](docs/img/console-float.png)
 
-Skins (Default / Qwen / DeepSeek):
-
-<p align="center">
-  <img src="docs/img/skin-default.png" width="32%" alt="Default skin">
-  <img src="docs/img/skin-qwen.png" width="32%" alt="Qwen skin">
-  <img src="docs/img/skin-deepseek.png" width="32%" alt="DeepSeek skin">
-</p>
+Appearance: the default is a **white theme + blue accent**; each model card can set its own theme colour / accent / chat background / avatar in the console's "Model appearance",
+and unconfigured cards fall back to "Settings → default theme / default accent". "Reset" returns to white + blue.
 
 ## At a glance
 
@@ -62,7 +64,7 @@ Skins (Default / Qwen / DeepSeek):
 - Automatic summarization of old history: when the context passes a threshold, earlier conversation is condensed into bullet points (threshold configured under `[chat]` in the console)
 - The model dropdown lists **all configured models**: loaded ones can be switched to directly; for models not loaded it tells you to switch them in the console first
 - Sessions are bound to models: switching models within a session asks for confirmation; if the server swaps models on you, the title notes "≠ previously used xxx"
-- Skins: switched automatically by model family by default (DeepSeek navy / Qwen sky blue / pure black for others), or chosen manually with a custom accent color
+- Theming: each model card can set its own theme colour / accent colour / chat background / avatar; otherwise it follows the default theme / accent colour in Settings (white + blue by default)
 
 ### Tools, permissions and trust levels
 
@@ -109,7 +111,7 @@ The model can call these tools (executed by the panel; llama.cpp itself is not i
 - **Chat speed test**: send one sentence to the current model and measure tok/s and latency
 - **Runtime logs**: three files — err / server / guard — refreshed automatically
 - **Resident keepalive**: a scheduled task checks every 3 minutes and restarts the service if it died, with no console window flashing at any point
-- `llama.conf.ini` is backed up automatically before changes (the last 30 copies are kept), so you can roll back at any time
+- `llama.conf.ini` is backed up automatically before changes (the last 20 copies are kept), so you can roll back at any time
 
 ### Web access
 
@@ -244,7 +246,7 @@ cd ~/llama-local
 systemctl --user status llama-server
 ```
 
-Linux still keeps: tool approvals, trust levels, skins, Markdown / KaTeX, image paste (browser capabilities).
+Linux still keeps: tool approvals, trust levels, theming / chat backgrounds, Markdown / KaTeX, image paste (browser capabilities).
 The default browser entry point has no native-window chrome (dark title bar, window-size memory); if you want a window, run the optional GTK shell manually
 (`shell/llama_chat.py` — install the GTK3 / WebKit2 Python dependencies first; the layout notes inside the script are authoritative).
 
@@ -304,7 +306,7 @@ to the left of the input box wraps the selected text in a code block.
 - Web tools can be turned off entirely; fetching has SSRF protection
 - **Sharing screenshots**: adding `?privacy=1` to the console URL (`http://127.0.0.1:8090/?privacy=1`) hides local paths,
   the GPU model, VRAM/RAM figures, process IDs, generation speed and the model prompt
-- The screenshots in this document use a **separate demo data directory**, contain no real conversations, and the console runs in privacy mode
+- The screenshots in this document were generated from a **separate demo data directory** (sample model cards + two demo sessions) and contain no real conversations
 
 > Note: approval dialogs and tool step counts are **flow control in the chat page**, not a security boundary. The real capability boundary is
 > the card tool limit + session permission (also validated on the panel side). To defend against malicious pages, use it locally only and never expose the panel port to the outside.
@@ -330,7 +332,7 @@ llama-local/
 ├── web/                 chat frontend (static pages)
 │   ├── chat.html
 │   ├── vendor/katex/    offline KaTeX
-│   └── skins/           skin manifest, icons, background images (licensing: web/skins/README.md)
+│   └── skins/           default model icon (skins.json keeps only the default entry; no bundled backgrounds)
 ├── scripts/
 │   ├── start-llama.ps1  start / switch / stop / keepalive check
 │   ├── register-keepalive.ps1
@@ -366,19 +368,19 @@ python -m unittest discover -s tests -v
 
 ## About this repository
 
-The repository contains **only source code and documentation**: no model weights, no llama.cpp binaries, no chat history, and no local paths or personal information.
+The repository contains **only source code and documentation**: no model weights, no llama.cpp binaries, no chat history, and no personal information.
 Configuration uses the `scripts/llama.conf.example.ini` template, and all paths and model names are placeholders.
-The README screenshots use demo data (`?privacy=1` + a separate data directory) and do not correspond to any real user.
+The README screenshots were generated from a separate demo data directory (sample model cards and two demo sessions); they contain no real conversations.
 
-## Skin assets and licensing
+## Appearance and assets
 
-One default theme (pure black) plus per-model-card theme colour / accent / chat background: They match automatically by model family, or you can pick one in settings.
+The default appearance is a **white theme + blue accent** (for new users, and after "Reset" in Settings):
 
-| Asset | Source |
-|---|---|
-| Skin background images | Removed; backgrounds are now user-provided per model card and never committed |
+- Each model card can set its own theme colour / accent colour / chat background / avatar in the console's "Model appearance"; unconfigured cards fall back to "Settings → default theme / default accent"
+- The repository **ships no chat background images**; backgrounds are uploaded per model card and stored locally under `panel/data`, never committed
+- Icons: the default model icon is the bundled `web/skins/icons/default.png`; user and model avatars can be replaced
 
-> If anything infringes your rights, contact the author and it will be removed immediately. If you don't want a background image, just delete the corresponding file — the skin falls back to a solid-color theme automatically.
+> The three early built-in skins (including the Qwen / DeepSeek backgrounds) were removed — they remain in git history; contact the author if anything infringes your rights.
 
 ## License
 
