@@ -43,6 +43,8 @@ if (-not (Test-Path (Join-Path $Root 'panel\app.py'))) {
 function Say($msg, $color = 'Gray') { Write-Host $msg -ForegroundColor $color }
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n] $msg" -ForegroundColor Cyan }
 $HashPin = Join-Path $Root 'scripts\llama-bin-hashes.txt'
+# 资产选择规则（两端共用一份）：改 scripts/llama-assets.json，别在脚本里硬编码
+$AssetsPath = Join-Path $Root 'scripts\llama-assets.json'
 
 function Get-PinnedHash([string]$Name) {
     if (-not (Test-Path -LiteralPath $HashPin)) { return '' }
@@ -139,9 +141,16 @@ if (Test-Path $serverExe) {
 } else {
     # 注意：/releases/latest 有时指向没有二进制的版本（如 v1.0.0），
     # 所以按时间倒序列出，选第一个真正带 Windows 包的版本。
-    $api = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30'
+    if (-not (Test-Path $AssetsPath)) {
+        Die "缺少 scripts\llama-assets.json（两个安装器共用的资产规则；请从仓库重新拷一份）"
+    }
+    # 必须显式 -Encoding UTF8：PS 5.1 默认按 ANSI 读，中文 note 会让 ConvertFrom-Json 直接失败
+    $Assets = Get-Content -Raw -Encoding UTF8 -Path $AssetsPath | ConvertFrom-Json
+    $api = [string]$Assets.api
+    $spec = $Assets.backends.win.$Backend
+    if (-not $spec -or -not $spec.pattern) { Die "资产清单里没有 win/$Backend 的规则" }
     Say "    查询可用版本…"
-    $pat = if ($Backend -eq 'cuda') { '-bin-win-cuda-\d+\.\d+-x64\.zip$' } else { '-bin-win-vulkan-x64\.zip$' }
+    $pat = [string]$spec.pattern
     $rel = $null; $pkg = $null
     if (-not $DryRun) {
         foreach ($r in (Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'llama-local-chat-setup' } -TimeoutSec 60)) {
@@ -155,7 +164,7 @@ if (Test-Path $serverExe) {
         Say "    使用的版本：$ver（$($pkg.name)）"
         $cudart = $null
         if ($Backend -eq 'cuda') {
-            $cudart = $rel.assets | Where-Object { $_.name -match '^cudart-llama-b\d+-bin-win-cuda-[0-9.]+-x64\.zip$' -and $_.name -match 'x64\.zip$' } |
+            $cudart = $rel.assets | Where-Object { $_.name -match [string]$Assets.aux.cudart.pattern } |
                 Select-Object -First 1
         }
         New-Item -ItemType Directory -Force -Path $binDir | Out-Null
