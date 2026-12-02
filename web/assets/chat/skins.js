@@ -32,8 +32,10 @@
   }
 
   function postTheme(skin) {
+    if (!skin) return;
+    window.__lastThemePayload = skin;      // 便于自检：确认发出去的是 hex
     const wv = window.chrome && window.chrome.webview;
-    if (!wv || !skin) return;
+    if (!wv) return;
     try {
       wv.postMessage(JSON.stringify({
         type: "theme",
@@ -88,8 +90,24 @@
   }
   const hsl = (h, s, l) => "hsl(" + h.toFixed(0) + ", " + Math.max(0, Math.min(100, s)).toFixed(0) + "%, "
     + Math.max(0, Math.min(100, l)).toFixed(0) + "%)";
+
+  // 外壳（WinForms）只认 #rrggbb：把 HSL 再转回 hex 再发过去，否则 ColorFromHex 解析失败
+  // 会退回默认深色，表现就是「网页变浅了、顶部菜单还是黑的」。
+  function hslToHex(h, s, l) {
+    const S = Math.max(0, Math.min(100, s)) / 100, L = Math.max(0, Math.min(100, l)) / 100;
+    const k = (n) => (n + h / 30) % 12;
+    const a = S * Math.min(L, 1 - L);
+    const f = (n) => L - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    const to = (x) => Math.round(255 * x).toString(16).padStart(2, "0");
+    return "#" + to(f(0)) + to(f(8)) + to(f(4));
+  }
   const hsla = (h, s, l, a) => "hsla(" + h.toFixed(0) + ", " + Math.max(0, Math.min(100, s)).toFixed(0) + "%, "
     + Math.max(0, Math.min(100, l)).toFixed(0) + "%, " + a + ")";
+
+  // 主题文字色：深底给浅字、浅底给深字（与 derivePalette 的判定一致）
+  function hudlText(c) {
+    return c.l > 58 ? hslToHex(c.h, c.s * 0.35, 12) : hslToHex(c.h, c.s * 0.18, 94);
+  }
 
   function derivePalette(hex) {
     const c = hexToHsl(hex);
@@ -197,11 +215,18 @@
     if (tint) tint.style.opacity = imageUrl ? String(skin.tint || 0.55) : "1";
     const logo = $("brandLogo");
     if (logo && skin.logo) logo.src = LOGO_DIR + skin.logo;
+    // 统一转成 hex 再交给外壳（见 hslToHex 的注释）
+    const hexOf = (v, fallback) => (/^#[0-9a-f]{6}$/i.test(v) ? v : fallback);
+    const c = hexToHsl(accent || "");
+    // 标题栏/菜单的底色要跟着亮暗走：浅色主题配浅标题栏，否则会出现「网页白、标题栏黑」
+    const captionHex = c ? hslToHex(c.h, c.s * 0.30, c.l > 58 ? 96 : 6) : "#0b0e14";
+    const textHex = c ? hudlText(c) : "#d8dfe9";
+    const borderHex = c ? hslToHex(c.h, c.s * 0.30, c.l > 58 ? 78 : 18) : "#1e2632";
     postTheme({
-      caption: vars["--caption"],
-      text: vars["--text"],
-      border: vars["--border"],
-      accent: vars["--accent"],
+      caption: captionHex,
+      text: textHex,
+      border: borderHex,
+      accent: hexOf(vars["--accent"], "#4c8dff"),
     });
   }
 

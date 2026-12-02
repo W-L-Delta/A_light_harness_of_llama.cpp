@@ -23,6 +23,11 @@
   await loadModelLook();  // 每个模型卡自己的主题色/背景
   // 在控制台改完配色/背景后，切回聊天窗口应当立刻生效（原来要重载页面）
   window.addEventListener("focus", () => { loadModelLook(); });
+  // WebView2 里激活窗口不一定触发 focus/visibilitychange，加一层低频轮询兜底：
+  // 在控制台改完配色，最迟 5 秒内聊天页自己跟上（请求是一个很小的 JSON）。
+  setInterval(() => {
+    if (document.visibilityState !== "hidden") loadModelLook();
+  }, 5000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") loadModelLook();
   });
