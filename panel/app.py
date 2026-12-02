@@ -274,6 +274,8 @@ def exec_tool(payload: dict) -> dict:
 # 模型外观（主题色 / 聊天背景）—— 路由通过 A.xxx 调用，所以在这里挂成模块级别名
 shellguard_tail = shellguard.tail
 model_look = modellook.state_look
+model_background = modellook.background_bytes
+model_public_entry = modellook.public_entry
 save_model_theme = modellook.save_color
 save_model_background = modellook.save_background
 clear_model_background = modellook.clear_background
@@ -718,8 +720,12 @@ class Handler(BaseHTTPRequestHandler):
         token = authguard.panel_token()
         if token:
             parsed = urllib.parse.urlparse(self.path)
-            if not authguard.check(token, self.headers,
-                                   urllib.parse.parse_qs(parsed.query)):
+            try:
+                allowed = authguard.check(token, self.headers,
+                                          urllib.parse.parse_qs(parsed.query))
+            except Exception:  # noqa: BLE001  鉴权自身出错时：既不放行，也不能把连接掐断
+                allowed = False
+            if not allowed:
                 if parsed.path.startswith("/api/"):
                     self._error("需要访问口令（[panel] token）", 401)
                 else:

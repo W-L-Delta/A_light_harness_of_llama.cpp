@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -176,19 +177,59 @@ def clear_background(role: str) -> dict:
     return _update(mutate)
 
 
+def background_rev(data_url: str) -> str:
+    """背景图的版本号（内容哈希前 12 位）。
+
+    背景图是 data URL，直接塞进 /api/state / /api/model-look 会让轮询变成
+    几百 KB~几 MB 一次（实测 200KB 图 → 521KB 响应；聊天页每 5 秒拉一次）。
+    所以对外只暴露这个短 rev，图片本身走 /api/model-background?role=&rev= ，
+    URL 里带内容哈希 → 浏览器可以长期缓存，内容变了才重新下载。
+    """
+    raw = str(data_url or "")
+    if not raw:
+        return ""
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def public_entry(role: str) -> dict:
+    """单个模型卡对外的外观描述（不含 data URL）。"""
+    key = str(role or "").strip().lower()
+    entry = _read_migrated().get(key)
+    if not isinstance(entry, dict):
+        return {}
+    clean = {}
+    if entry.get("theme"):
+        clean["theme"] = entry["theme"]
+    if entry.get("accent"):
+        clean["accent"] = entry["accent"]
+    if entry.get("background"):
+        clean["bg"] = background_rev(entry["background"])
+    return clean
+
+
+def background_bytes(role: str) -> tuple[bytes, str] | None:
+    """取背景图原始字节 + MIME（给 /api/model-background 用）。"""
+    key = str(role or "").strip().lower()
+    entry = _read_migrated().get(key) or {}
+    data_url = str(entry.get("background") or "")
+    m = _DATA_URL.match(data_url)
+    if not m:
+        return None
+    mime = "image/png" if m.group(1) in ("png",) else f"image/{m.group(1)}"
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    try:
+        payload = base64.b64decode(re.sub(r"\s+", "", m.group(2)), validate=False)
+    except Exception:  # noqa: BLE001
+        return None
+    return (payload, mime) if payload else None
+
+
 def state_look() -> dict:
-    """给 /api/state 用：只回有内容的条目，键是模型卡标识。"""
+    """给 /api/state 用：只回有内容的条目（背景只给 rev），键是模型卡标识。"""
     out = {}
-    for role, entry in _read_migrated().items():
-        if not isinstance(entry, dict):
-            continue
-        clean = {}
-        if entry.get("theme"):
-            clean["theme"] = entry["theme"]
-        if entry.get("accent"):
-            clean["accent"] = entry["accent"]
-        if entry.get("background"):
-            clean["background"] = entry["background"]
+    for role in _read_migrated():
+        clean = public_entry(role)
         if clean:
             out[role] = clean
     return out

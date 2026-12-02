@@ -240,5 +240,28 @@ class PanelAuthIntegrationTest(unittest.TestCase):
         self.assertTrue(data["auth"]["enabled"])
 
 
+class NonAsciiTokenTest(unittest.TestCase):
+    """口令含中文/emoji 时不能抛异常（以前 hmac.compare_digest 会 TypeError → 面板整个连不上）。"""
+
+    def test_chinese_token_matches(self):
+        from core import authguard
+        headers = {"X-Panel-Token": "口令一"}
+        self.assertTrue(authguard.check("口令一", headers))
+
+    def test_chinese_token_mismatch(self):
+        from core import authguard
+        self.assertFalse(authguard.check("口令一", {"X-Panel-Token": "口令二"}))
+
+    def test_mixed_and_emoji(self):
+        from core import authguard
+        token = "café-🔐-密码"
+        self.assertTrue(authguard.check(token, {"X-Panel-Token": token}))
+
+    def test_ascii_still_works(self):
+        from core import authguard
+        self.assertTrue(authguard.check("s3cret", {"X-Panel-Token": "s3cret"}))
+        self.assertFalse(authguard.check("s3cret", {"X-Panel-Token": "other"}))
+
+
 if __name__ == "__main__":
     unittest.main()

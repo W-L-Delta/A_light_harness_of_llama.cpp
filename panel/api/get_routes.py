@@ -62,20 +62,36 @@ def get_model_look(h, path, query, A):
     聊天页下拉里的值是模型的 id / alias，而 sidecar 是按 role 存的，
     所以这里把同一份外观按「role / id / alias」各挂一份，聊天页不必自己猜。
     """
-    look = A.model_look()
-    out = dict(look)
+    entries = A.model_look()
+    aliases = {}
     try:
         models = A.build_models(A.parse_conf())
     except Exception:  # noqa: BLE001
         models = {}
-    for role, info in (models or {}).items():
-        entry = look.get(str(role).lower())
-        if not entry or not isinstance(info, dict):
+    for role in (models or {}):
+        key = str(role).lower()
+        if key not in entries:
             continue
-        for key in (info.get("id"), info.get("alias"), role):
-            if key:
-                out.setdefault(str(key), entry)
-    return h._json(out)
+        aliases[key] = key
+        info = models.get(role) or {}
+        for name in (info.get("id"), info.get("alias")):
+            if name:
+                aliases[str(name)] = key
+    # 背景图不再内联（见 modellook.background_rev 的注释），这里只给 {theme, accent, bg:rev}
+    return h._json({"entries": entries, "aliases": aliases})
+
+
+def get_model_background(h, path, query, A):
+    """单个模型卡的背景图字节（URL 里带内容 rev，浏览器可长期缓存）。"""
+    role = str((query.get("role") or [""])[0]).strip().lower()
+    if not role:
+        return h._error("缺 role 参数", 400)
+    got = A.model_background(role)
+    if not got:
+        return h._error("没有背景图", 404)
+    blob, mime = got
+    return h._send(200, blob, mime,
+                   [("Cache-Control", "public, max-age=31536000, immutable")])
 
 
 def get_7_skins(h, path, query, A):
@@ -137,6 +153,7 @@ ROUTES = {
     "/api/trust/suggest": get_6_trust_suggest,
     "/api/skins": get_7_skins,
     "/api/model-look": get_model_look,
+    "/api/model-background": get_model_background,
     "/api/shell-audit": get_shell_audit,
     "/api/tools": get_10_tools,
     "/api/tuning-reference": get_12_tuning_reference,

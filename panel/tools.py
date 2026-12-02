@@ -24,6 +24,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import tempfile
 import subprocess
 import time
 from pathlib import Path
@@ -254,6 +255,51 @@ def _err(name: str, message: str, hint: str = "") -> dict:
     return out
 
 
+SHELL_TIMEOUT = 60
+
+
+def _run_shell(cmd: str, workspace: str) -> tuple[int, str, bool]:
+    """跑 shell，输出重定向到临时文件再读。
+
+    **不能用 capture_output（PIPE）**：Windows 上 subprocess.run 超时后是 kill 再
+    communicate()，而那个 communicate 不带超时 —— 只要命令留下的孙进程还握着
+    stdout 管道，就会一直等到它退出（实测 timeout=1 实际等了 8 秒）。真实命令里
+    ``start /b``、``python -m http.server`` 这类都会留下这种子进程，结果是
+    工具调用永久挂住、聊天页一直转圈。同项目 app.py 的 JobRunner 就是为这个坑改成写文件的。
+    """
+    argv = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd]
+            if IS_WIN else ["bash", "-lc", cmd])
+    fd, log_path = tempfile.mkstemp(prefix="llama-shell-", suffix=".log")
+    os.close(fd)
+    timed_out = False
+    code = -1
+    try:
+        with open(log_path, "wb") as fh:
+            proc = subprocess.Popen(
+                argv, stdout=fh, stderr=subprocess.STDOUT,
+                creationflags=CREATE_NO_WINDOW, cwd=workspace or None,
+            )
+        try:
+            code = proc.wait(timeout=SHELL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                code = proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                code = -9
+            timed_out = True
+        try:
+            body = Path(log_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            body = ""
+        return code, body, timed_out
+    finally:
+        try:
+            os.unlink(log_path)
+        except OSError:
+            pass
+
+
 def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None = None) -> dict:
     """执行一个工具。
 
@@ -414,19 +460,13 @@ def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None =
 
         elif name == "shell":
             cmd = args.get("command") or ""
-            proc = subprocess.run(
-                (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd]
-             if IS_WIN else ["bash", "-lc", cmd]),
-                capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW,
-                cwd=workspace or None,
-            )
-            body = (proc.stdout or b"").decode("utf-8", "replace")
-            err = (proc.stderr or b"").decode("utf-8", "replace")
-            if err.strip():
-                body += ("\n[stderr]\n" + err)
-            out = f"exit={proc.returncode}\n" + _tidy_shell(body)
-            if proc.returncode != 0:
-                out += "\n提示：exit≠0 表示命令失败，先看 stderr 段"
+            code, body, timed_out = _run_shell(cmd, workspace)
+            if timed_out:
+                return _err(name, f"命令超时（{SHELL_TIMEOUT} 秒）",
+                            "把命令拆小；递归/管道类命令容易超时")
+            out = f"exit={code}\n" + _tidy_shell(body)
+            if code != 0:
+                out += "\n提示：exit≠0 表示命令失败，先看上面的报错"
         else:
             return _err(name, f"未实现：{name}")
 

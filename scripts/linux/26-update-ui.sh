@@ -22,8 +22,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SHARE="$(cd "$HERE/../../.." && pwd)"
-SRC_REPO="${SRC_REPO:-$SHARE/llama-local}"   # Windows 仓库；可用 SRC_REPO=... 覆盖
-DEST="${DEST:-$HOME/llama-ui}"               # 安装目录；可用 DEST=... 覆盖
+SRC_REPO="${SRC_REPO:-$(cd "$HERE/../.." && pwd)}"   # 默认就是本仓库；可用 SRC_REPO=... 覆盖
+DEST="${DEST:-$SRC_REPO}"                     # 默认原地安装（仓库即安装目录）；可用 DEST=... 覆盖
 PANEL_PORT="${PANEL_PORT:-8090}"
 SERVER_PORT="${SERVER_PORT:-8080}"
 TS="$(date +%Y%m%d-%H%M%S)"
@@ -39,7 +39,12 @@ say "0. 检查源目录"
    这条脚本默认从 <仓库上层>/llama-local 读代码（$SHARE/llama-local）。
    如果你把仓库放别处，用 SRC_REPO=/path/to/llama-local 覆盖。"
 ok "源：$SRC_REPO"
-[ -d "$DEST" ] || die "找不到安装目录 $DEST（先跑过 setup-linux.sh / install-linux.sh）"
+if [ "$SRC_REPO" = "$DEST" ]; then
+  ok "原地安装：仓库目录就是安装目录（$DEST），没有需要同步的第二份副本"
+  ok "改了代码直接生效；要重启面板用 scripts/open-panel.sh 或重新打开页面"
+  exit 0
+fi
+[ -d "$DEST" ] || die "找不到安装目录 $DEST（先跑过 setup-linux.sh，或用 DEST=... 指定）"
 ok "目标：$DEST"
 
 say "1. 备份将被覆盖的文件"

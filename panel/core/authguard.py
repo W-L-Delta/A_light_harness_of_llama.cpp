@@ -104,7 +104,12 @@ def check(token: str, headers, query=None) -> bool:
     got = supplied(headers, query)
     if not got:
         return False
-    return hmac.compare_digest(got, token)
+    # compare_digest 对 str 只支持 ASCII：口令含中文/emoji 时会抛 TypeError，
+    # 而 _guard 里一旦抛异常就是连接被直接断开（面板整个不可用）。统一按 UTF-8 字节比。
+    try:
+        return hmac.compare_digest(got.encode("utf-8"), token.encode("utf-8"))
+    except (UnicodeEncodeError, AttributeError):
+        return False
 
 
 def cookie_header(token: str) -> str:

@@ -144,15 +144,53 @@ namespace LlamaChat
                 req.Timeout = timeoutMs;
                 req.Proxy = null;
                 req.Method = "GET";
+                string token = ConfToken();
+                if (token.Length > 0) req.Headers["X-Panel-Token"] = token;
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 {
                     return (int)resp.StatusCode == 200;
                 }
             }
+            catch (WebException we)
+            {
+                // 401 = 面板活着、只是要口令。不能当成"没启动"，否则看门狗会每 30 秒
+                // 判定一次失败并反复拉起新进程，UI 线程还会被那 15 秒等待冻住。
+                var resp = we.Response as HttpWebResponse;
+                if (resp != null && (int)resp.StatusCode == 401) return true;
+                return false;
+            }
             catch
             {
                 return false;
             }
+        }
+
+        /// <summary>读 conf 里的 [panel] token；没配就返回空串（默认行为不变）。</summary>
+        internal static string ConfToken()
+        {
+            try
+            {
+                string path = Path.Combine(Root, "scripts", "llama.conf.ini");
+                if (!File.Exists(path)) return "";
+                bool inPanel = false;
+                foreach (string raw in File.ReadAllLines(path))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
+                    if (line[0] == '[')
+                    {
+                        inPanel = line.Trim('[', ']').Trim().Equals("panel", StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
+                    if (!inPanel) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    if (line.Substring(0, eq).Trim().Equals("token", StringComparison.OrdinalIgnoreCase))
+                        return line.Substring(eq + 1).Trim();
+                }
+            }
+            catch { }
+            return "";
         }
 
         internal static string FindPythonw()
@@ -400,6 +438,8 @@ namespace LlamaChat
                 req.ContentType = "application/json";
                 req.Timeout = timeoutMs;
                 req.Proxy = null;
+                string token = Program.ConfToken();
+                if (token.Length > 0) req.Headers["X-Panel-Token"] = token;
                 byte[] body = Encoding.UTF8.GetBytes(json);
                 req.ContentLength = body.Length;
                 using (var stream = req.GetRequestStream()) stream.Write(body, 0, body.Length);

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """模型外观 sidecar：主题色 / 聊天背景 的校验与持久化。"""
 import base64
+import json
 import sys
 import tempfile
 import unittest
@@ -95,6 +96,43 @@ class StateTest(_Base):
         self.assertEqual(modellook.state_look(), {})
         modellook.save_accent("a", "#010203")   # 仍可写
         self.assertEqual(modellook.state_look()["a"]["accent"], "#010203")
+
+
+class PublicShapeTest(_Base):
+    """对外形状：不允许把 data URL 塞进 state / model-look（会让 5 秒轮询变成 MB 级）。"""
+
+    def test_public_entry_exposes_rev_not_data_url(self):
+        modellook.save_background("r1", PNG)
+        entry = modellook.public_entry("r1")
+        self.assertNotIn("background", entry, "不应再回 data URL")
+        self.assertTrue(entry["bg"], "应给出内容 rev")
+        self.assertNotIn("data:", json.dumps(entry))
+
+    def test_state_look_only_carries_rev(self):
+        modellook.save_background("r1", PNG)
+        modellook.save_accent("r1", "#010203")
+        state = modellook.state_look()
+        self.assertEqual(state["r1"]["accent"], "#010203")
+        self.assertNotIn("data:", json.dumps(state))
+
+    def test_background_bytes_roundtrip(self):
+        modellook.save_background("r1", PNG)
+        got = modellook.background_bytes("r1")
+        self.assertIsNotNone(got)
+        blob, mime = got
+        self.assertTrue(blob.startswith(b"\x89PNG"))
+        self.assertEqual(mime, "image/png")
+
+    def test_background_bytes_missing(self):
+        self.assertIsNone(modellook.background_bytes("nope"))
+        self.assertIsNone(modellook.background_bytes(""))
+
+    def test_rev_is_stable_and_content_addressed(self):
+        a = modellook.background_rev(PNG)
+        self.assertEqual(a, modellook.background_rev(PNG))
+        self.assertEqual(len(a), 12)
+        self.assertNotEqual(a, modellook.background_rev(PNG + "x"))
+        self.assertEqual(modellook.background_rev(""), "")
 
 
 if __name__ == "__main__":

@@ -29,7 +29,9 @@ param(
     [switch]$SkipDownload,
     [switch]$SkipBuild,
     # 只打印计划，不实际执行
-    [switch]$DryRun
+    [switch]$DryRun,
+    # 允许安装既没有仓库白名单、也没有 GitHub API digest 的包（默认拒绝）
+    [switch]$AllowUnpinned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,18 +59,35 @@ function Get-PinnedHash([string]$Name) {
     return ''
 }
 
-function Verify-Package([string]$Path, [string]$Name) {
+function Verify-Package([string]$Path, [string]$Name, [string]$Digest = '') {
     if (-not (Test-Path -LiteralPath $Path)) { throw "待校验的文件不存在：$Path" }
     $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
     $pin = Get-PinnedHash $Name
     if ($pin) {
         if ($actual -ne $pin) { throw "SHA-256 与仓库白名单不一致（白名单 $pin，实际 $actual）：$Name" }
-        Ok "SHA-256 校验通过（$Name）"
+        Ok "SHA-256 校验通过（仓库白名单，$Name）"
         return
     }
-    Warn "白名单里没有 $Name，无法校验完整性"
+    # 仓库白名单目前只有 Linux 条目；Windows 用 GitHub API 返回的 digest 兜底，
+    # 这样走第三方镜像下载的 Windows 包也能验完整性。
+    $apiHash = ''
+    if ($Digest -and $Digest -match '^sha256:([0-9a-fA-F]{64})$') { $apiHash = $matches[1].ToLowerInvariant() }
+    if ($apiHash) {
+        if ($actual -ne $apiHash) {
+            throw "SHA-256 与 GitHub API 的 digest 不一致（API $apiHash，实际 $actual）：$Name"
+        }
+        Ok "SHA-256 校验通过（GitHub digest，$Name）"
+        return
+    }
+    if (-not $AllowUnpinned) {
+        throw ("既没有仓库白名单也没有 GitHub digest，拒绝安装未校验的包：$Name`n" +
+               "  实际 sha256: $actual`n" +
+               "  确认可信后：把这行加进 scripts\llama-bin-hashes.txt（$Name $actual），" +
+               "或显式加 -AllowUnpinned 跳过校验")
+    }
+    Warn "白名单和 API digest 都没有，已按 -AllowUnpinned 跳过校验：$Name"
     Warn "  实际 sha256: $actual"
-    Warn "  确认可信后把这一行加进 scripts\llama-bin-hashes.txt：$Name $actual"
+    Warn "  建议把这一行加进 scripts\llama-bin-hashes.txt：$Name $actual"
 }
 
 function Ok($msg) { Write-Host "    OK  $msg" -ForegroundColor Green }
@@ -172,7 +191,7 @@ if (Test-Path $serverExe) {
         Invoke-WithMirror -Url $pkg.browser_download_url -OutFile $tmp -Label $pkg.name | Out-Null
         if (-not $DryRun) {
             Say "    解压…"
-            Verify-Package $tmp (Split-Path $tmp -Leaf)
+            Verify-Package $tmp (Split-Path $tmp -Leaf) ([string]$pkg.digest)
 Expand-Archive -Path $tmp -DestinationPath $binDir -Force
             Remove-Item $tmp -Force
         }
@@ -180,7 +199,7 @@ Expand-Archive -Path $tmp -DestinationPath $binDir -Force
             $tmp2 = Join-Path $env:TEMP $cudart.name
             Invoke-WithMirror -Url $cudart.browser_download_url -OutFile $tmp2 -Label $cudart.name | Out-Null
             if (-not $DryRun) {
-                Verify-Package $tmp2 (Split-Path $tmp2 -Leaf)
+                Verify-Package $tmp2 (Split-Path $tmp2 -Leaf) ([string]$cudart.digest)
 Expand-Archive -Path $tmp2 -DestinationPath $binDir -Force
                 Remove-Item $tmp2 -Force
             }
@@ -338,7 +357,13 @@ if (Test-Path $serverExe) {
     if (-not $DryRun) {
         # llama-server 把版本打到 stderr，走 cmd 避免 PowerShell 把它当错误
         $v = (cmd /c "`"$serverExe`" --version 2>&1" | Select-Object -First 1)
-        Ok "llama-server：$v"
+        # 只看文件存不存在不够：缺 cudart/vulkan DLL 的 exe 也在，但 --version 会失败。
+        if ($LASTEXITCODE -ne 0) {
+            Warn "llama-server 起不来（exit $LASTEXITCODE）：$v"
+            Warn "  多半是缺运行库：确认 bin/<backend> 下有 cudart*.dll / vulkan-1.dll；" +
+                 "或改用 -Backend vulkan / cpu 重装"
+            $fail++
+        } else { Ok "llama-server：$v" }
     } else { Ok "llama-server.exe 已就位" }
 } else { Warn "缺 llama-server.exe"; $fail++ }
 
