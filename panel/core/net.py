@@ -46,8 +46,12 @@ def _ip_blocked(ip: ipaddress._BaseAddress) -> bool:
     return any(ip in net for net in _DENY_NETS if net.version == ip.version)
 
 
-def safe_url(url: str) -> str:
-    """校验 URL：只允许 http/https，禁止内网/回环地址（防 SSRF）。"""
+def safe_url(url: str, *, trusted_local: bool = False) -> str:
+    """校验 URL：只允许 http/https，禁止内网/回环地址（防 SSRF）。
+
+    trusted_local=True 只给「用户自己显式配置的本机端点」用（例如 127.0.0.1 上的
+    SearXNG）——这是用户主动选择的可信地址，不是任意输入的网址。
+    """
     url = (url or "").strip()
     if not url:
         raise ValueError("URL 为空")
@@ -59,10 +63,11 @@ def safe_url(url: str) -> str:
     host = (parsed.hostname or "").lower()
     if not host:
         raise ValueError("URL 缺少主机名")
-    if host in BLOCK_HOSTS or host.endswith(".local") or host.endswith(".internal"):
+    if not trusted_local and (host in BLOCK_HOSTS or host.endswith(".local")
+                              or host.endswith(".internal")):
         raise ValueError(f"禁止访问本机/内网主机：{host}")
 
-    if WEB.get("block_private", True):
+    if not trusted_local and WEB.get("block_private", True):
         try:
             infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
                                        proto=socket.IPPROTO_TCP)
@@ -121,18 +126,26 @@ def _peer_ip(resp) -> str:
         return ""
 
 
-def _http_get(url: str, timeout: float | None = None) -> tuple[str, str, str]:
-    """带逐跳校验的 GET（手动跟随重定向）。返回 (final_url, content_type, body_text)。"""
-    cur = safe_url(url)
+def _http_get(url: str, timeout: float | None = None, headers: dict | None = None,
+              *, trusted_local: bool = False) -> tuple[str, str, str]:
+    """带逐跳校验的 GET（手动跟随重定向）。返回 (final_url, content_type, body_text)。
+
+    headers：额外请求头（自定义搜索 API 的鉴权头）。
+    trusted_local：用户显式配置的本机端点，跳过内网拦截。
+    """
+    cur = safe_url(url, trusted_local=trusted_local)
     if timeout is None:
         timeout = float(WEB.get("timeout", 15))
+    base_headers = {
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Accept-Encoding": "identity",
+    }
+    if headers:
+        base_headers.update({str(k): str(v) for k, v in headers.items()})
     for _ in range(MAX_REDIRECTS + 1):
-        req = urllib.request.Request(cur, headers={
-            "User-Agent": UA,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-            "Accept-Encoding": "identity",
-        })
+        req = urllib.request.Request(cur, headers=base_headers)
         opener = _opener(no_redirect=True)
         try:
             resp = opener.open(req, timeout=timeout)
@@ -141,7 +154,7 @@ def _http_get(url: str, timeout: float | None = None) -> tuple[str, str, str]:
                 loc = exc.headers.get("Location") or ""
                 if not loc:
                     raise ValueError(f"HTTP {exc.code} 但缺少 Location")
-                cur = safe_url(urllib.parse.urljoin(cur, loc))
+                cur = safe_url(urllib.parse.urljoin(cur, loc), trusted_local=trusted_local)
                 continue
             err_body = ""
             try:
@@ -155,7 +168,8 @@ def _http_get(url: str, timeout: float | None = None) -> tuple[str, str, str]:
         # 防止 DNS 先返回公网 IP 骗过前置检查、真正连接时换成内网地址
         peer = _peer_ip(resp)
         # 走系统代理时 peer 是代理地址（常见 127.0.0.1:7890），不能当作目标 IP 判定
-        if peer and WEB.get("block_private", True) and not WEB.get("use_system_proxy"):
+        if peer and not trusted_local and WEB.get("block_private", True) \
+                and not WEB.get("use_system_proxy"):
             try:
                 peer_ip = ipaddress.ip_address(peer)
             except ValueError:

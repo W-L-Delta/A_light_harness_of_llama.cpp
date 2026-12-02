@@ -269,8 +269,7 @@ def search_snippets(url: str, want: int = 3, hint: str = "") -> str:
         if not rows:
             return ""
         picked = search._filter_rows(query, rows)[:want] or rows[:want]
-        engine_label = {"bing": "Bing", "360": "360"}.get(
-            str(engine_name or "").lower(), str(engine_name or "未知"))
+        engine_label = search.engine_label_of(engine_name)
         lines = [f"（原页面抓取失败，以下是搜索摘要，可能不完整）引擎：{engine_label}"]
         for row in picked:
             title, link = row[0], row[1]

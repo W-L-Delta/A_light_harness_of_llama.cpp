@@ -27,6 +27,11 @@ WEB = {
     "engine_cooldown": 300,    # 熔断冷却秒数
     "jina": True,              # 直连失败时用 Jina Reader 兜底（JS 重页面 / PDF）
     "jina_base": "https://r.jina.ai/",
+    # 搜索 provider：自建 SearXNG（零 key，本地优先）
+    "searxng": "",              # 例如 http://127.0.0.1:8888；空=不用
+    # 自定义 JSON 搜索接口：{q} / {n} 会被替换成查询词和条数
+    "custom_api": "",
+    "custom_api_headers": "",   # 形如 "X-API-Key: xxx; Accept: application/json"
 }
 
 
