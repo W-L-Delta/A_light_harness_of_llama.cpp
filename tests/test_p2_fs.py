@@ -294,6 +294,10 @@ class HostStartupGuardTest(unittest.TestCase):
             "LLAMA_CPP_ROOT": str(ROOT),
             "LLAMA_PANEL_CONF": str(conf),
             "LLAMA_PANEL_DATA": str(tmp / "data"),
+            # 明确子进程的 stdio 编码：GitHub runner 上曾经把中文写成 \uXXXX 转义，
+            # 断言「回环」就永远失败。测试自己定编码，不依赖机器 locale。
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONUTF8": "1",
         })
         port = _free_port()
         done = subprocess.run(
