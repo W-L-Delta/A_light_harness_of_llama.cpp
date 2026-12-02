@@ -23,17 +23,7 @@
       : I18N.t("上下文占用：未知（未连接）");
   }
 
-  function estimateTokens(convRef) {
-    let chars = 0;
-    ((convRef && convRef.messages) || []).forEach((m) => {
-      chars += (m.content || "").length;
-      (m.images || []).forEach(() => { chars += 800; });
-      (m.tool_calls || []).forEach((tc) => { chars += ((tc.function || {}).arguments || "").length + 40; });
-    });
-    return Math.round(chars / 1.6);
-  }
-
-  function refreshCtx() {
+    function refreshCtx() {
     const c = conv();
     setCtx(c && c.ctxUsed ? c.ctxUsed : estimateTokens(c));
   }
@@ -106,7 +96,6 @@
 
   // ---- 显式导出：classic script 之间只通过这份清单通信 ----
   window.setCtx = setCtx;
-  window.estimateTokens = estimateTokens;
   window.refreshCtx = refreshCtx;
   window.ctxSyncSystemTokens = ctxSyncSystemTokens;
   window.paintCtxPop = paintCtxPop;

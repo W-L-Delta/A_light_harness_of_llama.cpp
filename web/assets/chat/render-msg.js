@@ -22,20 +22,7 @@
   }
 
   // 模型有时会把历史里的 [标识] 学过去，或把 </think> 漏进正文，这里清掉
-  function sanitizeAnswer(text) {
-    let t = String(text || "");
-    let guard = 0;
-    // 开头的 think 残片
-    while (guard++ < 4) {
-      const m = /^\s*<\/?think>\s*/i.exec(t);
-      if (!m) break;
-      t = t.slice(m[0].length);
-    }
-
-    return t.replace(/^\s+/, "");
-  }
-
-  // 头像上显示模型短名（长名截断，悬停看全称）
+    // 头像上显示模型短名（长名截断，悬停看全称）
   function shortModel(m) {
     const t = nameFor(m);
     if (!t) return "AI";
@@ -89,27 +76,10 @@
   // 注意：reasoning（思考过程）只存不传。回传会白吃几百到上千 token，
   // 且 DeepSeek 官方建议 reasoning_content 不放进后续 messages。
   // 思考过程落盘上限：避免把超长推演写进会话文件
-  const MAX_REASONING = 20000;
-  function capReasoning(s) {
-    const t = s || "";
-    return t.length > MAX_REASONING ? (t.slice(0, MAX_REASONING) + "\n…（思考过长，已截断）") : t;
-  }
-
-  // ---------------- 每条回答的用量条 ----------------
+      // ---------------- 每条回答的用量条 ----------------
   // meta = { p: prompt, c: completion, t: 合计, ms: 本轮耗时, at: 完成时间戳 }
   // 跟 reasoning 一样存进消息对象 → 随会话落盘，刷新/换设备后还在；不会回传给模型
-  function fmtTok(n) {
-    const v = Math.max(0, Number(n) || 0);
-    if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
-    if (v >= 1e4) return Math.round(v / 1e3) + "K";
-    if (v >= 1e3) return (v / 1e3).toFixed(1) + "K";
-    return String(v);
-  }
-  function fmtClock(at) {
-    const d = new Date(Number(at) || Date.now());
-    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  }
-  async function copyText(text) {
+      async function copyText(text) {
     const t = String(text || "");
     if (!t) return false;
     try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* 回退 */ }
@@ -277,12 +247,8 @@
   window.modelAvatar = modelAvatar;
   window.userAvatar = userAvatar;
   window.nameFor = nameFor;
-  window.sanitizeAnswer = sanitizeAnswer;
   window.shortModel = shortModel;
   window.addRow = addRow;
-  window.capReasoning = capReasoning;
-  window.fmtTok = fmtTok;
-  window.fmtClock = fmtClock;
   window.copyText = copyText;
   window.appendMsgMeta = appendMsgMeta;
   window.enhanceCode = enhanceCode;
@@ -293,7 +259,6 @@
   window.toApiMessage = toApiMessage;
   window.renderChat = renderChat;
   window.scrollBottom = scrollBottom;
-  window.MAX_REASONING = MAX_REASONING;
   // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
   Object.defineProperty(window, "toolBudgetLeft", {
     get: () => toolBudgetLeft, set: (v) => { toolBudgetLeft = v; }, configurable: true,
