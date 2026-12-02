@@ -231,8 +231,10 @@ bash scripts/setup-linux.sh --no-service
 bash scripts/setup-linux.sh --dry-run
 ```
 
-> `scripts/linux/` 里的编号脚本是开发/排障时按作者环境写的（`~/WinD`、`~/llama-ui`、固定模型名），
-> 普通用户不需要，也不建议直接跑；日常只用 `setup-linux.sh`、`open-panel.sh`、`start-llama.sh`。
+> `scripts/linux/` 只保留开发/自检用的三个脚本（`run.sh`、`06-check-server.sh`、`26-update-ui.sh`）；
+> 其余 24 个编号脚本是开发/排障时按作者环境写的（`~/WinD`、`~/llama-ui`、固定模型名），
+> 已移到 `scripts/linux/legacy/`，普通用户不需要，也不建议直接跑；
+> 日常只用 `setup-linux.sh`、`open-panel.sh`、`start-llama.sh`。
 
 装完：
 

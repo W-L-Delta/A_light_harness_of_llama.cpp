@@ -229,7 +229,8 @@ bash scripts/setup-linux.sh --no-service
 bash scripts/setup-linux.sh --dry-run
 ```
 
-> The numbered scripts in `scripts/linux/` were written for the author's environment during development/troubleshooting (`~/WinD`, `~/llama-ui`, fixed model names).
+> `scripts/linux/` keeps only three development/self-check scripts (`run.sh`, `06-check-server.sh`, `26-update-ui.sh`).
+> The other 24 numbered scripts were written for the author's environment during development/troubleshooting (`~/WinD`, `~/llama-ui`, fixed model names) and now live in `scripts/linux/legacy/`.
 > Regular users don't need them and shouldn't run them directly; day to day you only use `setup-linux.sh`, `open-panel.sh` and `start-llama.sh`.
 
 After installing:
