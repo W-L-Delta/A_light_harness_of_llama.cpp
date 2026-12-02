@@ -165,6 +165,37 @@ namespace LlamaChat
             }
         }
 
+        /// <summary>从网页发来的 JSON 字符串里取某个字符串字段（故意不引 JSON 库）。</summary>
+        internal static string StrField(string raw, string key)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            int i = raw.IndexOf("\"" + key + "\"", StringComparison.Ordinal);
+            if (i < 0) return "";
+            int q = raw.IndexOf('"', i + key.Length + 2);
+            if (q < 0) return "";
+            int q2 = raw.IndexOf('"', q + 1);
+            if (q2 < 0) return "";
+            return raw.Substring(q + 1, q2 - q - 1);
+        }
+
+        /// <summary>界面语言存在会话设置的 settings.language 里（zh / en）。</summary>
+        internal static bool ReadLangEn()
+        {
+            try
+            {
+                string path = Path.Combine(Root, "panel", "data", "chat-sessions.json");
+                if (!File.Exists(path)) return false;
+                return StrField(File.ReadAllText(path), "language") == "en";
+            }
+            catch { return false; }
+        }
+
+        internal static void ApplyConsoleLang(bool en)
+        {
+            if (consoleForm == null || consoleForm.IsDisposed) return;
+            try { consoleForm.Text = en ? "llama.cpp Console" : "llama.cpp 控制台"; } catch { }
+        }
+
         /// <summary>读 conf 里的 [panel] token；没配就返回空串（默认行为不变）。</summary>
         internal static string ConfToken()
         {
@@ -485,6 +516,10 @@ namespace LlamaChat
         private readonly WebView2 consoleView;     // 内嵌控制台（和聊天双面板切换）
         private readonly MenuStrip menu;
         private readonly ToolStripMenuItem floatItem;
+        private ToolStripMenuItem miChat;              // 菜单文字由 ApplyLang 统一刷
+        private ToolStripMenuItem miConsole;
+        private ToolStripMenuItem miRefresh;
+        private bool langEn;                           // 当前界面语言是否英文
         private CoreWebView2Environment env;
         private bool consoleLoaded;                // 内嵌控制台页面是否已加载
 
@@ -504,12 +539,15 @@ namespace LlamaChat
                 ForeColor = Color.FromArgb(216, 223, 233),
                 Renderer = new DarkMenuRenderer(Color.FromArgb(17, 21, 28), Color.FromArgb(216, 223, 233)),
             };
-            menu.Items.Add("聊天", null, delegate { ShowChatTab(); });
-            menu.Items.Add("控制台", null, delegate { Program.ShowConsole(); });
+            miChat = new ToolStripMenuItem("聊天", null, delegate { ShowChatTab(); });
+            miConsole = new ToolStripMenuItem("控制台", null, delegate { Program.ShowConsole(); });
             floatItem = new ToolStripMenuItem("浮出控制台", null, delegate { ToggleFloat(); });
+            miRefresh = new ToolStripMenuItem("刷新", null, delegate { ReloadCurrent(); });
+            menu.Items.Add(miChat);
+            menu.Items.Add(miConsole);
             menu.Items.Add(floatItem);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("刷新", null, delegate { ReloadCurrent(); });
+            menu.Items.Add(miRefresh);
 
             chatView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
             consoleView = new WebView2
@@ -559,6 +597,12 @@ namespace LlamaChat
                         ShowConsoleTab();
                         return;
                     }
+                    // 语言切换：网页里的 data-i18n 会自己换，原生菜单栏得由外壳换
+                    if (raw.IndexOf("\"lang\"", StringComparison.Ordinal) >= 0)
+                    {
+                        ApplyLang(Program.StrField(raw, "value") == "en");
+                        return;
+                    }
                     if (raw.IndexOf("\"theme\"", StringComparison.Ordinal) < 0) return;
                     string cap = HexValue(raw, "caption");
                     string txt = HexValue(raw, "text");
@@ -573,12 +617,23 @@ namespace LlamaChat
                     try { raw = e.TryGetWebMessageAsString(); } catch { }
                     if (string.IsNullOrEmpty(raw)) return;
                     if (raw.IndexOf("\"open-chat\"", StringComparison.Ordinal) >= 0) ShowChatTab();
+                    if (raw.IndexOf("\"theme\"", StringComparison.Ordinal) >= 0)
+                    {
+                        string cap = Program.StrField(raw, "caption");
+                        if (cap.Length > 0)
+                        {
+                            Dwm.ApplyColors(Handle, cap, Program.StrField(raw, "text"),
+                                            Program.StrField(raw, "border"));
+                            ApplyMenuTheme(cap, Program.StrField(raw, "text"));
+                        }
+                    }
                 };
 
                 Program.EnsurePanel();
                 Program.EnsureService();
                 StartPanelWatchdog();
                 chatView.CoreWebView2.Navigate(Program.ChatUrl);
+                ApplyLang(Program.ReadLangEn());
                 if (Program.StartConsole)
                 {
                     await System.Threading.Tasks.Task.Delay(600);
@@ -610,7 +665,7 @@ namespace LlamaChat
             if (consoleView.Visible) consoleView.Visible = false;
             chatView.Visible = true;
             chatView.BringToFront();
-            Text = "llama.cpp 对话";
+            UpdateTitle();
             UpdateMenuState();
             try { Activate(); } catch { }
         }
@@ -626,7 +681,7 @@ namespace LlamaChat
             chatView.Visible = false;
             consoleView.Visible = true;
             consoleView.BringToFront();
-            Text = "llama.cpp 对话 · 控制台";
+            UpdateTitle();
             UpdateMenuState();
             try { Activate(); } catch { }
         }
@@ -691,6 +746,27 @@ namespace LlamaChat
             return Color.FromArgb((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
         }
 
+        /// <summary>原生菜单栏和窗口标题不归网页管：语言变了由这里统一刷新。</summary>
+        internal void ApplyLang(bool en)
+        {
+            langEn = en;
+            if (miChat != null) miChat.Text = en ? "Chat" : "聊天";
+            if (miConsole != null) miConsole.Text = en ? "Console" : "控制台";
+            if (floatItem != null) floatItem.Text = en ? "Float console" : "浮出控制台";
+            if (miRefresh != null) miRefresh.Text = en ? "Refresh" : "刷新";
+            UpdateTitle();
+            Program.ApplyConsoleLang(en);
+        }
+
+        private void UpdateTitle()
+        {
+            bool console = consoleView != null && consoleView.Visible;
+            if (langEn)
+                Text = console ? "llama.cpp Chat · Console" : "llama.cpp Chat";
+            else
+                Text = console ? "llama.cpp 对话 · 控制台" : "llama.cpp 对话";
+        }
+
         private void ApplyMenuTheme(string captionHex, string textHex)
         {
             Color bg = ColorFromHex(captionHex, Color.FromArgb(17, 21, 28));
@@ -753,7 +829,7 @@ namespace LlamaChat
 
         public ConsoleForm()
         {
-            Text = "llama.cpp 控制台";
+            Text = Program.ReadLangEn() ? "llama.cpp Console" : "llama.cpp 控制台";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1024, 720);                         // 首次是小窗
             MinimumSize = new Size(900, 600);
@@ -794,6 +870,13 @@ namespace LlamaChat
                     try { raw = e.TryGetWebMessageAsString(); } catch { }
                     if (string.IsNullOrEmpty(raw)) return;
                     if (raw.IndexOf("\"open-chat\"", StringComparison.Ordinal) >= 0) Program.ShowChat();
+                    if (raw.IndexOf("\"theme\"", StringComparison.Ordinal) >= 0)
+                    {
+                        string cap = Program.StrField(raw, "caption");
+                        if (cap.Length > 0)
+                            Dwm.ApplyColors(Handle, cap, Program.StrField(raw, "text"),
+                                            Program.StrField(raw, "border"));
+                    }
                 };
 
                 view.CoreWebView2.Navigate("http://127.0.0.1:8090/");

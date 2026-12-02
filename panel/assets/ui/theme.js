@@ -67,7 +67,22 @@
     "--field", "--sunken", "--hover", "--line-strong", "--on-accent",
     "--accent-strong", "--accent-border", "--accent-faint", "--stripe"];
 
-  function reset() { FIELDS.forEach((k) => root.style.removeProperty(k)); }
+  // 把当前配色发给外壳（WinForms 标题栏 + 菜单栏只能由外壳自己画）。
+  // 以前只有聊天页发 theme，浮出的控制台窗口因此一直是深色标题栏。
+  function postTheme(caption, text, border) {
+    const wv = window.chrome && window.chrome.webview;
+    if (!wv) return;
+    try {
+      wv.postMessage(JSON.stringify({
+        type: "theme", caption: caption, text: text, border: border,
+      }));
+    } catch (e) {}
+  }
+
+  function reset() {
+    FIELDS.forEach((k) => root.style.removeProperty(k));
+    postTheme("#0b0f14", "#e7eef7", "#263041");   // 默认深色主题
+  }
 
   function apply(themeHex, accentHex) {
     const base = norm(themeHex);
@@ -98,6 +113,7 @@
       "--stripe": light ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)",
     };
     FIELDS.forEach((k) => root.style.setProperty(k, vars[k]));
+    postTheme(shade(base, light ? 4 : -6), ink, accent);
   }
 
   let lastKey = "";
