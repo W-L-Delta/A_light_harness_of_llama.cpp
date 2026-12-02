@@ -43,6 +43,7 @@ import i18n as local_i18n
 from config import (ROOT, CONF, PANEL_DIR, BACKUP_DIR, parse_conf, cfg_get,
                     backup_conf, update_conf, resolve_path)
 from core.gguf import gguf_meta
+from core import shellguard
 from core.paths import inside
 from core.panelpaths import (SCRIPTS, LOGS, PID_FILE, IS_WIN, LAUNCHER, UI_FILE,
                              CREATE_NO_WINDOW, DATA_DIR, SESS_FILE, BENCH_FILE, FS_LIMIT,
@@ -229,9 +230,31 @@ def exec_tool(payload: dict) -> dict:
             return {"ok": False, "tool": name, "error": f"工作区目录不存在：{p}",
                     "hint": "点聊天顶栏的文件夹重新选一个存在的目录"}
         workspace = str(p)
+    # shell 是唯一能在本机产生副作用的工具：没有显式 confirm 一律不执行。
+    # 「完全权限 + 从不询问」这条最容易打穿的路，前端也会强制确认一次。
+    shell_command = ""
+    shell_risks: list[str] = []
+    if name == "shell":
+        shell_command = str(args.get("command") or "") if isinstance(args, dict) else ""
+        shell_risks = shellguard.risk_reasons(shell_command)
+        if not bool(payload.get("confirm")):
+            shellguard.audit({"event": "shell-refused", "reason": "no-confirm",
+                              "command": shell_command[:2000], "level": level, "role": role,
+                              "workspace": workspace, "risks": shell_risks})
+            return {"ok": False, "tool": name, "needs_confirm": True, "risks": shell_risks,
+                    "error": "shell 需要用户显式确认后才执行",
+                    "hint": "在聊天弹窗里点「允许」；「完全权限 + 从不询问」下也会强制确认一次"}
+
     result = local_tools.run(name, args, level, workspace, web_ok=web_ok)
     result = local_i18n.localize_tool_result(
         name, result, local_i18n.normalize_lang(payload.get("lang")))
+    if name == "shell":
+        m = re.search(r"exit=(-?\d+)", str(result.get("output") or ""))
+        shellguard.audit({"event": "shell-run", "command": shell_command[:2000],
+                          "exit": int(m.group(1)) if m else None,
+                          "ok": result.get("ok"), "elapsed": result.get("elapsed"),
+                          "level": level, "role": role, "workspace": workspace,
+                          "risks": shell_risks})
     log(f"tool {name} level={level} role={role or '-'} ceiling={st['ceiling']} ok={result.get('ok')}")
     return result
 

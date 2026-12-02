@@ -85,6 +85,10 @@
     const kind = toolKind(name);
     // 读取 / 联网不改变本机状态，任何信任等级都不弹窗（信任只决定"写/删/执行"烦不烦）
     if (kind === "read" || kind === "web") return false;
+    // 「完全权限 + 从不询问」是最容易被 prompt injection 打穿的一条路：
+    // shell 必须至少确认一次，不能让"开了 full 又选了 never"变成静默任意命令执行。
+    // 服务端还会再校验一次 confirm，两层都不放过。
+    if (name === "shell" && pol.ask === "never" && effectivePerm() === "full") return true;
     if (pol.ask === "never") return false;
     if (pol.ask === "always") return true;          // 每次写/删/执行都问
     const key = askKeyFor(name, args);
@@ -282,7 +286,11 @@
                 : '<div class="hintx" style="margin-top:10px">' +
                   I18N.t("本等级固定：本会话内「{kind}」只问一次，之后同类自动放行（🔒 菜单可清除已记住的批准）", { kind: kindText }) + '</div>') +
               '<div class="hintx">' + I18N.t("信任等级：{trust} · {ask} · 最多 {steps} 步<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步",
-                { trust: I18N.t(TRUST_LABEL[pol.level] || pol.level), ask: I18N.t(ASK_LABEL[pol.ask] || pol.ask), steps: pol.steps }) + '</div>',
+                { trust: I18N.t(TRUST_LABEL[pol.level] || pol.level), ask: I18N.t(ASK_LABEL[pol.ask] || pol.ask), steps: pol.steps }) + '</div>' +
+              (name === "shell"
+                ? '<div class="hintx" style="margin-top:10px;color:#ffb4a8">' +
+                  I18N.t("执行命令每次都会确认一次，并写入审计日志 panel/data/shell-audit.log") + '</div>'
+                : ""),
         ok: I18N.t("允许"), cancel: I18N.t("拒绝"), danger: risk === "high",
         onOpen(box, close) {
           const yes = box.querySelector("[data-yes]");
@@ -755,11 +763,11 @@
                     }
                   }
                   if (ans.remember || trust.ask !== "always") markAsked(askKeyFor(tc.function.name, args));
-                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang() }); }
+                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang(), confirm: true }); }
                   catch (e) { r = { ok: false, error: String(e.message || e) }; }
                 }
               } else {
-                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang() }); }
+                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang(), confirm: autoApproved(tc.function.name) }); }
                 catch (e) { r = { ok: false, error: String(e.message || e) }; }
               }
             }
