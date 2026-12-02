@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "panel"))
 
 import app  # noqa: E402
+import ctl  # noqa: E402
 import config  # noqa: E402
 from api import get_routes  # noqa: E402
 
@@ -46,18 +47,20 @@ class EmptyConfStateTest(unittest.TestCase):
         self._old_app_conf = app.CONF
         config.CONF = self.conf
         app.CONF = self.conf
+        ctl.CONF = self.conf
         self.addCleanup(self._restore_conf)
 
+        # build_state 现在住在 ctl，patch 目标要指到 ctl 自己的命名空间
         patches = [
-            mock.patch.object(app, "log", lambda *a, **k: None),
-            mock.patch.object(app, "health", return_value=False),
-            mock.patch.object(app, "loaded_model", return_value=None),
-            mock.patch.object(app, "gpu_info", return_value=None),
-            mock.patch.object(app, "memory_info", return_value={}),
-            mock.patch.object(app, "keepalive_state", return_value={}),
-            mock.patch.object(app, "pid_alive", return_value=False),
-            mock.patch.object(app, "last_eval", return_value=None),
-            mock.patch.object(app, "PID_FILE", self.tmp / "llama-server.pid"),
+            mock.patch.object(ctl, "log", lambda *a, **k: None),
+            mock.patch.object(ctl, "health", return_value=False),
+            mock.patch.object(ctl, "loaded_model", return_value=None),
+            mock.patch.object(ctl, "gpu_info", return_value=None),
+            mock.patch.object(ctl, "memory_info", return_value={}),
+            mock.patch.object(ctl, "keepalive_state", return_value={}),
+            mock.patch.object(ctl, "pid_alive", return_value=False),
+            mock.patch.object(ctl, "last_eval", return_value=None),
+            mock.patch.object(ctl, "PID_FILE", self.tmp / "llama-server.pid"),
         ]
         for patcher in patches:
             patcher.start()
@@ -66,6 +69,7 @@ class EmptyConfStateTest(unittest.TestCase):
     def _restore_conf(self):
         config.CONF = self._old_config_conf
         app.CONF = self._old_app_conf
+        ctl.CONF = self._old_app_conf
 
     def test_build_state_returns_warning_not_error(self):
         state = app.build_state()
@@ -92,6 +96,7 @@ class EmptyConfStateTest(unittest.TestCase):
         missing = self.tmp / "missing.ini"
         config.CONF = missing
         app.CONF = missing
+        ctl.CONF = missing
         with self.assertRaises(FileNotFoundError) as ctx:
             app.build_state()
         self.assertIn("找不到配置文件", str(ctx.exception))
