@@ -314,12 +314,17 @@ to the left of the input box wraps the selected text in a code block.
 ```
 llama-local/
 ├── chat-app/            native shell (C# WinForms + WebView2)
-│   ├── src/Program.cs
-│   ├── build.ps1
+│   ├── src/*.cs         split by class: Program / MainForm / ConsoleForm / Dwm / WindowMemory / DarkMenuRenderer
+│   ├── build.ps1        compiles src/*.cs → llama-chat.exe
 │   └── lib/             WebView2 managed libraries for building (not committed)
 ├── panel/               console (Python standard library, no third-party dependencies)
-│   ├── app.py           HTTP server, config read/write, one-click recommendation, tool execution
+│   ├── app.py           entry: routing (do_GET / do_POST) + main()
+│   ├── ctl.py           tool execution & whitelist, trust levels, /api/state aggregation
+│   ├── httpbase.py      output, static assets, loopback Host / same-origin / token checks
+│   ├── ops.py           apply params, pool restart, keep-alive, benchmark
 │   ├── tools.py         file / web tools and safety guards
+│   ├── core/            low-level modules (jobrunner / keepalive / search / panelproc …)
+│   ├── assets/ui/       console frontend: render*.js / actions / recommend / trust / theme
 │   ├── ui.html          console UI
 │   └── start.cmd
 ├── web/                 chat frontend (static pages)
