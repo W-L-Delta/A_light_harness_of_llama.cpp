@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "panel"))
 
 import app  # noqa: E402
+from core import panelfs  # noqa: E402
 
 
 def _free_port() -> int:
@@ -171,13 +172,14 @@ class FsListCompatTest(unittest.TestCase):
         self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
 
     def test_windows_path_falls_back_on_linux(self):
-        # 在 Linux 上是真实场景；这里把 IS_WIN 临时改成 False 以跨平台验证逻辑
-        old = app.IS_WIN
-        app.IS_WIN = False
+        # 在 Linux 上是真实场景；这里把 IS_WIN 临时改成 False 以跨平台验证逻辑。
+        # fs_list 已搬到 core.panelfs，所以补丁必须打在归属模块上（改 app.IS_WIN 不生效）。
+        old = panelfs.IS_WIN
+        panelfs.IS_WIN = False
         try:
             data = app.fs_list(r"D:\llama-workspaces")
         finally:
-            app.IS_WIN = old
+            panelfs.IS_WIN = old
         self.assertTrue(data["fell_back"])
         self.assertEqual(Path(data["path"]), Path.home())
         self.assertIn("Windows", data.get("note", ""))
