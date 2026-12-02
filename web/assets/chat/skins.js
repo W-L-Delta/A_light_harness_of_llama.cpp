@@ -289,10 +289,10 @@
     const cfg = window.__skinCfg || {};
     const model = currentModel();
     const custom = themeFor(model);
-    // 主题色：模型卡 > 设置里的默认主题色 > 默认主题（黑）
-    const themeColor = custom.theme || cfg.accent || "";
-    // 强调色：模型卡单独配的；没配就跟主题色一致
-    const accentColor = custom.accent || cfg.accentColor || "";
+    // 主题色：模型卡 > 设置里的默认主题色 > 新用户默认（白）
+    const themeColor = custom.theme || cfg.accent || window.DEFAULT_THEME || "#ffffff";
+    // 强调色：模型卡 > 设置里的默认强调色 > 新用户默认（蓝）
+    const accentColor = custom.accent || cfg.accentColor || window.DEFAULT_ACCENT || "#4d6aff";
     // 背景图单独走 URL（带内容 rev，浏览器可长期缓存）；custom.bg 是 rev，不是图本身
     const imageUrl = custom.bg
       ? "/api/model-background?role=" + encodeURIComponent(custom.__role || "") + "&rev=" + custom.bg

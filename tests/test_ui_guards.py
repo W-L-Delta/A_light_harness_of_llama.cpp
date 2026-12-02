@@ -68,6 +68,31 @@ class ConsoleTitleBarTest(unittest.TestCase):
         self.assertIn("Dwm.ApplyColors", tail)
 
 
+class DefaultAppearanceTest(unittest.TestCase):
+    """新用户未设置时的默认外观：白色主题 + 蓝色强调色（v0.2.4 起）。"""
+
+    def test_chat_defaults_are_white_and_blue(self):
+        core = (ROOT / "web" / "assets" / "chat" / "core.js").read_text(encoding="utf-8")
+        self.assertIn('const DEFAULT_THEME = "#ffffff";', core)
+        self.assertIn('const DEFAULT_ACCENT = "#4d6aff";', core)
+        skins = (ROOT / "web" / "assets" / "chat" / "skins.js").read_text(encoding="utf-8")
+        self.assertIn('custom.theme || cfg.accent || window.DEFAULT_THEME', skins)
+        self.assertIn('custom.accent || cfg.accentColor || window.DEFAULT_ACCENT', skins)
+
+    def test_console_defaults_are_white_and_blue(self):
+        theme = (ROOT / "panel" / "assets" / "ui" / "theme.js").read_text(encoding="utf-8")
+        self.assertIn('const DEFAULT_THEME = "#ffffff";', theme)
+        self.assertIn('const DEFAULT_ACCENT = "#4d6aff";', theme)
+        self.assertIn("norm(themeHex) || norm(DEFAULT_THEME)", theme)
+
+    def test_settings_labels_no_longer_say_black(self):
+        html = (ROOT / "web" / "assets" / "chat" / "events-settings.js").read_text(encoding="utf-8")
+        self.assertNotIn("恢复默认（黑）", html)
+        self.assertNotIn("跟随主题色", html)
+        self.assertIn("恢复默认（白）", html)
+        self.assertIn("默认蓝色", html)
+
+
 class ShellLangTest(unittest.TestCase):
     def test_i18n_notifies_shell(self):
         self.assertIn('type: "lang"', I18N)

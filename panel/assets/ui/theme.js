@@ -62,6 +62,10 @@
     return c ? "hsla(" + c.h.toFixed(0) + "," + c.s.toFixed(0) + "%," + c.l.toFixed(0) + "%," + a + ")" : hex;
   };
 
+  // 新用户 / 未设置时的默认外观：白色主题 + 蓝色强调色（和聊天页 core.js 的常量对应）
+  const DEFAULT_THEME = "#ffffff";
+  const DEFAULT_ACCENT = "#4d6aff";
+
   const FIELDS = ["--bg", "--panel", "--panel-2", "--line", "--line-soft", "--text",
     "--muted", "--dim", "--accent", "--accent-soft",
     "--field", "--sunken", "--hover", "--line-strong", "--on-accent",
@@ -85,12 +89,12 @@
   }
 
   function apply(themeHex, accentHex) {
-    const base = norm(themeHex);
+    const base = norm(themeHex) || norm(DEFAULT_THEME);
     if (!base) { reset(); return; }
     const light = relLum(base) > 0.35;
     const ink = light ? "#0f1115" : "#f7f9fc";
     const y = relLum(base);
-    const accent = norm(accentHex) || shade(base, y < 0.12 ? 45 : (y > 0.75 ? -55 : -28));
+    const accent = norm(accentHex) || norm(DEFAULT_ACCENT) || shade(base, y < 0.12 ? 45 : (y > 0.75 ? -55 : -28));
     const vars = {
       "--bg": base,
       "--panel": fade(shade(base, light ? 4 : -6), 0.90),
@@ -132,6 +136,10 @@
     lastKey = key;
     apply(settings.accent, settings.accentColor);
   }
+
+  // 先按默认白/蓝渲染一帧：既避免深色闪一下，也让全新用户（还没有会话文件）
+  // 打开控制台时就是默认外观
+  apply(DEFAULT_THEME, DEFAULT_ACCENT);
 
   load();
   setInterval(load, 5000);   // 聊天设置里改完，控制台最迟 5 秒跟上

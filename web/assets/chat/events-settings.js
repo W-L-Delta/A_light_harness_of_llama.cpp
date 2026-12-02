@@ -26,18 +26,18 @@
       <div class="fld"><label data-i18n="默认主题色">默认主题色</label>
         <div class="rowline">
           <input id="sAccent" type="color" style="flex:0 0 60px;width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
-          <button id="sAccentAuto" data-i18n="恢复默认（黑）">恢复默认（黑）</button>
-          <span class="hintx" style="margin:0" id="accentHint">未设置（黑）</span>
+          <button id="sAccentAuto" data-i18n="恢复默认（白）">恢复默认（白）</button>
+          <span class="hintx" style="margin:0" id="accentHint">未设置（白）</span>
         </div>
         <div class="hintx" data-i18n="模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。">模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。</div>
       </div>
       <div class="fld"><label data-i18n="默认强调色">默认强调色</label>
         <div class="rowline">
           <input id="sAccentColor" type="color" style="flex:0 0 60px;width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
-          <button id="sAccentColorAuto" data-i18n="跟随主题色">跟随主题色</button>
-          <span class="hintx" style="margin:0" id="accentColorHint">跟随主题色</span>
+          <button id="sAccentColorAuto" data-i18n="默认蓝色">默认蓝色</button>
+          <span class="hintx" style="margin:0" id="accentColorHint">默认蓝色</span>
         </div>
-        <div class="hintx" data-i18n="只影响有色的胶囊和按钮；未设置时跟随主题色。">只影响有色的胶囊和按钮；未设置时跟随主题色。</div>
+        <div class="hintx" data-i18n="只影响有色的胶囊和按钮；未设置时用默认蓝色。">只影响有色的胶囊和按钮；未设置时用默认蓝色。</div>
       </div>
             <div class="fld"><label data-i18n="语言">语言</label>
         <select id="sLang">
