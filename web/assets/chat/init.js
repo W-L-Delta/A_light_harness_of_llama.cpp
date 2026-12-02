@@ -21,6 +21,11 @@
       await loadTools();
       syncSkinCfg();          // 启动时把外观设置交给皮肤引擎
   await loadModelLook();  // 每个模型卡自己的主题色/背景
+  // 在控制台改完配色/背景后，切回聊天窗口应当立刻生效（原来要重载页面）
+  window.addEventListener("focus", () => { loadModelLook(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") loadModelLook();
+  });
       renderAll();
       applyDraft();          // 恢复上次没发出的草稿（按会话存）
       connect();
