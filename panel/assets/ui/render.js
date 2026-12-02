@@ -182,7 +182,7 @@
     }
     $("#sectHint").textContent = T("写入 [{section}] 段", { section: m.section });
     promptModel = m;
-    $("#samplingHint").textContent = T("[{section}] 段", { section: m.section });
+    $("#samplingHint").textContent = T("该模型自己的段");
   }
   let promptModel = null;
   let promptTimer = null;

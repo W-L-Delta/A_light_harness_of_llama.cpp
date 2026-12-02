@@ -9,10 +9,10 @@
       const el = document.createElement("div");
       el.className = "ws" + (w.id === state.activeWs ? " active" : "");
       el.innerHTML = '<span>▣</span><span class="nm"></span>'
-        + '<span class="ren" title="重命名工作区">✎</span>'
-        + '<span class="del" title="删除工作区">×</span>';
+        + '<span class="ren" title="' + I18N.t("重命名工作区") + '">✎</span>'
+        + '<span class="del" title="' + I18N.t("删除工作区") + '">×</span>';
       el.querySelector(".nm").textContent = w.name;
-      el.title = (w.folder || w.name) + (w.legacy ? "（旧路径）" : "");
+      el.title = (w.folder || w.name) + (w.legacy ? I18N.t("（旧路径）") : "");
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
         if (w.id === state.activeWs) return;
@@ -50,7 +50,7 @@
     const action = await dialog({
       title: I18N.t("会话操作"),
       body: `<div class="conv-actions">
-        <button class="ghost" data-act="rename">重命名</button>
+        <button class="ghost" data-act="rename">' + I18N.t("重命名") + '</button>
         <button class="ghost" data-act="copy">复制到工作区…</button>
         <button class="ghost" data-act="move">移动到工作区…</button>
       </div><div class="hintx">「${esc(c.title || "新会话")}」</div>`,
@@ -71,9 +71,9 @@
     const targets = state.workspaces.filter((w) => w.id !== src.id);
     if (!targets.length) { toast("只有一个工作区，先在左侧新建一个"); return; }
     const box = await dialog({
-      title: mode === "copy" ? "复制到工作区" : "移动到工作区",
+      title: I18N.t(mode === "copy" ? "复制到工作区" : "移动到工作区"),
       body: '<div class="fld"><label>目标工作区</label><select id="cvWs">' +
-        targets.map((w) => `<option value="${w.id}">${esc(w.name)}${w.legacy ? "（旧路径）" : ""}</option>`).join("") +
+        targets.map((w) => `<option value="${w.id}">${esc(w.name)}${w.legacy ? I18N.t("（旧路径）") : ""}</option>`).join("") +
         '</select></div><div class="hintx">' +
         (mode === "copy" ? "复制会生成一个新会话，原会话保留。" : "移动后原会话从当前工作区移除。") +
         '</div>',
@@ -86,7 +86,7 @@
     if (mode === "copy") {
       const copy = JSON.parse(JSON.stringify(c));
       copy.id = uid();
-      copy.title = (c.title || "新会话") + "（副本）";
+      copy.title = (c.title || I18N.t("新会话")) + I18N.t("（副本）");
       copy.createdAt = Date.now();
       copy.autoApprove = [];
       copy.trustAsked = [];
@@ -172,7 +172,7 @@
       const el = document.createElement("div");
       el.className = "conv" + (c.id === state.activeConv ? " active" : "");
       el.innerHTML = '<span>💬</span><span class="t"></span>' +
-        '<span class="ren" title="会话操作（重命名 / 复制 / 移动）">✎</span><span class="del" title="删除会话">×</span>';
+        '<span class="ren" title="' + I18N.t("会话操作（重命名 / 复制 / 移动）") + '">✎</span><span class="del" title="' + I18N.t("删除会话") + '">×</span>';
       el.querySelector(".t").textContent = c.title || "新会话";
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
@@ -253,9 +253,9 @@
     el.classList.toggle("warn", pct >= 70 && pct < 90);
     el.classList.toggle("danger", pct >= 90);
     el.title = ctxLimit
-      ? "上下文占用：" + Math.round(used).toLocaleString() + " / " + ctxLimit.toLocaleString() +
-        " tokens（" + pct + "%）· 点击看明细"
-      : "上下文占用：未知（未连接）";
+      ? I18N.t("上下文占用：{used} / {limit} tokens（{pct}%）· 点击看明细",
+               { used: Math.round(used).toLocaleString(), limit: ctxLimit.toLocaleString(), pct: pct })
+      : I18N.t("上下文占用：未知（未连接）");
   }
 
   function estimateTokens(convRef) {
@@ -507,7 +507,7 @@
       btn.className = "code-copy";
       btn.type = "button";
       btn.textContent = "复制";
-      btn.title = "复制这段代码";
+      btn.title = I18N.t("复制这段代码");
       btn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         const ok = await copyText(code.textContent.replace(/\n$/, ""));
@@ -634,10 +634,10 @@
         const inst = (poolCfg.instances || {})[c.role] || null;
         const resident = !!(inst && inst.running);
         const poolTag = poolCfg.enabled ? (resident ? "（常驻）" : "（未常驻）") : "";
-        o.textContent = (cfgNames[c.id] || c.id) + poolTag + (loaded && !poolCfg.enabled ? "" : (resident ? "" : (poolCfg.enabled ? "" : "（未载入）")));
-        o.title = resident ? ("常驻实例：端口 " + inst.port + "（切换不用重启）")
+        o.textContent = (cfgNames[c.id] || c.id) + poolTag + (loaded && !poolCfg.enabled ? "" : (resident ? "" : (poolCfg.enabled ? "" : I18N.t("（未载入）"))));
+        o.title = resident ? I18N.t("常驻实例：端口 {port}（切换不用重启）", { port: inst.port })
           : (poolCfg.enabled ? ("未常驻：" + c.id + " —— 去控制台「加载的模型」勾选常驻")
-             : (loaded ? ("已载入：" + c.id) : ("未载入：" + c.id + " —— 需要先在控制台切换")));
+             : (loaded ? I18N.t("已载入：{id}", { id: c.id }) : I18N.t("未载入：{id} —— 需要先在控制台切换", { id: c.id })));
         o.dataset.loaded = loaded ? "1" : "0";
         seen.add(c.id);
         sel.appendChild(o);
@@ -672,10 +672,10 @@
       const ctx = instCtx || (cur.meta || {}).n_ctx;
       ctxLimit = ctx ? Number(ctx) : 0;
       refreshCtx();
-      $("dot").classList.add("on"); $("stat").textContent = "已连接";
+      $("dot").classList.add("on"); $("stat").textContent = I18N.t("已连接");
       modelMisses = 0;
     } catch (e) {
-      $("dot").classList.remove("on"); $("stat").textContent = "未连接";
+      $("dot").classList.remove("on"); $("stat").textContent = I18N.t("未连接");
       modelMisses++;
       // 连续两次拿不到模型（服务停了 / 没加载模型）→ 清空下拉，皮肤回落成全黑
       if (modelMisses >= 2 && !poolCfg.enabled) {

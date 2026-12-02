@@ -237,7 +237,7 @@ function syncSkinCfg() {
   }
 
   // ---------------- 弹窗 ----------------
-  function dialog({ title, body, ok = "确定", cancel = "取消", danger = false, onOpen }) {
+  function dialog({ title, body, ok = I18N.t("确定"), cancel = I18N.t("取消"), danger = false, onOpen }) {
     return new Promise((resolve) => {
       const mask = document.createElement("div");
       mask.className = "dlg-mask";

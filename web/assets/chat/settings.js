@@ -105,5 +105,5 @@
     migBtn.textContent = legacy.length ? "迁入旧路径（" + legacy.length + "）" : "迁入旧路径";
     migBtn.title = legacy.length
       ? "把 " + legacy.length + " 个仍在使用旧路径的工作区移动到当前总工作区下"
-      : "当前没有旧路径工作区（正常流程不用管这个）";
+      : I18N.t("当前没有旧路径工作区（正常流程不用管这个）");
   }

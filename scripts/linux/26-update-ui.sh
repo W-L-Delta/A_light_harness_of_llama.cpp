@@ -44,7 +44,7 @@ ok "目标：$DEST"
 
 say "1. 备份将被覆盖的文件"
 mkdir -p "$BAK" || die "创建备份目录失败：$BAK"
-for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
+for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
            web/assets/i18n.js web/assets/chat/i18n.js \
@@ -54,7 +54,6 @@ for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/tru
            web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/workspaces.js \
            web/assets/chat/skins.js \
            panel/assets/ui.css \
-           panel/assets/ui/i18n.js \
            panel/assets/ui/i18n.js \
            panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
            panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \
@@ -74,7 +73,7 @@ copy_one() {
   cp -f "$SRC_REPO/$rel" "$DEST/$rel" || die "复制失败：$rel"
   ok "$rel"
 }
-for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
+for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
            panel/core/__init__.py panel/core/gguf.py panel/core/paths.py panel/core/recommend.py panel/core/workspace.py \
            panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
            web/assets/i18n.js web/assets/chat/i18n.js \
@@ -84,7 +83,6 @@ for rel in panel/app.py panel/config.py panel/models.py panel/tools.py panel/tru
            web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/workspaces.js \
            web/assets/chat/skins.js \
            panel/assets/ui.css \
-           panel/assets/ui/i18n.js \
            panel/assets/ui/i18n.js \
            panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
            panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \

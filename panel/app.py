@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import tools as local_tools
+import i18n as local_i18n
 from config import (ROOT, CONF, PANEL_DIR, BACKUP_DIR, parse_conf, cfg_get,
                     backup_conf, update_conf, resolve_path)
 from core.gguf import gguf_meta
@@ -1521,6 +1522,8 @@ def exec_tool(payload: dict) -> dict:
                     "hint": "点聊天顶栏的文件夹重新选一个存在的目录"}
         workspace = str(p)
     result = local_tools.run(name, args, level, workspace, web_ok=web_ok)
+    result = local_i18n.localize_tool_result(
+        name, result, local_i18n.normalize_lang(payload.get("lang")))
     log(f"tool {name} level={level} role={role or '-'} ceiling={st['ceiling']} ok={result.get('ok')}")
     return result
 
@@ -2232,7 +2235,29 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _lang(self) -> str:
+        return local_i18n.normalize_lang(
+            self.headers.get("X-Llama-Lang") or self.headers.get("Accept-Language"))
+
+    def _localize_payload(self, value, depth: int = 0):
+        """只翻译错误/提示类字段，避免碰用户内容和日志正文。"""
+        if self._lang() != "en" or depth > 6:
+            return value
+        if isinstance(value, dict):
+            out = {}
+            for k, v in value.items():
+                if k in ("error", "hint") and isinstance(v, str):
+                    out[k] = local_i18n.translate(v, "en")
+                else:
+                    out[k] = self._localize_payload(v, depth + 1)
+            return out
+        if isinstance(value, list):
+            return [self._localize_payload(v, depth + 1) for v in value]
+        return value
+
     def _json(self, payload, status: int = 200):
+        if hasattr(self, "_localize_payload"):
+            payload = self._localize_payload(payload)
         try:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         except UnicodeEncodeError:

@@ -66,6 +66,28 @@
   window.addEventListener("storage", (e) => {
     if (e.key === STORE_KEY && e.newValue) setLang(e.newValue, { persist: false });
   });
+
+  // 给同源 /api/ 请求附带语言头；后端只用于翻译错误/提示字段。
+  const nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  if (nativeFetch) {
+    window.fetch = function (input, init) {
+      let requestUrl = "";
+      try {
+        requestUrl = (typeof input === "string") ? input : (input && input.url) || "";
+        const u = new URL(requestUrl, location.href);
+        if (!(u.origin === location.origin && u.pathname.startsWith("/api/"))) {
+          return nativeFetch(input, init);
+        }
+        const opts = Object.assign({}, init || {});
+        opts.headers = new Headers((init && init.headers) ||
+          (typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined));
+        opts.headers.set("X-Llama-Lang", lang);
+        return nativeFetch(input, opts);
+      } catch (e) {
+        return nativeFetch(input, init);
+      }
+    };
+  }
   document.addEventListener("DOMContentLoaded", init);
 
   window.I18N = {
