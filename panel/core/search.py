@@ -283,14 +283,21 @@ def engine_ready(name: str) -> bool:
     return float(st.get("until", 0)) <= time.time()
 
 
-def engine_note(name: str, ok: bool) -> None:
-    """记录一次成败；连续失败达到阈值就冷却一段时间（熔断）。"""
+def engine_note(name: str, ok: bool, error: str = "") -> None:
+    """记录一次成败；连续失败达到阈值就冷却一段时间（熔断）。
+
+    error：这次失败的简短原因（给控制台看，比如「SearXNG 403：settings.yml 未开 json」）。
+    成功时清掉，避免界面一直挂着旧错误。
+    """
     st = _ENGINE_STATE.setdefault(name, {"fails": 0, "until": 0.0, "ok": 0})
+    st["lastAt"] = time.time()
     if ok:
         st["fails"] = 0
         st["until"] = 0.0          # 恢复正常就解除熔断
         st["ok"] = int(st.get("ok", 0)) + 1
+        st.pop("lastError", None)
         return
+    st["lastError"] = str(error or "")[:160]
     st["fails"] = int(st.get("fails", 0)) + 1
     limit = max(1, int(WEB.get("engine_fail_limit", 2)))
     if st["fails"] >= limit:
@@ -299,13 +306,26 @@ def engine_note(name: str, ok: bool) -> None:
 
 
 def engine_status() -> dict:
+    """引擎健康度：成功数 / 连续失败 / 是否熔断 / 最后一次失败的原因。
+
+    SearXNG 即使**没配置**也会带一条 ``configured: False`` 的记录，
+    否则控制台上「搜不到」和「根本没配」看起来一样。
+    """
     now = time.time()
     out = {}
-    for name in provider_chain(""):
+    chain = set(provider_chain(""))
+    # 也要带上「有过健康记录但当前查询链里没有」的引擎（wiki/arxiv/hn 只在命中意图时才进链），
+    # 否则它们的失败原因在界面上永远看不到。
+    for name in sorted(chain | set(_ENGINE_STATE) | {"searxng"}):
         st = _ENGINE_STATE.get(name) or {}
         left = float(st.get("until", 0)) - now
-        out[name] = {"ok": int(st.get("ok", 0)), "fails": int(st.get("fails", 0)),
-                     "cooling": left > 0, "left": int(left) if left > 0 else 0}
+        entry = {"ok": int(st.get("ok", 0)), "fails": int(st.get("fails", 0)),
+                 "cooling": left > 0, "left": int(left) if left > 0 else 0,
+                 # searxng 需要用户填地址，其它引擎是内置的
+                 "configured": (name != "searxng") or (name in chain)}
+        if st.get("lastError"):
+            entry["lastError"] = st["lastError"]
+        out[name] = entry
     return out
 
 
@@ -359,9 +379,9 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
         name = str(engine).lower()
         try:
             rows, final = _one(name)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             if note:
-                engine_note(name, False)
+                engine_note(name, False, str(exc))
             raise
         if note:
             engine_note(name, bool(rows))
@@ -376,7 +396,7 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
             rows, final = _one(name)
         except Exception as exc:  # noqa: BLE001
             if note:
-                engine_note(name, False)
+                engine_note(name, False, str(exc))
             last_exc = exc
             continue
         if rows:
@@ -384,7 +404,7 @@ def _fetch_pool(query: str, pages: int, engine: str | None = None,
                 engine_note(name, True)
             return _ret(rows, final, name)
         if note:
-            engine_note(name, False)      # 有响应但没结果，也算不健康
+            engine_note(name, False, "有响应但没有结果")   # 有响应但没结果，也算不健康
     if last_exc is not None:
         raise last_exc
     return _ret([], "", "")

@@ -159,7 +159,14 @@
     const we = $("#webEngines");
     if (we) {
       const st = web.engines || {};
-      const parts = Object.keys(st).map((k) => k + (st[k].cooling ? T("（熔断 {left}s）", { left: st[k].left }) : ""));
+      const parts = Object.keys(st).map((k) => {
+        const e = st[k] || {};
+        let s = k;
+        if (e.configured === false) s += T("（未配置）");
+        if (e.cooling) s += T("（熔断 {left}s）", { left: e.left });
+        if (e.lastError) s += "：" + e.lastError;
+        return s;
+      });
       we.textContent = T("引擎：{list}", { list: parts.length ? parts.join(" · ") : "—" });
     }
     $("#webLbl").textContent = web.enabled ? T("开启") : T("关闭");
