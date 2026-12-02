@@ -1,0 +1,158 @@
+"""模型外观：每个模型卡自己的主题色与聊天背景。
+
+**为什么单独一个 sidecar**：这些是「显示层偏好」，和模型参数（卡段 conf）无关；
+写进 conf 会污染 `[<role>]` 段，也不便于面板/聊天页只读消费。
+
+存储：`panel/data/model-themes.json`，形状 `{"<role>": {"accent": "#rrggbb", "background": "data:..."}}`
+- 主题色只接受 `#rrggbb`，空串表示「用默认主题色」
+- 背景和头像一样存 data URL（沿用本项目既有的 model-avatars 习惯），
+  限制 1.5 MB，避免 sidecar 无限膨胀
+
+写入一律走「同目录临时文件 + os.replace」并加锁，和 config / avatars 的约定一致。
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import tempfile
+import threading
+from pathlib import Path
+
+from core.panelpaths import DATA_DIR
+
+LOOK_FILE = DATA_DIR / "model-themes.json"
+_LOCK = threading.RLock()
+
+MAX_BACKGROUND_CHARS = 1_500_000          # data URL 字符数上限（约 1.1 MB 原图）
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+_ROLE_OK = re.compile(r"^[a-z0-9_.-]{1,48}$")
+_DATA_URL = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$")
+
+
+def _norm_role(role: str) -> str:
+    key = str(role or "").strip().lower()
+    if not _ROLE_OK.match(key):
+        raise ValueError(f"模型卡标识不合法：{role!r}")
+    return key
+
+
+def _read() -> dict:
+    try:
+        raw = json.loads(LOOK_FILE.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(data: dict) -> None:
+    LOOK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(LOOK_FILE.parent), prefix=".model-themes-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, LOOK_FILE)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _update(mutate) -> dict:
+    with _LOCK:
+        data = _read()
+        mutate(data)
+        _write(data)
+        return data
+
+
+def load_look() -> dict:
+    return _read()
+
+
+def look_for(role: str) -> dict:
+    entry = _read().get(str(role or "").strip().lower()) or {}
+    return {"accent": entry.get("accent", ""), "background": entry.get("background", "")}
+
+
+def normalize_accent(accent) -> str:
+    text = str(accent or "").strip()
+    if not text:
+        return ""
+    if text.lower() in ("default", "auto", "reset"):
+        return ""
+    if not _HEX.match(text):
+        raise ValueError(f"主题色必须是 #rrggbb：{accent!r}")
+    return text.lower()
+
+
+def save_accent(role: str, accent) -> dict:
+    key = _norm_role(role)
+    value = normalize_accent(accent)
+
+    def mutate(data: dict) -> None:
+        entry = data.setdefault(key, {})
+        if value:
+            entry["accent"] = value
+        else:
+            entry.pop("accent", None)
+        if not entry:
+            data.pop(key, None)
+
+    return _update(mutate)
+
+
+def save_background(role: str, data_url: str) -> dict:
+    key = _norm_role(role)
+    raw = str(data_url or "").strip()
+    if not raw:
+        return clear_background(key)
+    if len(raw) > MAX_BACKGROUND_CHARS:
+        raise ValueError(f"背景图太大（上限约 {MAX_BACKGROUND_CHARS // 1024} KB 的 base64）")
+    m = _DATA_URL.match(raw)
+    if not m:
+        raise ValueError("背景图必须是 data:image/(png|jpeg|webp|gif);base64,... 形式")
+    try:
+        payload = base64.b64decode(re.sub(r"\s+", "", m.group(2)), validate=False)
+    except Exception:  # noqa: BLE001
+        raise ValueError("背景图 base64 解码失败") from None
+    if not payload:
+        raise ValueError("背景图内容为空")
+
+    def mutate(data: dict) -> None:
+        data.setdefault(key, {})["background"] = raw
+
+    return _update(mutate)
+
+
+def clear_background(role: str) -> dict:
+    key = _norm_role(role)
+
+    def mutate(data: dict) -> None:
+        entry = data.get(key)
+        if not entry:
+            return
+        entry.pop("background", None)
+        if not entry:
+            data.pop(key, None)
+
+    return _update(mutate)
+
+
+def state_look() -> dict:
+    """给 /api/state 用：只回有内容的条目，键是模型卡标识。"""
+    out = {}
+    for role, entry in _read().items():
+        if not isinstance(entry, dict):
+            continue
+        clean = {}
+        if entry.get("accent"):
+            clean["accent"] = entry["accent"]
+        if entry.get("background"):
+            clean["background"] = entry["background"]
+        if clean:
+            out[role] = clean
+    return out

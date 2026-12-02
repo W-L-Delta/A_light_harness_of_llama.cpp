@@ -170,6 +170,7 @@
     $("#sModelName").value = m.display_name || "";
     const av = $("#sModelAvatar"); if (av) av.src = currentAvatarUrl(m);
     const ah = $("#avatarHint"); if (ah) ah.textContent = m.avatar ? T("自定义头像") : T("默认图标");
+    refreshLook(m);
     $("#nameHint").style.color = "";
     $("#nameHint").textContent = m.display_name
       ? T("对话里显示为「{name}」", { name: m.display_name })
@@ -248,6 +249,67 @@
     return "/skins/icons/default.png";
   }
   function currentAvatarUrl(m) { return (m && m.avatar) || defaultAvatarFor(m); }
+
+  // ---- 模型外观（主题色 / 聊天背景）：存在面板 sidecar，/api/state 的 modelLook 里下发 ----
+  function lookOf(role) {
+    const map = (state.data && state.data.modelLook) || {};
+    return map[String(role || "").toLowerCase()] || {};
+  }
+  function themeAccentHex() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+    return /^#[0-9a-f]{6}$/i.test(v) ? v : "#9aa4b2";
+  }
+  function refreshLook(m) {
+    const look = lookOf(m && m.role);
+    const bg = $("#sModelBg");
+    if (bg) {
+      if (look.background) { bg.src = look.background; bg.style.display = ""; }
+      else { bg.removeAttribute("src"); bg.style.display = "none"; }
+    }
+    const bh = $("#bgHint");
+    if (bh) bh.textContent = look.background ? T("已设置自定义背景") : T("不传则只显示默认渐变");
+    const ac = $("#sModelAccent");
+    if (ac) ac.value = look.accent || themeAccentHex();
+    const ah = $("#accentHint2");
+    if (ah) ah.textContent = look.accent ? T("自定义主题色") : T("未设置（用默认主题色）");
+  }
+  async function postLook(url, body) {
+    const r = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    return j.look || {};
+  }
+  function readBgFile(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          // 缩到最宽 1920，JPEG 0.82：sidecar 存的是 data URL，别让它无限膨胀
+          const scale = Math.min(1, 1920 / Math.max(1, img.width));
+          const c = document.createElement("canvas");
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL("image/jpeg", 0.82));
+        };
+        img.onerror = reject;
+        img.src = fr.result;
+      };
+      fr.onerror = reject;
+      fr.readAsDataURL(file);
+    });
+  }
+  function rememberLook(role, look) {
+    if (!state.data) state.data = {};
+    if (!state.data.modelLook) state.data.modelLook = {};
+    const key = String(role || "").toLowerCase();
+    if (look && (look.accent || look.background)) state.data.modelLook[key] = look;
+    else delete state.data.modelLook[key];
+    refreshLook(promptModel);
+  }
   function readAvatarFile(file) {
     return new Promise((resolve, reject) => {
       const fr = new FileReader();
@@ -293,6 +355,55 @@
   });
   $("#btnAvatarReset").onclick = async () => {
     try { await postAvatar(""); } catch (e) { $("#avatarHint").textContent = T("重置失败：{msg}", { msg: e.message }); }
+  };
+
+  // ---- 聊天背景 ----
+  const bgUpload = $("#btnBgUpload");
+  if (bgUpload) bgUpload.onclick = () => $("#bgFile").click();
+  const bgFile = $("#bgFile");
+  if (bgFile) bgFile.addEventListener("change", async () => {
+    const file = bgFile.files && bgFile.files[0];
+    if (!file || !promptModel) return;
+    try {
+      const dataUrl = await readBgFile(file);
+      const look = await postLook("/api/model-background", { role: promptModel.role, background: dataUrl });
+      rememberLook(promptModel.role, look);
+    } catch (e) {
+      $("#bgHint").textContent = T("上传失败：{msg}", { msg: e.message });
+    }
+    bgFile.value = "";
+  });
+  const bgReset = $("#btnBgReset");
+  if (bgReset) bgReset.onclick = async () => {
+    if (!promptModel) return;
+    try {
+      const look = await postLook("/api/model-background", { role: promptModel.role, clear: true });
+      rememberLook(promptModel.role, look);
+    } catch (e) {
+      $("#bgHint").textContent = T("清除失败：{msg}", { msg: e.message });
+    }
+  };
+
+  // ---- 模型主题色 ----
+  const accentEl = $("#sModelAccent");
+  if (accentEl) accentEl.addEventListener("change", async () => {
+    if (!promptModel) return;
+    try {
+      const look = await postLook("/api/model-theme", { role: promptModel.role, accent: accentEl.value });
+      rememberLook(promptModel.role, look);
+    } catch (e) {
+      $("#accentHint2").textContent = T("保存失败：{msg}", { msg: e.message });
+    }
+  });
+  const accentReset = $("#btnAccentReset");
+  if (accentReset) accentReset.onclick = async () => {
+    if (!promptModel) return;
+    try {
+      const look = await postLook("/api/model-theme", { role: promptModel.role, accent: "" });
+      rememberLook(promptModel.role, look);
+    } catch (e) {
+      $("#accentHint2").textContent = T("保存失败：{msg}", { msg: e.message });
+    }
   };
 
   $("#sModelPrompt").addEventListener("input", () => {

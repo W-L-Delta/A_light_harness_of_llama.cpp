@@ -21,8 +21,21 @@ function currentAccent() {
 // 把外观设置交给皮肤引擎（它在另一个 script 作用域里）
 function syncSkinCfg() {
   const st = state && state.settings ? state.settings : {};
-  window.__skinCfg = { skin: st.skin || "auto", accent: st.accent || "" };
+  // skinCfg = 设置里的默认主题色；themeCfg = 每个模型卡自己的主题色/背景
+  window.__skinCfg = { accent: st.accent || "" };
+  // 聊天页的 state 是「会话文档」，不含模型外观；只有带 modelLook 时才覆盖
+  if (state && state.modelLook) window.__themeCfg = state.modelLook;
   if (typeof window.__skinRefresh === "function") window.__skinRefresh();
+  if (typeof window.__themeRefresh === "function") window.__themeRefresh();
+}
+
+// 模型卡主题色/背景在面板 sidecar 里，单独拉一次（很小的 JSON）
+async function loadModelLook() {
+  try {
+    const look = await apiGet("/api/model-look");
+    if (look && typeof look === "object") window.__themeCfg = look;
+  } catch (e) { /* 面板没起来就先不套自定义主题 */ }
+  if (typeof window.__themeRefresh === "function") window.__themeRefresh();
 }
   let streamingConv = null;   // 正在流式输出的会话 id
   let saveTimer = null, dirty = false;

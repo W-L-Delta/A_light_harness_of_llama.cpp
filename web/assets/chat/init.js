@@ -20,6 +20,7 @@
       await loadPanelDefaults();
       await loadTools();
       syncSkinCfg();          // 启动时把外观设置交给皮肤引擎
+  await loadModelLook();  // 每个模型卡自己的主题色/背景
       renderAll();
       applyDraft();          // 恢复上次没发出的草稿（按会话存）
       connect();
