@@ -129,14 +129,14 @@
 
   async function askRoot(initial) {
     const box = await dialog({
-      title: "选择总工作区",
+      title: I18N.t("选择总工作区"),
       body: fieldHTML({ id: "rootPath", label: "总工作区", value: initial || "",
                         placeholder: "例如 D:\\llama工作区 或 /home/me/llama工作区",
                         button: { act: "pick", text: "浏览…" } }) +
             '<div class="dlg-tip">所有工作区都会作为子目录放在这里，会话本身仍存在面板数据里。' +
             '首次使用必须选择；点“退出”会先不启用工作区，可稍后在设置里补选。</div>',
-      ok: "使用这个目录",
-      cancel: "退出",
+      ok: I18N.t("使用这个目录"),
+      cancel: I18N.t("退出"),
       onOpen(b, close) {
         b.querySelector('[data-act="pick"]').onclick = async () => {
           const p = await pickFolder(b.querySelector("#rootPath").value.trim());
@@ -184,10 +184,10 @@
           warn + `</label>`;
       }).join("");
     const box = await dialog({
-      title: "迁移工作区",
+      title: I18N.t("迁移工作区"),
       body,
-      ok: "迁移勾选的",
-      cancel: "都不迁移",
+      ok: I18N.t("迁移勾选的"),
+      cancel: I18N.t("都不迁移"),
       onOpen(b, close) {
         b.querySelector("[data-yes]").onclick = () => {
           const ids = Array.from(b.querySelectorAll("[data-mv]:checked")).map((x) => Number(x.dataset.mv));

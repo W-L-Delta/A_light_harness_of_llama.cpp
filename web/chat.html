@@ -12,32 +12,32 @@
   <aside>
     <div class="brand">
       <img class="logo" id="brandLogo" alt="" src="">
-      <div class="brand-text"><b id="brandName" title="llama.cpp">llama.cpp</b><small>本地对话</small></div>
+      <div class="brand-text"><b id="brandName" title="llama.cpp">llama.cpp</b><small data-i18n="本地对话">本地对话</small></div>
     </div>
     <div class="side-scroll">
-      <div class="side-head"><span>工作区</span><button class="iconbtn" id="wsNew" title="新建工作区">＋</button></div>
+      <div class="side-head"><span data-i18n="工作区">工作区</span><button class="iconbtn" id="wsNew" title="新建工作区" data-i18n-title="新建工作区">＋</button></div>
       <div id="wsList"></div>
       <div class="side-head" style="margin-top:10px">
-        <span id="convHead">会话</span><button class="iconbtn" id="convNew" title="新建会话">＋</button>
+        <span id="convHead" data-i18n="会话">会话</span><button class="iconbtn" id="convNew" title="新建会话" data-i18n-title="新建会话">＋</button>
       </div>
       <div id="convList"></div>
     </div>
     <div class="side-foot">
-      <div class="row" id="openSettings"><span>⚙</span><span>设置</span></div>
+      <div class="row" id="openSettings"><span>⚙</span><span data-i18n="设置">设置</span></div>
     </div>
-    <div class="sync" id="sync">正在读取服务端会话…</div>
+    <div class="sync" id="sync" data-i18n="正在读取服务端会话…">正在读取服务端会话…</div>
   </aside>
 
   <main>
     <div class="top">
-      <h2 id="convTitle">新会话</h2>
-      <span class="chip" id="chipFolder" title="点击修改工作区文件夹">—</span>
+      <h2 id="convTitle"></h2>
+      <span class="chip" id="chipFolder" title="当前工作区目录（只读）">—</span>
       <span class="chip" id="chipListing" title="是否把目录清单放进上下文">清单 关</span>
       <div class="spacer"></div>
-      <span class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span></span>
-      <span class="model-warn" id="modelWarn" style="display:none" title="">≠ 本会话原模型</span>
-      <button class="ghost" id="btnConsole" title="打开控制台（换模型 / 调参数 / 看日志 / 保活）">控制台</button>
-      <select id="model" title="已加载模型"></select>
+      <span class="status"><span class="dot" id="dot"></span><span id="stat" data-i18n="连接中…">连接中…</span></span>
+      <span class="model-warn" id="modelWarn" style="display:none" title="" data-i18n="≠ 本会话原模型">≠ 本会话原模型</span>
+      <button class="ghost" id="btnConsole" title="打开控制台（换模型 / 调参数 / 看日志 / 保活）" data-i18n="控制台" data-i18n-title="打开控制台（换模型 / 调参数 / 看日志 / 保活）">控制台</button>
+      <select id="model" title="已加载模型" data-i18n-title="已加载模型"></select>
     </div>
     <div class="chat" id="chat">
       <div class="bglayer" id="bgA"></div>
@@ -49,43 +49,45 @@
       <div class="inner">
         <div id="attachStrip" class="attach-strip" style="display:none"></div>
         <div class="inputrow">
-          <button class="ghost" id="btnPerm" title="本会话的工具权限">关闭</button>
-        <button class="ghost" id="btnCode" title="插入代码块（选中文字后点：包住选中内容）">&lt;/&gt;</button>
-        <button class="ghost" id="btnImg" title="添加图片或文本文件（也可直接粘贴或拖入）">+</button>
+          <button class="ghost" id="btnPerm" title="本会话的工具权限" data-i18n-title="本会话的工具权限">关闭</button>
+        <button class="ghost" id="btnCode" title="插入代码块（选中文字后点：包住选中内容）" data-i18n-title="插入代码块（选中文字后点：包住选中内容）">&lt;/&gt;</button>
+        <button class="ghost" id="btnImg" title="添加图片或文本文件（也可直接粘贴或拖入）" data-i18n-title="添加图片或文本文件（也可直接粘贴或拖入）">+</button>
           <input type="file" id="fileImg" accept="image/*" multiple hidden>
           <div class="inputcol">
-            <textarea id="input" rows="1" placeholder="发消息…（Enter 换行，Ctrl+Enter 发送）"></textarea>
-            <div class="maxtok-info" id="maxtokInfo">单轮回答 token 数上限：—</div>
+            <textarea id="input" rows="1" placeholder="发消息…（Enter 换行，Ctrl+Enter 发送）" data-i18n-placeholder="发消息…（Enter 换行，Ctrl+Enter 发送）"></textarea>
+            <div class="maxtok-info" id="maxtokInfo"></div>
           </div>
-          <button class="primary" id="btnSend">发送</button>
-          <button class="ghost" id="btnStop" disabled>停止</button>
+          <button class="primary" id="btnSend" data-i18n="发送">发送</button>
+          <button class="ghost" id="btnStop" disabled data-i18n="停止">停止</button>
         </div>
         <div class="meta">
-          <button id="mCtx" class="ctx" type="button" title="上下文占用（点击看明细）">
+          <button id="mCtx" class="ctx" type="button" title="上下文占用（点击看明细）" data-i18n-title="上下文占用（点击看明细）">
             <svg viewBox="0 0 20 20" width="19" height="19">
               <circle class="bg" cx="10" cy="10" r="7.5"></circle>
               <circle class="fg" cx="10" cy="10" r="7.5"></circle>
             </svg><b id="ctxPct">0%</b>
           </button>
-          <span id="btnSum" class="sumbtn" title="立即把较早的对话压缩成要点（不会删除聊天记录）">摘要</span></div>
+          <span id="btnSum" class="sumbtn" title="立即把较早的对话压缩成要点（不会删除聊天记录）" data-i18n="摘要" data-i18n-title="立即把较早的对话压缩成要点（不会删除聊天记录）">摘要</span></div>
       </div>
     </div>
 
     <div id="ctxPop" class="ctx-pop" hidden>
       <div class="ctx-pop-h">
-        <span class="t">上下文已用 <b id="ctxPopPct">0%</b></span>
+        <span class="t"><span data-i18n="上下文已用">上下文已用</span> <b id="ctxPopPct">0%</b></span>
         <span class="n" id="ctxPopTotal">~0 / —</span>
       </div>
       <div class="ctx-pop-bar"><i class="sys"></i><i class="tool"></i><i class="msg"></i></div>
-      <div class="ctx-pop-row"><b class="sys"></b><span>系统提示词</span><span class="v" id="ctxSys">~0</span></div>
-      <div class="ctx-pop-row"><b class="tool"></b><span>工具定义</span><span class="v" id="ctxTool">~0</span></div>
-      <div class="ctx-pop-row"><b class="msg"></b><span>对话消息</span><span class="v" id="ctxMsg">~0</span></div>
-      <div class="ctx-pop-foot" id="ctxPopFoot">数字为估算；整段请求的实际用量以「用量条」里的 prompt 为准</div>
+      <div class="ctx-pop-row"><b class="sys"></b><span data-i18n="系统提示词">系统提示词</span><span class="v" id="ctxSys">~0</span></div>
+      <div class="ctx-pop-row"><b class="tool"></b><span data-i18n="工具定义">工具定义</span><span class="v" id="ctxTool">~0</span></div>
+      <div class="ctx-pop-row"><b class="msg"></b><span data-i18n="对话消息">对话消息</span><span class="v" id="ctxMsg">~0</span></div>
+      <div class="ctx-pop-foot" id="ctxPopFoot" data-i18n="数字为估算；整段请求的实际用量以「用量条」里的 prompt 为准">数字为估算；整段请求的实际用量以「用量条」里的 prompt 为准</div>
     </div>
   </main>
 </div>
 <div class="toast" id="toast"></div>
 
+<script src="/assets/i18n.js"></script>
+<script src="/assets/chat/i18n.js"></script>
 <script src="/assets/chat/core.js"></script>
 <script src="/assets/chat/state.js"></script>
 <script src="/assets/chat/render.js"></script>
@@ -99,7 +101,7 @@
 <script src="/vendor/katex/katex.min.js"></script>
 <script src="/assets/chat/skins.js"></script>
   <div id="permMenu" class="perm-menu" style="display:none"></div>
-  <div id="lightbox" title="点击关闭"><img alt=""></div>
+  <div id="lightbox" title="点击关闭" data-i18n-title="点击关闭"><img alt=""></div>
 </body>
 
 

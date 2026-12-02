@@ -1,0 +1,377 @@
+# llama.cpp Local Chat + Console
+
+[简体中文](README.md) | [English](README.en.md)
+
+LM Studio is too bulky, and llama.cpp's built-in frontend isn't pleasant to use. So I built this: a lightweight, ready-to-use local chat client that still lets you tune parameters in depth.
+
+On Windows it runs as a native window (WinForms + WebView2); **on Linux the default entry point is the browser** (`open-panel.sh` opens `127.0.0.1:8090/chat`), and the repo also ships an **optional GTK3 + WebKit2 shell** (`shell/llama_chat.py`; you install the GTK/WebKit dependencies yourself, and it is not part of the default setup flow). Chat, console, tool approvals and trust levels all share the same panel and frontend. The Linux build lives on the `linux` branch and is installed differently from Windows (`install-linux.sh` / `setup-linux.sh` + a systemd user service); see [Linux](#linux-linux-branch) below. Everything runs on your machine: no account, no cloud connection.
+
+> Current version **v0.2.3** · Aimed at **everyone running LLMs locally with llama.cpp**: a single GPU with little VRAM, multiple GPUs with plenty of VRAM, and MoE setups are all supported.
+> v0.2.3: workspaces reorganized into three levels ("master workspace → workspace → session"); model cards / user avatars; token info for each answer; settings / floating console / skins; unit tests + API smoke tests.
+> How models are placed, how large the context is and how parameters are tuned can all be changed, tested and saved in the console; **one parameter set per model card**, so switching models needs no re-tuning.
+> Factory defaults are tuned for a single 8 GB GPU; for anything else, one click on "One-click recommendation" recalculates them for your actual VRAM.
+
+![Chat interface](docs/img/chat.png)
+
+Console (top: model cards / parameters / one-click recommendation / trust level / service status / speed test; bottom: history / display name / avatar / prompt / sampling / logs):
+
+![Console · top](docs/img/console-1.png)
+![Console · bottom](docs/img/console-2.png)
+
+Settings (profile / master workspace / system prompt / default tool permissions / skin):
+
+![Settings](docs/img/settings.png)
+
+Floating console (a separate window from the shell; can be dragged to a second monitor):
+
+![Floating console](docs/img/console-float.png)
+
+Skins (Default / Qwen / DeepSeek):
+
+<p align="center">
+  <img src="docs/img/skin-default.png" width="32%" alt="Default skin">
+  <img src="docs/img/skin-qwen.png" width="32%" alt="Qwen skin">
+  <img src="docs/img/skin-deepseek.png" width="32%" alt="DeepSeek skin">
+</p>
+
+## At a glance
+
+- **Native window on Windows; browser entry point on Linux** (plus an optional GTK shell): Windows uses WinForms + WebView2; on Linux you open `127.0.0.1:8090/chat` in a browser, and the optional GTK3 + WebKit2 shell is at `shell/llama_chat.py` (install dependencies manually; it is not the installer's default entry point)
+- **Chat / console dual panels**: switch with one click in the top bar, and **float the console out into its own window**; opened in a browser it is an ordinary web page (clicking "Console" opens a new tab)
+- **One parameter set per model card**: GPU layers, context, KV quantization, Flash Attn, vision, web access, tool limit, concurrency
+- **One-click recommendation**: reads the GGUF header + current VRAM and does the math for a single small-VRAM GPU / multiple GPUs / MoE against the real budget; a short questionnaire produces a suggested parameter set, and after a preview it writes to this card only
+- **UI language**: switch between Simplified Chinese and English in Settings; the chat and console follow and keep it after restart
+- The English UI covers navigation, settings, the console and common dialogs; technical logs, backend error details and model output currently remain in their source language (full coverage is planned)
+- **Three layers of tool control**: card permission limit → session permission → trust level (whether to ask / how many steps can run in a row)
+- **Fully local**: both the panel and llama-server listen on `127.0.0.1` only; web access is an optional tool, on by default but switchable off entirely
+
+## Features
+
+### Chat
+
+- Left sidebar with three levels, "master workspace → workspace → session": the master workspace is chosen in settings, a workspace is a first-level directory under that root, and sessions belong to a workspace; on first use you must pick a root, new workspaces get their directory created automatically, and sessions can be copied / moved to other workspaces
+- Workspaces / sessions can be renamed and deleted; a workspace at an old path can be migrated into the current master workspace at any time
+- Streaming output, collapsible reasoning; Markdown, code highlighting, KaTeX formulas
+- **An action bar under every answer**: copy / regenerate / delete this turn / tokens / tok/s / completion time
+- **"Copy" in the top-right of code blocks**: copies the raw code text, without width/height styling or Markdown markers
+- **Context usage ring**: accounted per session; click it for a breakdown (usage per segment, remaining space)
+- Image input (requires an mmproj vision projector for that card), text / code attachments (language tag added by file extension)
+- Automatic summarization of old history: when the context passes a threshold, earlier conversation is condensed into bullet points (threshold configured under `[chat]` in the console)
+- The model dropdown lists **all configured models**: loaded ones can be switched to directly; for models not loaded it tells you to switch them in the console first
+- Sessions are bound to models: switching models within a session asks for confirmation; if the server swaps models on you, the title notes "≠ previously used xxx"
+- Skins: switched automatically by model family by default (DeepSeek navy / Qwen sky blue / pure black for others), or chosen manually with a custom accent color
+
+### Tools, permissions and trust levels
+
+The model can call these tools (executed by the panel; llama.cpp itself is not involved):
+
+| Category | Tools | Minimum permission |
+|---|---|---|
+| Read | `list` / `read` / `glob` / `grep` | read-only |
+| Write | `write` / `edit` / `delete` (workspace only) | writable |
+| Execute | `shell` | full access |
+| Web | `web_search` / `web_fetch` | read-only |
+
+**Three layers of control, from the outside in**:
+
+1. **Card tool limit** (per-card `tools_level` in the console): the highest tier this card may use
+2. **Session permission** (🔒 in chat): the tier allowed for this session, never above the card limit
+3. **Trust level** (configured per card): at call time, **whether to ask, how detailed the prompt is, and how many steps can run back-to-back**
+
+| Trust level | Asks | Max steps |
+|---|---|---|
+| Conservative | Asks on **every write / delete / execute** (reads don't prompt) | 3 |
+| Standard | Asks the first time for each of **write / delete / execute**, automatic afterwards (reads don't prompt) | 8 |
+| Relaxed | Asks only for high-risk actions (running commands / deleting / writing outside the workspace) | 15 |
+| Custom | Every time / once per category / high-risk only / never | 1–50 |
+
+- **One step = one tool call**, reset with every user message; once used up, the model is told "steps exhausted" and answers with the information it already has
+- The approval dialog shows the risk level, full arguments and the current trust level; high-risk actions are highlighted in red
+- When creating a model card, the trust level is **auto-detected** from model capabilities (whether the GGUF chat template supports tool calls, model family, parameter count); auto-detection never goes above "Standard", and manual changes ask for confirmation
+- Long-form writing: `write` supports `append`; after a successful write the body is removed from the context, leaving only "path + character count"
+
+### Console
+
+- **Model cards**: add / delete / scan the `models\` directory / one-click slot assignment; shows size, quantization, ctx, ngl and whether it is running
+- **Model parameters** (per card): GPU layers, context, threads/concurrency, KV quantization (K/V separately), Flash Attn,
+  vision projector, web access toggle, `max_tokens`, sampling parameters, model prompt
+- **One-click recommendation**: questionnaire (use case / speed↔quality / context per session / concurrency / allow overflow / vision / web access /
+  tool limit; the advanced section also covers KV and `extra_args`) → preview table (current vs suggested, each row editable) → **writes this card only**
+  - Reads the GGUF header for real KV math: layer count, Q heads, KV heads, hidden size, training context, expert count
+  - Available VRAM = total VRAM − usage of other resident instances − 400 MB headroom
+  - For MoE it prefers `--n-cpu-moe` (experts on CPU, attention layers on GPU); if you insist on "everything in VRAM" and it doesn't fit, it says so honestly
+  - For speed it uses this card's measured tok/s first, and only falls back to a rough bandwidth estimate when there is none
+- **Model trust level** card: four-tier pills, the actual asking policy / step count, and the basis for auto-detection
+- **Service status**: GPU / RAM bars, context, quantization, PID, keepalive, next check; after changing parameters click "Apply and restart"
+- **Chat speed test**: send one sentence to the current model and measure tok/s and latency
+- **Runtime logs**: three files — err / server / guard — refreshed automatically
+- **Resident keepalive**: a scheduled task checks every 3 minutes and restarts the service if it died, with no console window flashing at any point
+- `llama.conf.ini` is backed up automatically before changes (the last 30 copies are kept), so you can roll back at any time
+
+### Web access
+
+`web_search` / `web_fetch` are implemented in Python by the panel; fetching degrades through four levels:
+
+1. **Site APIs**: Bilibili / GitHub / Zhihu go through their official JSON APIs (most reliable)
+2. **Direct fetch**: ordinary pages; if the body text is long enough, it is used directly
+3. **Browser rendering**: when a direct fetch returns 403 or too little body text, the local Edge is used for headless rendering (`--dump-dom`)
+4. **Search-snippet fallback**: if everything fails, search-result snippets are used and marked "possibly incomplete"
+
+With SSRF protection: only http/https are allowed; after DNS resolution each IP is checked to block internal / loopback / link-local addresses, and redirects are validated hop by hop.
+The console has separate toggles for rendering, site APIs and the snippet fallback. When a fetch fails, the reason for each level is spelled out.
+
+### Multi-model resident pool (optional, costs VRAM)
+
+The toggle at the top-right of "Loaded models" in the console: when on, every model marked "resident" runs its own llama-server on its own port; switching models just switches ports — no restart, no waiting for loading.
+
+- Ports are allocated from `[pool] port_base` (default 8081) and pinned in `[pool] ports`, so adding or removing models never changes the port of a running instance
+- Enabling the pool automatically stops the single 8080 instance to free VRAM; disabling it brings that back
+- Before enabling, it estimates VRAM/RAM and tells you exactly which resource is short; if a port is taken, it reports the occupant
+- "Apply and restart" restarts only the current model's instance; changing global settings such as `threads` restarts all of them
+
+## Quick start (Windows)
+
+### One command
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup.ps1
+```
+
+> Prerequisites: Windows 10/11 + **Python 3.10+** (on PATH; the panel is written in Python and `setup.ps1` checks for it).
+> Without Python the installer says so clearly, but the UI cannot start.
+
+It checks the environment (PowerShell / Python / C# compiler / WebView2 / GPU) → downloads the llama.cpp binaries
+(automatically falling back to mirrors if GitHub fails) → downloads the WebView2 managed libraries → builds `llama-chat.exe` → generates the config → runs self-checks.
+
+Common parameters:
+
+```powershell
+# specify the model and VRAM (determines the default ngl / context size)
+setup.ps1 -Model D:\models\qwen3-8b-q4.gguf -VramGb 8
+
+# no NVIDIA GPU: use the Vulkan backend (only tens of MB, no CUDA needed)
+setup.ps1 -Backend vulkan
+
+# just see what it would do
+setup.ps1 -DryRun
+```
+
+After installing, put your models in place, then:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-llama.ps1
+.\chat-app\llama-chat.exe
+```
+
+### Manual steps
+
+1. **llama.cpp binaries**: follow `bin/README.md` to download and extract them into `bin/cuda/`
+2. **Models**: put GGUF files in `models/`
+3. **Config**: `copy scripts\llama.conf.example.ini scripts\llama.conf.ini`, then change the model path and `[tools] workspace`
+4. **Build the shell**: `powershell -ExecutionPolicy Bypass -File chat-app\build.ps1`
+5. **Start**: use the two commands above
+
+### Resident keepalive (optional)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register-keepalive.ps1
+```
+
+Registers a scheduled task that checks every 3 minutes, restarts the service if it died, and never flashes a console window.
+
+> The task action must be `bin\windowless-runner.exe` (a GUI-subsystem launcher; otherwise a black box flashes every 3 minutes).
+> `setup.ps1` builds it automatically (when csc is available); if you installed manually, run this once first:
+>
+> ```powershell
+> & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" `
+>     /nologo /target:winexe /out:"$PWD\bin\windowless-runner.exe" `
+>     "$PWD\scripts\windowless-runner.cs"
+> ```
+
+## Linux (`linux` branch)
+
+There is no WinForms shell on Linux. The installer sets up a **browser entry point + systemd user service**; the repo also includes an optional GTK shell (not enabled automatically by the installer):
+
+| Component | Windows | Linux |
+|---|---|---|
+| Chat UI | native window | open `127.0.0.1:8090/chat` in a browser (or use the optional GTK shell) |
+| Console | dual panel inside the app, can float out | new browser tab; inside the GTK shell it is a dual panel + float-out |
+| Start service | `start-llama.ps1` | `start-llama.sh` |
+| Keepalive | scheduled task (3 minutes) | systemd `Restart=on-failure` (seconds) |
+
+Easiest: one command does clone + setup (arguments pass through, e.g. `| bash -s -- --backend vulkan`):
+
+```bash
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/A_light_harness_of_llama.cpp/linux/scripts/install-linux.sh | bash
+```
+
+> This command executes a remote script. If you want to be safer, download it, take a look, then run it:
+> `curl -fsSL --proto '=https' -o install.sh <the URL above> && less install.sh && bash install.sh`
+
+You can also clone manually and run `setup-linux.sh`:
+
+```bash
+git clone -b linux --depth 1 https://github.com/W-L-Delta/A_light_harness_of_llama.cpp.git ~/llama-local \
+  && bash ~/llama-local/scripts/setup-linux.sh
+```
+
+`setup-linux.sh` detects your GPU (NVIDIA / AMD / Vulkan / CPU) → downloads the matching prebuilt llama.cpp package
+(SHA-256 verification is mandatory) → generates the config → installs the systemd user service and a desktop entry.
+
+```bash
+# pick a backend (cuda / vulkan / rocm / cpu)
+bash scripts/setup-linux.sh --backend vulkan
+# set up the environment only, leave systemd alone
+bash scripts/setup-linux.sh --no-service
+# just see what it would do
+bash scripts/setup-linux.sh --dry-run
+```
+
+> The numbered scripts in `scripts/linux/` were written for the author's environment during development/troubleshooting (`~/WinD`, `~/llama-ui`, fixed model names).
+> Regular users don't need them and shouldn't run them directly; day to day you only use `setup-linux.sh`, `open-panel.sh` and `start-llama.sh`.
+
+After installing:
+
+```bash
+cd ~/llama-local
+./scripts/start-llama.sh          # start the inference service
+./scripts/open-panel.sh           # open the UI (makes sure the panel is running)
+./scripts/start-llama.sh --status # status
+systemctl --user status llama-server
+```
+
+Linux still keeps: tool approvals, trust levels, skins, Markdown / KaTeX, image paste (browser capabilities).
+The default browser entry point has no native-window chrome (dark title bar, window-size memory); if you want a window, run the optional GTK shell manually
+(`shell/llama_chat.py` — install the GTK3 / WebKit2 Python dependencies first; the layout notes inside the script are authoritative).
+
+## Configuration reference
+
+`scripts/llama.conf.ini` is the single source of configuration: the console writes it, the startup scripts read it.
+
+| Section | Purpose |
+|---|---|
+| `[models]` | currently active model cards |
+| `[model]` | the GGUF file for each slot |
+| `[server]` | port, threads, `--jinja`, alias for each slot |
+| `[gpu]` | parameters of the base card (other cards use their own sections) |
+| `[vision]` | default for the vision toggle |
+| `[tools]` | tool permission defaults, limit, default workspace (when a session has no folder set) |
+| `[web]` | web-access defaults, engine, rendering, SSRF |
+| `[pool]` | multi-model resident pool |
+| `[chat]` | history summary threshold |
+| `[sampling]` | global sampling defaults |
+| `[<slot name>]` | this card's own parameters (override global defaults) |
+
+**Per-card keys** (the base card uses `[gpu]`, other cards use their own sections; anything unset falls back to global):
+
+| Key | Description |
+|---|---|
+| `n_gpu_layers` / `ctx_size` | GPU layers / context |
+| `cache_type_k` / `cache_type_v` | KV quantization (q8_0 is more accurate, q4_0 saves more VRAM) |
+| `flash_attn` | Flash Attention |
+| `parallel` | concurrency slots (the total context is split evenly among them) |
+| `vision` | whether this card enables vision (requires `mmproj`) |
+| `web` | whether this card may use web access (`[web] enabled` is only the default) |
+| `tools_level` | the **upper limit** of tool permissions for this card |
+| `trust` / `trust_ask` / `trust_steps` | trust level; the last two only apply to Custom |
+| `mmproj` | vision projector file |
+| `max_tokens` / sampling parameters | this card's own defaults |
+| `extra_args` | extra arguments passed to llama-server (e.g. `--n-cpu-moe 30`) |
+
+> Both the startup scripts and the panel read these keys with "card section first, fall back to global". When switching models, the target card's own section is what gets read.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `Enter` | newline (pressed between `{}` / `[]` / `()` it expands and indents) |
+| `Ctrl+Enter` | send |
+| `Tab` | insert 4 spaces |
+| `Esc` | close dialog / image lightbox |
+
+Typing `{` `[` `(` in the input box auto-closes the pair, and backspace deletes both; clicking the `</>` button
+to the left of the input box wraps the selected text in a code block.
+
+## Privacy and security
+
+- The panel (8090) and llama-server (8080) listen on `127.0.0.1` only by default and do not accept external connections
+- No account, no cloud sync, no telemetry; session files live on your machine under `panel/data/`
+- By default, tool calls are confirmed one by one according to permissions + trust level; `shell` is only available at the "full access" tier
+- Web tools can be turned off entirely; fetching has SSRF protection
+- **Sharing screenshots**: adding `?privacy=1` to the console URL (`http://127.0.0.1:8090/?privacy=1`) hides local paths,
+  the GPU model, VRAM/RAM figures, process IDs, generation speed and the model prompt
+- The screenshots in this document use a **separate demo data directory**, contain no real conversations, and the console runs in privacy mode
+
+> Note: approval dialogs and tool step counts are **flow control in the chat page**, not a security boundary. The real capability boundary is
+> the card tool limit + session permission (also validated on the panel side). To defend against malicious pages, use it locally only and never expose the panel port to the outside.
+
+## Directory layout
+
+```
+llama-local/
+├── chat-app/            native shell (C# WinForms + WebView2)
+│   ├── src/Program.cs
+│   ├── build.ps1
+│   └── lib/             WebView2 managed libraries for building (not committed)
+├── panel/               console (Python standard library, no third-party dependencies)
+│   ├── app.py           HTTP server, config read/write, one-click recommendation, tool execution
+│   ├── tools.py         file / web tools and safety guards
+│   ├── ui.html          console UI
+│   └── start.cmd
+├── web/                 chat frontend (static pages)
+│   ├── chat.html
+│   ├── vendor/katex/    offline KaTeX
+│   └── skins/           skin manifest, icons, background images (licensing: web/skins/README.md)
+├── scripts/
+│   ├── start-llama.ps1  start / switch / stop / keepalive check
+│   ├── register-keepalive.ps1
+│   ├── llama.conf.example.ini
+│   └── linux/           Linux legacy/dev-troubleshooting scripts (not needed by regular users)
+├── shell/               optional Linux GTK shell (dual panel + float-out; install dependencies yourself)
+├── docs/                architecture, config notes, screenshots
+├── bin/                 llama.cpp binaries (download them yourself)
+└── models/              GGUF models (place them yourself)
+```
+
+## Tests
+
+```bash
+# on Linux / macOS there is usually only python3
+python3 -m unittest discover -s tests -v
+# on Windows you normally use python
+python -m unittest discover -s tests -v
+```
+
+- **Pure-logic unit tests**: GGUF header parsing, one-click recommendation (KV / VRAM budget / offload / tps), paths and path escapes, config read/write, model slots and naming, trust policy, avatar storage, user profile not entering the context
+- **API smoke tests**: spin up a temporary panel (random port + temporary conf/data) and check static pages, `state` / `tools` / `skins` / `sessions`, `fs/mkdir` / `fs/move`, `tools/exec`, and 404 for unknown routes; real sessions are untouched
+- Python standard library only — no pytest, network or model files required
+
+## Known limitations
+
+- Factory defaults are tuned for a single 8 GB GPU; for multi-GPU / large-VRAM / MoE use "One-click recommendation" to recalculate for your actual VRAM instead of applying the defaults directly
+- Small models (below 7B) often get tool calls wrong; consider setting the trust level to Conservative
+- Web search relies on public Bing / 360 pages and can intermittently return irrelevant results (relevance checks and retries with reworded queries are already in place)
+- Page rendering depends on a local Edge / chromium; it still works without one, but JS-heavy pages will not yield body text
+- The Windows shell depends on the WebView2 runtime (usually included with Win10/11; setup checks for it)
+- On Linux the default is the browser entry point with no native window; the optional GTK shell requires installing GTK3 / WebKit2 dependencies yourself (the installer doesn't handle it)
+
+## About this repository
+
+The repository contains **only source code and documentation**: no model weights, no llama.cpp binaries, no chat history, and no local paths or personal information.
+Configuration uses the `scripts/llama.conf.example.ini` template, and all paths and model names are placeholders.
+The README screenshots use demo data (`?privacy=1` + a separate data directory) and do not correspond to any real user.
+
+## Skin assets and licensing
+
+Three skins are built in: Default pure black / DeepSeek navy / Qwen sky blue. They match automatically by model family, or you can pick one in settings.
+
+| Asset | Source |
+|---|---|
+| `web/skins/qwen/bg.jpg` | AI-generated by the project author |
+| `web/skins/deepseek/bg.jpg`, `bg.webp` | collected from the web, used for UI demonstration only |
+
+> If anything infringes your rights, contact the author and it will be removed immediately. If you don't want a background image, just delete the corresponding file — the skin falls back to a solid-color theme automatically.
+
+## License
+
+[MIT](LICENSE)

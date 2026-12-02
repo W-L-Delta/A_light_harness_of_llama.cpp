@@ -12,15 +12,15 @@
           clearInterval(state.jobTimer);
           await refresh();
           const doneText = {
-            apply: "模型已切换/参数已生效",
-            restart: "服务已重启",
-            stop: "服务已停止",
-            "pool-apply": "常驻实例参数已生效",
-            "pool-restart": "常驻实例已重启",
-            "pool-off": "已恢复单实例 8080",
-          }[job.kind] || "操作完成";
-          if (job.ok) toast("完成：" + doneText);
-          else toast("启动失败，请查看下方日志", true);
+            apply: T("模型已切换/参数已生效"),
+            restart: T("服务已重启"),
+            stop: T("服务已停止"),
+            "pool-apply": T("常驻实例参数已生效"),
+            "pool-restart": T("常驻实例已重启"),
+            "pool-off": T("已恢复单实例 8080"),
+          }[job.kind] || T("操作完成");
+          if (job.ok) toast(T("完成：{text}", { text: doneText }));
+          else toast(T("启动失败，请查看下方日志"), true);
         }
       } catch (e) { /* 轮询失败忽略 */ }
     }, 900);
@@ -56,20 +56,27 @@
     let tip;
     if (poolMode) {
       const where = inPool
-        ? ("常驻实例 :" + (inst ? inst.port : "?") + (inst && inst.running ? "（运行中，重启后生效）" : "（未运行，会启动它）"))
-        : "不在常驻集合（只写配置，不重启任何服务）";
-      tip = `将写入配置：\n模型 ${state.selected} · ngl ${payload.ngl} · ctx ${payload.ctx}\n\n常驻模式：${where}\n8080 单实例不受影响。继续？`;
+        ? T("常驻实例 :{port}{state}", {
+            port: inst ? inst.port : "?",
+            state: inst && inst.running ? T("（运行中，重启后生效）") : T("（未运行，会启动它）"),
+          })
+        : T("不在常驻集合（只写配置，不重启任何服务）");
+      tip = T("将写入配置：\n模型 {model} · ngl {ngl} · ctx {ctx}\n\n常驻模式：{where}\n8080 单实例不受影响。继续？", {
+        model: state.selected, ngl: payload.ngl, ctx: payload.ctx, where,
+      });
     } else {
-      tip = `将写入配置并重启服务：\n模型 ${state.selected} · ngl ${payload.ngl} · ctx ${payload.ctx}\n\n当前服务会短暂中断。继续？`;
+      tip = T("将写入配置并重启服务：\n模型 {model} · ngl {ngl} · ctx {ctx}\n\n当前服务会短暂中断。继续？", {
+        model: state.selected, ngl: payload.ngl, ctx: payload.ctx,
+      });
     }
     if (!confirm(tip)) return;
     try {
       $("#jobLog").classList.remove("empty");
-      $("#jobLog").textContent = "正在写入配置…";
+      $("#jobLog").textContent = T("正在写入配置…");
       const r = await api("/api/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (r && r.message) toast(r.message);
       if (r && r.job && r.job.running) {
-        state.data.job = { running: true, kind: r.job.kind || "apply", elapsed: 0, output: ["正在写入配置…", "启动 llama-server…"] };
+        state.data.job = { running: true, kind: r.job.kind || "apply", elapsed: 0, output: [T("正在写入配置…"), T("启动 llama-server…")] };
         renderStatus();
         watchJob();
       } else {
@@ -83,11 +90,11 @@
     const pool = d.pool || {};
     const n = (pool.models || []).length;
     const poolMode = !!pool.enabled && n > 0;
-    if (poolMode && !confirm(`重启全部常驻实例（${n} 个）？\n\n会逐个停掉再启动，可能要一两分钟；8080 单实例不参与。继续？`)) return;
+    if (poolMode && !confirm(T("重启全部常驻实例（{n} 个）？\n\n会逐个停掉再启动，可能要一两分钟；8080 单实例不参与。继续？", { n }))) return;
     try {
       const r = await api("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (r && r.message) toast(r.message);
-      state.data.job = { running: true, kind: (r.job && r.job.kind) || "restart", elapsed: 0, output: ["正在重启…"] };
+      state.data.job = { running: true, kind: (r.job && r.job.kind) || "restart", elapsed: 0, output: [T("正在重启…")] };
       renderStatus();
       watchJob();
     } catch (e) { toast(e.message, true); }
@@ -99,12 +106,12 @@
     const n = (pool.models || []).length;
     const poolMode = !!pool.enabled && n > 0;
     const tip = poolMode
-      ? `停止全部常驻实例（最多 ${n} 个）？\n\n常驻集合保留，之后可以再启动；保活任务（每 3 分钟）会把它们重新拉起。`
-      : "停止 llama-server？\n保活任务（每 3 分钟）会把它重新拉起。";
+      ? T("停止全部常驻实例（最多 {n} 个）？\n\n常驻集合保留，之后可以再启动；保活任务（每 3 分钟）会把它们重新拉起。", { n })
+      : T("停止 llama-server？\n保活任务（每 3 分钟）会把它重新拉起。");
     if (!confirm(tip)) return;
     try {
       const r = await api("/api/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      toast(r.message || (r.ok ? "已停止" : "停止失败：" + (r.output || "")), !r.ok);
+      toast(r.message || (r.ok ? T("已停止") : T("停止失败：{out}", { out: (r.output || "") })), !r.ok);
       setTimeout(refresh, 600);
     } catch (e) { toast(e.message, true); }
   }
@@ -115,9 +122,9 @@
     testBusy = true;
     const btn = $("#btnTest");
     btn.disabled = true;
-    btn.textContent = "生成中…";
+    btn.textContent = T("生成中…");
     $("#testText").classList.remove("empty");
-    $("#testText").textContent = "等待模型响应…";
+    $("#testText").textContent = T("等待模型响应…");
     try {
       const r = await api("/api/test", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -126,15 +133,15 @@
       $("#mTps").textContent = r.tps || "—";
       $("#mTokens").textContent = r.completion_tokens ?? "—";
       $("#mMs").textContent = r.elapsed_ms;
-      $("#testText").textContent = (r.text || "").trim() || "（空响应）";
-      toast(`生成完成：${r.tps} tok/s`);
+      $("#testText").textContent = (r.text || "").trim() || T("（空响应）");
+      toast(T("生成完成：{tps} tok/s", { tps: r.tps }));
     } catch (e) {
-      $("#testText").textContent = "失败：" + e.message;
+      $("#testText").textContent = T("失败：{msg}", { msg: e.message });
       toast(e.message, true);
     } finally {
       testBusy = false;
       btn.disabled = false;
-      btn.textContent = "运行";
+      btn.textContent = T("运行");
     }
   }
 
@@ -145,7 +152,7 @@
       const r = await api(`/api/logs?file=${encodeURIComponent(file)}&lines=240`);
       const pre = $("#logPre");
       if (!r.lines || !r.lines.length) {
-        pre.textContent = r.exists ? "（日志为空）" : "（文件不存在）";
+        pre.textContent = r.exists ? T("（日志为空）") : T("（文件不存在）");
         pre.classList.add("empty");
         return;
       }
@@ -197,14 +204,14 @@
     return j;
   }
   async function poolInstance(role, action) {
-    toast((action === "start" ? "正在加载 " : "正在停止 ") + role + "…");
+    toast((action === "start" ? T("正在加载 {role}…", { role }) : T("正在停止 {role}…", { role })));
     const r = await fetch("/api/pool/instance", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ role, action }),
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
-    if (!j.ok) throw new Error((j.output || "启动失败").split("\n").slice(-3).join(" "));
+    if (!j.ok) throw new Error((j.output || T("启动失败")).split("\n").slice(-3).join(" "));
     return j;
   }
 
@@ -222,16 +229,16 @@
       const shortV = haveV > 0 && needV > haveV;
       const shortR = haveR > 0 && needR > haveR;
       if (shortV || shortR) {
-        const lines = ["开启「多模型常驻」可能跑不动", ""];
+        const lines = [T("开启「多模型常驻」可能跑不动"), ""];
         if (shortV) {
-          lines.push("· 显存：需要约 " + needV.toFixed(1) + " GB，可用约 " + haveV.toFixed(1) + " GB");
+          lines.push(T("· 显存：需要约 {need} GB，可用约 {have} GB", { need: needV.toFixed(1), have: haveV.toFixed(1) }));
         }
         if (shortR) {
-          lines.push("· 内存：需要约 " + needR.toFixed(1) + " GB，本机共 " + haveR.toFixed(1) + " GB");
+          lines.push(T("· 内存：需要约 {need} GB，本机共 {have} GB", { need: needR.toFixed(1), have: haveR.toFixed(1) }));
         }
         lines.push("");
-        lines.push("不够时后加载的模型会直接失败（不影响已经跑起来的），");
-        lines.push("也可能把系统拖慢。建议先取消用不到的勾选，或调低上下文 / GPU 层数。");
+        lines.push(T("不够时后加载的模型会直接失败（不影响已经跑起来的），"));
+        lines.push(T("也可能把系统拖慢。建议先取消用不到的勾选，或调低上下文 / GPU 层数。"));
         const go = await confirm(lines.join("\n"));
         if (!go) { e.target.checked = false; return; }
       }
@@ -241,20 +248,20 @@
           const j = await poolSetConfig({ enabled: true, models: first ? [first] : [] });
           if (j && j.message) toast(j.message);
         }
-        catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
+        catch (err) { toast(T("开启失败：{msg}", { msg: err.message }), true); e.target.checked = false; return; }
       } else {
         try {
           const j = await poolSetConfig({ enabled: true });
           if (j && j.message) toast(j.message);
         }
-        catch (err) { toast("开启失败：" + err.message, true); e.target.checked = false; return; }
+        catch (err) { toast(T("开启失败：{msg}", { msg: err.message }), true); e.target.checked = false; return; }
       }
     } else {
       try {
         const j = await poolSetConfig({ enabled: false });
         if (j && j.message) toast(j.message);
       }
-      catch (err) { toast("关闭失败：" + err.message, true); e.target.checked = true; return; }
+      catch (err) { toast(T("关闭失败：{msg}", { msg: err.message }), true); e.target.checked = true; return; }
     }
     refresh();
   });
@@ -281,7 +288,7 @@
     const copy = ev.target.closest(".m-copy");
     if (copy) {
       ev.stopPropagation();
-      navigator.clipboard?.writeText(copy.dataset.copy).then(() => toast("已复制模型 ID：" + copy.dataset.copy));
+      navigator.clipboard?.writeText(copy.dataset.copy).then(() => toast(T("已复制模型 ID：{id}", { id: copy.dataset.copy })));
       return;
     }
     const card = ev.target.closest(".model");
@@ -307,8 +314,8 @@
   document.querySelectorAll("[data-ctx]").forEach((b) => b.addEventListener("click", () => {
     $("#ctx").value = b.dataset.ctx;
   }));
-  $("#fa").addEventListener("change", () => { $("#faLbl").textContent = $("#fa").checked ? "开启" : "关闭"; });
-  $("#vision").addEventListener("change", () => { $("#visionLbl").textContent = $("#vision").checked ? "开启" : "关闭"; });
+  $("#fa").addEventListener("change", () => { $("#faLbl").textContent = $("#fa").checked ? T("开启") : T("关闭"); });
+  $("#vision").addEventListener("change", () => { $("#visionLbl").textContent = $("#vision").checked ? T("开启") : T("关闭"); });
 
   $("#btnApply").addEventListener("click", doApply);
   // 「对话」：外壳里切回聊天面板；普通浏览器里开新标签（不动当前页）
@@ -343,8 +350,8 @@
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled }),
       });
-      if (!r.ok) throw new Error(r.output || "切换失败");
-      toast(enabled ? "保活已开启：服务挂掉会自动拉起" : "保活已关闭：服务停止后不再自动拉起");
+      if (!r.ok) throw new Error(r.output || T("切换失败"));
+      toast(enabled ? T("保活已开启：服务挂掉会自动拉起") : T("保活已关闭：服务停止后不再自动拉起"));
       if (state.data) { state.data.keepalive = r.state; }
     } catch (err) {
       ev.target.checked = !enabled;
@@ -356,7 +363,7 @@
   });
 
   $("#btnQuit").addEventListener("click", async () => {
-    if (!confirm("关闭面板后端？llama-server 不受影响。")) return;
+    if (!confirm(T("关闭面板后端？llama-server 不受影响。"))) return;
     try { await api("/api/quit", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) {}
-    document.body.innerHTML = '<div style="display:grid;place-items:center;height:70vh;color:#8b99ad;font-family:sans-serif">面板已关闭，可关闭此标签页。</div>';
+    document.body.innerHTML = '<div style="display:grid;place-items:center;height:70vh;color:#8b99ad;font-family:sans-serif">' + esc(T("面板已关闭，可关闭此标签页。")) + "</div>";
   });

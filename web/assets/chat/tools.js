@@ -109,6 +109,11 @@
     write: "再加写文件、改文件、删除（限工作区）",
     full: "再加执行命令，可访问工作区外",
   };
+  function permText(p) {
+    if (p === "off") return I18N.t("权限关闭");
+    return I18N.t(PERM_LABEL[p] || "关闭");
+  }
+  function permDesc(p) { return I18N.t(PERM_DESC[p] || ""); }
 
   function convPerm() {
     const c = conv();
@@ -154,17 +159,17 @@
     if (!state || !ws()) return;   // 会话还没加载完时别让这里把整页渲染打断
     const perm = effectivePerm();
     const raw = convPerm();
-    btn.textContent = "🔒 " + (PERM_LABEL[perm] || "关闭");
+    btn.textContent = "🔒 " + permText(perm);
     btn.classList.toggle("on", perm !== "off");
     btn.classList.toggle("warn", perm === "full");
     const auto = (conv().autoApprove || []);
     const pol = trustPolicy();
     const clamp = PERM_RANK[raw] > PERM_RANK[perm]
-      ? "（这张卡上限 " + (PERM_LABEL[cardCeiling()] || "关闭") + "，已按上限收着）" : "";
-    btn.title = "本会话的工具权限：" + (PERM_LABEL[perm] || "关闭") + clamp +
-      " · 信任等级：" + (TRUST_LABEL[pol.level] || pol.level) + "（" + (ASK_LABEL[pol.ask] || pol.ask) +
-      "，最多 " + pol.steps + " 步）" +
-      (auto.length ? " · 自动批准：" + auto.join(" / ") : "") + "（点击修改）";
+      ? I18N.t("（这张卡上限 {perm}，已按上限收着）", { perm: permText(cardCeiling()) }) : "";
+    btn.title = I18N.t("本会话的工具权限：{perm}", { perm: permText(perm) }) + clamp +
+      I18N.t(" · 信任等级：{trust}（{ask}，最多 {steps} 步）",
+             { trust: TRUST_LABEL[pol.level] || pol.level, ask: ASK_LABEL[pol.ask] || pol.ask, steps: pol.steps }) +
+      (auto.length ? I18N.t(" · 自动批准：{list}", { list: auto.join(" / ") }) : "") + I18N.t("（点击修改）");
   }
 
   function closePermMenu() { const m = $("permMenu"); if (m) m.style.display = "none"; }
@@ -179,19 +184,19 @@
       if (PERM_RANK[id] > ceilingRank) return;
       const it = document.createElement("div");
       it.className = "it" + (convPerm() === id ? " sel" : "");
-      it.innerHTML = "<div>" + PERM_LABEL[id] + "</div><small></small>";
-      it.querySelector("small").textContent = PERM_DESC[id];
+      it.innerHTML = "<div>" + permText(id) + "</div><small></small>";
+      it.querySelector("small").textContent = permDesc(id);
       it.addEventListener("click", async () => {
         closePermMenu();
         if (id === "full") {
           const ok = await dialog({
-            title: "开启「完全访问」？",
+            title: I18N.t("开启「完全访问」？"),
             body: '<div style="font-size:12.5px;line-height:1.8">' +
-                  "这个会话里的模型将可以：<br>" +
-                  "· 执行任意 PowerShell 命令<br>" +
-                  "· 读写工作区之外的文件<br><br>" +
-                  '<span style="color:var(--amber)">只在你自己盯着的时候用，跑完建议调回「只读」。</span></div>',
-            ok: "我明白，开启", cancel: "取消", danger: true,
+                  I18N.t("这个会话里的模型将可以：") + "<br>" +
+                  I18N.t("· 执行任意 PowerShell 命令") + "<br>" +
+                  I18N.t("· 读写工作区之外的文件") + "<br><br>" +
+                  '<span style="color:var(--amber)">' + I18N.t("只在你自己盯着的时候用，跑完建议调回「只读」。") + '</span></div>',
+            ok: I18N.t("我明白，开启"), cancel: I18N.t("取消"), danger: true,
           });
           if (!ok) return;
         }
@@ -199,7 +204,7 @@
         conv().autoApprove = [];
         save();
         updatePermChip();
-        toast("本会话权限：" + PERM_LABEL[id]);
+        toast(I18N.t("本会话权限：{perm}", { perm: permText(id) }));
       });
       menu.appendChild(it);
     });
@@ -210,13 +215,13 @@
       menu.appendChild(sep);
       const clr = document.createElement("div");
       clr.className = "it";
-      clr.innerHTML = "<div>清除自动批准</div><small></small>";
-      clr.querySelector("small").textContent = "当前：" + auto.join(" / ");
+      clr.innerHTML = "<div>" + I18N.t("清除自动批准") + "</div><small></small>";
+      clr.querySelector("small").textContent = I18N.t("当前：{list}", { list: auto.join(" / ") });
       clr.addEventListener("click", () => {
         conv().autoApprove = [];
         save();
         closePermMenu();
-        toast("已清除本会话的自动批准");
+        toast(I18N.t("已清除本会话的自动批准"));
       });
       menu.appendChild(clr);
     }
@@ -256,27 +261,28 @@
     const pol = trustPolicy();
     const kind = toolKind(name);
     const risk = riskOf(name, args);
-    const kindText = KIND_LABEL[kind] || "工具";
+    const kindText = I18N.t(KIND_LABEL[kind] || "工具");
+    const riskText = I18N.t(RISK_LABEL[risk] || risk);
     const outside = risk === "high" && kind === "write";
     const detail = outside
-      ? "模型想用 <b>" + esc(name) + "</b> 动<b>工作区之外</b>的内容"
-      : "模型想执行一次" + RISK_LABEL[risk] + "的 <b>" + esc(name) + "</b>（" + kindText + "）";
+      ? I18N.t("模型想用 <b>{name}</b> 动<b>工作区之外</b>的内容", { name: esc(name) })
+      : I18N.t("模型想执行一次{risk}的 <b>{name}</b>（{kind}）", { risk: riskText, name: esc(name), kind: kindText });
     return new Promise((resolve) => {
       dialog({
-        title: RISK_LABEL[risk] + "操作：" + kindText + "（" + name + "）",
+        title: I18N.t("{risk}操作：{kind}（{name}）", { risk: riskText, kind: kindText, name: name }),
         body: '<div style="font-size:12.5px;line-height:1.7">' + detail + "</div>" +
               '<pre style="white-space:pre-wrap;word-break:break-all;background:#0b1018;border:1px solid var(--line2);' +
               'border-radius:8px;padding:10px;font-size:12px;max-height:200px;overflow:auto">' +
               esc(shortJson(args, 1200)) + "</pre>" +
               (pol.ask === "always"
                 ? '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--dim);cursor:pointer">' +
-                  '<input type="checkbox" id="apRemember" style="width:auto;margin:0"> 本会话内「' + kindText + '」不再询问</label>'
-                : '<div class="hintx" style="margin-top:10px">本等级固定：本会话内「' + kindText +
-                  '」只问一次，之后同类自动放行（🔒 菜单可清除已记住的批准）</div>') +
-              '<div class="hintx">信任等级：' + (TRUST_LABEL[pol.level] || pol.level) +
-              " · " + (ASK_LABEL[pol.ask] || pol.ask) + " · 最多 " + pol.steps +
-              " 步<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步</div>",
-        ok: "允许", cancel: "拒绝", danger: risk === "high",
+                  '<input type="checkbox" id="apRemember" style="width:auto;margin:0"> ' +
+                  I18N.t("本会话内「{kind}」不再询问", { kind: kindText }) + '</label>'
+                : '<div class="hintx" style="margin-top:10px">' +
+                  I18N.t("本等级固定：本会话内「{kind}」只问一次，之后同类自动放行（🔒 菜单可清除已记住的批准）", { kind: kindText }) + '</div>') +
+              '<div class="hintx">' + I18N.t("信任等级：{trust} · {ask} · 最多 {steps} 步<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步",
+                { trust: I18N.t(TRUST_LABEL[pol.level] || pol.level), ask: I18N.t(ASK_LABEL[pol.ask] || pol.ask), steps: pol.steps }) + '</div>',
+        ok: I18N.t("允许"), cancel: I18N.t("拒绝"), danger: risk === "high",
         onOpen(box, close) {
           const yes = box.querySelector("[data-yes]");
           yes.onclick = () => {
@@ -583,12 +589,12 @@
       const prev = conv().model || lastAssistantModel(conv()) || "";
       if (prev && modelId && prev !== modelId) {
         const go = await dialog({
-          title: "这个会话换了模型",
+          title: I18N.t("这个会话换了模型"),
           body: '<div class="dlg-tip">本会话之前使用的是 <b>' + esc(nameFor(prev)) +
                 "</b>，当前是 <b>" + esc(nameFor(modelId)) + "</b>。</div>" +
                 '<div class="hintx">换模型继续，上下文风格和能力会出现跳跃。' +
                 "建议先在控制台把模型换回「" + esc(nameFor(prev)) + "」，或新建一个会话再继续。</div>",
-          ok: "我已知晓，继续",
+          ok: I18N.t("我已知晓，继续"),
           cancel: "取消",
           danger: false,
         });
