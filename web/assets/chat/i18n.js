@@ -210,6 +210,8 @@ I18N.register({
     "This trust level asks once for “{kind}” per chat, then allows similar actions (clear remembered approvals from the 🔒 menu).",
   "信任等级：{trust} · {ask} · 最多 {steps} 步<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步":
     "Trust: {trust} · {ask} · up to {steps} steps<br>Not permission — permission decides what can run; trust decides whether to ask and how many steps.",
+  "执行命令每次都会确认一次，并写入审计日志 panel/data/shell-audit.log":
+    "Command execution is always confirmed once and written to the audit log at panel/data/shell-audit.log",
   "允许": "Allow",
   "拒绝": "Deny",
   "搜索": "Search",
