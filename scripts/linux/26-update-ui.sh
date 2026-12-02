@@ -52,7 +52,7 @@ for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tool
            web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render.js \
            web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools-policy.js web/assets/chat/tools.js \
            web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/workspaces.js \
-           web/assets/chat/skins.js \
+           web/assets/chat/skins.js web/skins/skins.json web/skins/icons/default.png \
            panel/assets/ui.css \
            panel/assets/ui/i18n.js \
            panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
@@ -81,7 +81,7 @@ for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tool
            web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render.js \
            web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools-policy.js web/assets/chat/tools.js \
            web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/workspaces.js \
-           web/assets/chat/skins.js \
+           web/assets/chat/skins.js web/skins/skins.json web/skins/icons/default.png \
            panel/assets/ui.css \
            panel/assets/ui/i18n.js \
            panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
