@@ -173,7 +173,9 @@
       "--hover": fade(shade(base, light ? -5 : 9), 0.92),
       "--sunken": shade(base, light ? -9 : -12),
       "--accent-fg": relLum(accent) > 0.35 ? "#0f1115" : "#ffffff",
-      "--accent-text": shade(base, light ? -30 : 35),
+      // 用在 accent-soft 淡底上的文字：必须从**强调色**推，
+      // 之前从主题底色推，白底会得到浅灰，选中行文字几乎看不见。
+      "--accent-text": light ? shade(accent, -42) : shade(accent, 55),
       "--danger-bg": light ? "#fdecec" : "#3a1414",
       "--danger-line": light ? "#e8b4b4" : "#6b2a2a",
       "--danger-fg": light ? "#a01f1f" : "#ffb3b3",
