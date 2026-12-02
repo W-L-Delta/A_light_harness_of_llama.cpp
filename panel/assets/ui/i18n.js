@@ -174,7 +174,8 @@
     "已设置自定义背景": "Custom background set",
     "主题色": "Theme colour",
     "用默认主题色": "Use the default theme colour",
-    "未设置时用设置里的默认主题色": "Falls back to the default theme colour in settings",
+    "整套配色按它推导；未设置时用设置里的默认主题色":
+      "The whole palette is derived from it; falls back to the default theme colour in settings",
     "未设置（用默认主题色）": "Not set (using the default theme colour)",
     "自定义主题色": "Custom theme colour",
     "清除失败：{msg}": "Clear failed: {msg}",
