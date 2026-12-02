@@ -174,6 +174,13 @@
     "自定义强调色": "Custom accent colour",
     "跟随主题色": "Follows the theme colour",
     "跟随设置里的默认主题色": "Follows the default theme colour in settings",
+    "关闭面板": "Close panel",
+    "是否同时停止模型服务？停掉的话保活任务会关闭，下次打开面板时自动恢复。":
+      "Also stop the model service? The keep-alive task will be disabled and restored next time the panel starts.",
+    "只关面板（模型继续运行）": "Close panel only (model keeps running)",
+    "停模型并关闭": "Stop model and close",
+    "面板已关闭，模型服务也已停止。可以关闭此标签页了。": "Panel closed and model service stopped. You can close this tab.",
+    "面板已关闭（模型仍在后台运行）。可以关闭此标签页了。": "Panel closed (the model keeps running in the background). You can close this tab.",
     "未设置（默认黑）": "Not set (black by default)",
     "模型外观": "Model appearance",
     "只影响这一个模型卡在对话页的显示": "Affects only how this model card appears in the chat page",
