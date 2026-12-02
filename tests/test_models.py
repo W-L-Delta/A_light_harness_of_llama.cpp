@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel"))
+import modelcards  # noqa: E402
 import models  # noqa: E402
+import modelsidecar  # noqa: E402
 from models import (all_roles, base_family_of, family_of, mmproj_matches,
                     model_base_name, strip_quant)  # noqa: E402
 
@@ -66,21 +68,24 @@ class ScanMmprojOwnershipTest(unittest.TestCase):
         self.custom_mm = self.models_dir / "My-Model-mmproj-F16.gguf"
         for path in (self.base, self.base_mm, self.custom, self.custom_mm):
             path.write_bytes(b"GGUF")
-        self._saved = {name: getattr(models, name) for name in
-                       ("ROOT", "PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE")}
-        models.ROOT = self.dir
+        # 拆分后 ROOT 在 modelcards、sidecar 文件常量在 modelsidecar
+        self._saved = {name: getattr(modelsidecar, name) for name in
+                       ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE")}
+        self._saved_root = modelcards.ROOT
+        modelcards.ROOT = self.dir
         for name in ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE"):
-            setattr(models, name, self.dir / f"{name.lower()}.json")
+            setattr(modelsidecar, name, self.dir / f"{name.lower()}.json")
         self.addCleanup(self._restore)
 
     def _restore(self):
+        modelcards.ROOT = self._saved_root
         for name, value in self._saved.items():
-            setattr(models, name, value)
+            setattr(modelsidecar, name, value)
 
     def _scan_file(self, scan, path):
         target = str(path.resolve()).lower()
         for item in scan["files"]:
-            if str((models.ROOT / item["rel"]).resolve()).lower() == target:
+            if str((modelcards.ROOT / item["rel"]).resolve()).lower() == target:
                 return item
         self.fail(f"{path} 不在扫描结果里")
 
