@@ -363,8 +363,52 @@
     }
   });
 
+  // 关闭面板：三选一（停模型并关闭 / 只关面板 / 取消）。
+  // 之前是一句 confirm + 提示「llama-server 不受影响」，和 Windows 外壳的关窗询问不一致。
+  function askExitMode() {
+    return new Promise((resolve) => {
+      const mask = document.createElement("div");
+      mask.style.cssText = "position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.45);"
+        + "display:grid;place-items:center;padding:24px";
+      const box = document.createElement("div");
+      box.style.cssText = "max-width:470px;background:var(--panel);border:1px solid var(--line);"
+        + "border-radius:14px;padding:18px 20px;box-shadow:0 18px 50px rgba(0,0,0,.35);"
+        + "color:var(--text);font-size:13px;line-height:1.65";
+      const btn = (act, label, cls) => '<button data-act="' + act + '"'
+        + (cls ? ' class="' + cls + '"' : "") + ">" + esc(label) + "</button>";
+      box.innerHTML = '<div style="font-weight:600;margin-bottom:8px">' + esc(T("关闭面板"))
+        + "</div>"
+        + '<div style="color:var(--muted);margin-bottom:14px">'
+        + esc(T("是否同时停止模型服务？停掉的话保活任务会关闭，下次打开面板时自动恢复。"))
+        + "</div>"
+        + '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'
+        + btn("cancel", T("取消"), "ghost")
+        + btn("keep", T("只关面板（模型继续运行）"))
+        + btn("stop", T("停模型并关闭"), "primary")
+        + "</div>";
+      const done = (mode) => { mask.remove(); resolve(mode); };
+      box.addEventListener("click", (ev) => {
+        const el = ev.target.closest("[data-act]");
+        if (el) done(el.getAttribute("data-act"));
+      });
+      mask.addEventListener("click", (ev) => { if (ev.target === mask) done("cancel"); });
+      mask.appendChild(box);
+      document.body.appendChild(mask);
+    });
+  }
+
   $("#btnQuit").addEventListener("click", async () => {
-    if (!confirm(T("关闭面板后端？llama-server 不受影响。"))) return;
-    try { await api("/api/quit", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) {}
-    document.body.innerHTML = '<div style="display:grid;place-items:center;height:70vh;color:#8b99ad;font-family:sans-serif">' + esc(T("面板已关闭，可关闭此标签页。")) + "</div>";
+    const mode = await askExitMode();
+    if (!mode || mode === "cancel") return;
+    try {
+      const url = mode === "stop" ? "/api/exit" : "/api/quit";
+      const body = mode === "stop" ? JSON.stringify({ restore_keepalive: true }) : "{}";
+      await api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    } catch (e) { /* 面板可能已经在退出 */ }
+    const msg = mode === "stop"
+      ? T("面板已关闭，模型服务也已停止。可以关闭此标签页了。")
+      : T("面板已关闭（模型仍在后台运行）。可以关闭此标签页了。");
+    document.body.innerHTML = '<div style="display:grid;place-items:center;height:70vh;'
+      + 'color:var(--muted);font-family:sans-serif;text-align:center;padding:0 20px">'
+      + esc(msg) + "</div>";
   });
