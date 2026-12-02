@@ -1,0 +1,222 @@
+"""模型卡类接口：扫描、删除、新建、分配、命名/提示词、外观（头像/主题色/背景）。"""
+from __future__ import annotations
+
+def post_3_models_scan(h, path, payload, A):
+    return h._json(A.scan_models(A.parse_conf()))
+
+
+def post_4_models_remove(h, path, payload, A):
+    key = str(payload.get("key") or "").strip().lower()
+    values = A.parse_conf()
+    roles = A.all_roles(values)
+    if key not in roles:
+        return h._error(f"没有这个槽位：{key}", 400)
+    if roles[key].get("builtin"):
+        return h._error("内置槽位不能删除（可以把模型文件换掉）", 400)
+    if key in A.RESERVED_SECTIONS:
+        return h._error("保留段名不能删除", 400)
+    # 先算 [pool] 里对这个槽位的引用，删卡时一起清掉，避免留下指向不存在模型的脏项
+    pool = A.pool_cfg(values)
+    pool_updates = {}
+    if key in pool["models"]:
+        remaining = [r for r in pool["models"] if r != key]
+        pool_updates["models"] = ",".join(remaining)
+    if key in pool["ports"]:
+        ports = {r: p for r, p in pool["ports"].items() if r != key}
+        pool_updates["ports"] = A.pool_ports_text(ports)
+    try:
+        A.conf_delete({"model": [key], "server": ["alias_" + key]}, [key])
+    except Exception as exc:  # noqa: BLE001
+        return h._error(f"删除失败：{exc}", 500)
+    if pool_updates:
+        try:
+            A.update_conf({"pool": pool_updates})
+        except ValueError as exc:
+            A.log(f"model card removed but pool cleanup failed: {exc}")
+    # 名字/提示词/视觉开关/头像四类 sidecar 一起清；内置卡已在上面拦住
+    try:
+        cleaned = A.drop_role_data(key)
+    except Exception as exc:  # noqa: BLE001
+        A.log(f"model card removed but sidecar cleanup failed: {exc}")
+        cleaned = {}
+    if A.cfg_get(A.parse_conf(), "models", "active", "base").lower() == key:
+        A.conf_set_active("base")
+    A.log(f"model card removed: {key}")
+    return h._json({"ok": True, "removed": key, "cleaned": cleaned,
+                       "roles": list(A.all_roles(A.parse_conf()).keys())})
+
+
+def post_7_models_new(h, path, payload, A):
+    key = str(payload.get("key") or "").strip().lower()
+    rel = str(payload.get("file") or "").strip()
+    label = str(payload.get("label") or "").strip()[:40]
+    ctx = A.as_int(payload.get("ctx"), 32768)
+    ngl = A.as_int(payload.get("ngl"), 99)
+    if not A.ROLE_KEY_RE.match(key):
+        suggestion = A.re.sub(r"[^a-z0-9_]+", "_", key.lower()).strip("_")[:32] or "my_model"
+        return h._error(
+            f"槽位名不合法：\"{key}\"。只能用 a-z、0-9、下划线，2-32 字符"
+            f"（不要大写、空格、点、横线）。建议改用：{suggestion}", 400)
+    values = A.parse_conf()
+    if key in A.RESERVED_SECTIONS:
+        return h._error(f"「{key}」是保留段名，不能当槽位名", 400)
+    if key in A.all_roles(values):
+        return h._error(f"槽位已存在：{key}", 400)
+    mm_rel_in = str(payload.get("mmproj") or "").strip()
+    if not rel:
+        return h._error("请选择模型文件", 400)
+    target = A.resolve_path(rel)
+    if not target.is_file() or target.suffix.lower() != ".gguf":
+        return h._error("模型文件不存在或不是 .gguf：" + rel, 400)
+    low = target.name.lower()
+    if "mmproj" in low or "projector" in low:
+        return h._error("这是视觉投影文件，不能当主模型", 400)
+    norm = str(rel).replace("/", A.os.sep).replace("\\", A.os.sep)
+    # 信任等级：没传就按模型能力自动判定（建卡时前端也会显示这个值）
+    suggestion = A.trust_from_file(rel)
+    trust_level = str(payload.get("trust") or "").strip().lower()
+    if trust_level not in A.TRUST_LEVELS:
+        trust_level = suggestion["level"]
+    updates = {
+        "model": {key: norm},
+        "server": {"alias_" + key: label or key},
+        key: {
+            "ctx_size": str(max(1024, min(ctx, 1048576))),
+            "n_gpu_layers": str(max(0, min(ngl, 256))),
+            "cache_type_k": "q4_0",
+            "cache_type_v": "q4_0",
+            "flash_attn": "on",
+            "trust": trust_level,
+        },
+    }
+    if trust_level == "custom":
+        ask = str(payload.get("trust_ask") or "kind").strip().lower()
+        if ask not in A.TRUST_ASK_MODES:
+            ask = "kind"
+        updates[key]["trust_ask"] = ask
+        updates[key]["trust_steps"] = str(max(1, min(50, A.as_int(payload.get("trust_steps"), 8))))
+    if mm_rel_in:
+        mm_target = A.resolve_path(mm_rel_in)
+        if not mm_target.is_file():
+            return h._error("投影文件不存在：" + mm_rel_in, 400)
+        mm_norm = str(mm_rel_in).replace("/", A.os.sep).replace("\\", A.os.sep)
+        updates[key]["mmproj"] = mm_norm
+        if not A.mmproj_matches(str(rel), mm_rel_in):
+            A.log(f"WARN mmproj mismatch for {key}: {mm_rel_in}")
+    A.backup_conf()
+    try:
+        A.update_conf(updates)
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model card created: {key} <- {norm}")
+    return h._json({"ok": True, "key": key, "trust": trust_level,
+                       "suggestion": suggestion,
+                       "roles": list(A.all_roles(A.parse_conf()).keys())})
+
+
+def post_8_models_assign(h, path, payload, A):
+    role = str(payload.get("role") or "").strip().lower()
+    rel = str(payload.get("rel") or "").strip()
+    mm_rel = str(payload.get("mmproj") or "").strip()
+    if role not in A.all_roles(A.parse_conf()):
+        return h._error(f"未知模型槽位：{role}", 400)
+    if not rel and not mm_rel:
+        return h._error("缺少文件", 400)
+    updates = {}
+    _ri = A.all_roles(A.parse_conf()).get(role) or {}
+    if rel:
+        target = A.resolve_path(rel)
+        if not target.exists() or target.suffix.lower() != ".gguf":
+            return h._error("文件不存在或不是 .gguf：" + rel, 400)
+        if "mmproj" in target.name.lower() or "projector" in target.name.lower():
+            return h._error("这是视觉投影文件，不能当主模型", 400)
+        updates["model"] = {_ri.get("file_key", role):
+                            rel.replace("/", A.os.sep).replace("\\", A.os.sep)}
+    if mm_rel:
+        mm_target = A.resolve_path(mm_rel)
+        if not mm_target.exists():
+            return h._error("投影文件不存在：" + mm_rel, 400)
+        section = "gpu" if role == "base" else role
+        updates[section] = dict(updates.get(section) or {})
+        updates[section]["mmproj"] = mm_rel.replace("/", A.os.sep).replace("\\", A.os.sep)
+    A.backup_conf()
+    try:
+        A.update_conf(updates)
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model assigned: {role} <- {rel}")
+    return h._json({"ok": True, "scan": A.scan_models(A.parse_conf())})
+
+
+def post_12_model_name(h, path, payload, A):
+    role = str(payload.get("role") or "").strip().lower()
+    try:
+        data = A.save_name(role, str(payload.get("name") or ""))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model display name saved for {role}")
+    return h._json({"ok": True, "names": data})
+
+
+def post_13_model_prompt(h, path, payload, A):
+    role = str(payload.get("role") or "").strip().lower()
+    try:
+        data = A.save_prompt(role, str(payload.get("text") or ""))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model prompt saved for {role}")
+    return h._json({"ok": True, "prompts": data})
+
+
+def post_model_avatar(h, path, payload, A):
+    role = str(payload.get("role") or "").strip().lower()
+    try:
+        data = A.save_avatar(role, str(payload.get("avatar") or ""))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model avatar saved for {role}")
+    return h._json({"ok": True, "avatar": data.get(role, "")})
+
+
+def post_model_theme(h, path, payload, A):
+    """设置某个模型卡的主题色（accent 为空 = 用默认主题色）。"""
+    role = str(payload.get("role") or "").strip().lower()
+    # theme（全局主色）与 accent（强调色）是两件事，只更新传了的那个
+    kw = {}
+    if "theme" in payload:
+        kw["theme"] = payload.get("theme")
+    if "accent" in payload:
+        kw["accent"] = payload.get("accent")
+    try:
+        data = A.save_model_theme(role, **kw)
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model theme saved for {role}")
+    return h._json({"ok": True, "look": A.model_public_entry(role)})
+
+
+def post_model_background(h, path, payload, A):
+    """上传 / 清除某个模型卡的聊天背景（data URL，和头像一个路子）。"""
+    role = str(payload.get("role") or "").strip().lower()
+    try:
+        if payload.get("clear"):
+            data = A.clear_model_background(role)
+        else:
+            data = A.save_model_background(role, str(payload.get("background") or ""))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model background updated for {role}")
+    return h._json({"ok": True, "look": A.model_public_entry(role)})
+
+
+ROUTES = {
+    "/api/models/scan": post_3_models_scan,
+    "/api/models/remove": post_4_models_remove,
+    "/api/models/new": post_7_models_new,
+    "/api/models/assign": post_8_models_assign,
+    "/api/model-name": post_12_model_name,
+    "/api/model-avatar": post_model_avatar,
+    "/api/model-theme": post_model_theme,
+    "/api/model-background": post_model_background,
+    "/api/model-prompt": post_13_model_prompt,
+}
