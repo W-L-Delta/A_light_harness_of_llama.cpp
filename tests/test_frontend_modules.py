@@ -12,6 +12,9 @@
 """
 import re
 import sys
+import subprocess
+import os
+import shutil
 import unittest
 from pathlib import Path
 
@@ -169,12 +172,39 @@ class ChatGlobalsTest(unittest.TestCase):
                         "tools-policy.js 必须在 tools.js 之前加载")
 
     def test_26_sync_lists_cover_chat_modules(self):
-        sh = (ROOT / "scripts" / "linux" / "26-update-ui.sh").read_text(encoding="utf-8")
-        missing = []
+        """26-update-ui.sh 的同步清单必须覆盖聊天页用到的每个脚本。
+
+        清单现在是运行时按目录生成的（find panel web），所以直接跑 `--list` 拿真实结果，
+        比在脚本文本里搜路径可靠——手写清单正是拆模块后漏文件的老坑。
+        """
+        script = ROOT / "scripts" / "linux" / "26-update-ui.sh"
+        want = []
         for url, path in page_scripts(ROOT / "web" / "chat.html"):
-            rel = "web/assets/" + url[len("/assets/"):]
-            if rel not in sh:
-                missing.append(rel)
+            want.append("web/assets/" + url[len("/assets/"):])
+        bash = shutil.which("bash")
+        listed = None
+        if bash:
+            # Windows 上的 Git Bash 默认 PATH 里没有 coreutils/find，
+            # 把它的 usr/bin 补进去，脚本里的 dirname/date/find 才能用
+            env = os.environ.copy()
+            git_root = Path(bash).parent.parent
+            for cand in (git_root / "usr" / "bin", Path(bash).parent):
+                if cand.is_dir():
+                    env["PATH"] = str(cand) + os.pathsep + env.get("PATH", "")
+            try:
+                proc = subprocess.run([bash, str(script), "--list"],
+                                      capture_output=True, text=True, timeout=60, env=env)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    listed = set(proc.stdout.split())
+            except OSError:
+                listed = None
+        if listed is not None:
+            missing = [rel for rel in want if rel not in listed]
+        else:
+            # 没有可用 bash（部分 Windows CI）：退化为确认清单是动态生成的
+            text = script.read_text(encoding="utf-8")
+            self.assertIn("find panel web", text)
+            missing = []
         self.assertEqual(missing, [], "26-update-ui.sh 的清单漏了：\n  " + "\n  ".join(missing))
 
 

@@ -34,11 +34,38 @@ ok()   { printf '   OK  %s\n' "$*"; }
 warn() { printf '   !!  %s\n' "$*"; }
 die()  { printf '   XX  %s\n' "$*" >&2; exit 1; }
 
+# ---- 同步清单：按目录生成（供备份/复制共用；--list 可单独打印） ----
+# 要同步的代码文件：按目录生成（以前是手写清单，拆模块后必然漏文件，导致目标机
+# import 失败）。用户数据/备份/缓存不碰；第三方 vendor 由安装器负责。
+list_files() {
+  (
+    cd "$SRC_REPO" || exit 1
+    find panel web -type f \
+      \( -name '*.py' -o -name '*.js' -o -name '*.css' -o -name '*.html' \
+         -o -name '*.json' -o -name '*.png' -o -name '*.svg' -o -name '*.ico' \
+         -o -name '*.woff2' -o -name '*.ini' \) \
+      ! -path 'panel/data/*' ! -path 'panel/backups/*' \
+      ! -path '*/__pycache__/*' ! -path 'web/vendor/*' \
+      -print
+    printf '%s\n' scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt
+  ) | sort -u
+}
+
+# --list：只打印要同步的文件（给测试/自查用），不碰任何文件
+if [ "${1:-}" = "--list" ]; then
+  [ -d "$SRC_REPO/panel" ] || die "找不到 $SRC_REPO/panel"
+  FILES="$(list_files)"
+  [ -n "$FILES" ] || die "源里没找到可同步的文件（$SRC_REPO）"
+  printf '%s\n' "$FILES"
+  exit 0
+fi
 say "0. 检查源目录"
 [ -d "$SRC_REPO/panel" ] || die "找不到 $SRC_REPO/panel
    这条脚本默认从 <仓库上层>/llama-local 读代码（$SHARE/llama-local）。
    如果你把仓库放别处，用 SRC_REPO=/path/to/llama-local 覆盖。"
 ok "源：$SRC_REPO"
+FILES="$(list_files)"
+[ -n "$FILES" ] || die "源里没找到可同步的文件（$SRC_REPO）"
 if [ "$SRC_REPO" = "$DEST" ]; then
   ok "原地安装：仓库目录就是安装目录（$DEST），没有需要同步的第二份副本"
   ok "改了代码直接生效；要重启面板用 scripts/open-panel.sh 或重新打开页面"
@@ -47,29 +74,19 @@ fi
 [ -d "$DEST" ] || die "找不到安装目录 $DEST（先跑过 setup-linux.sh，或用 DEST=... 指定）"
 ok "目标：$DEST"
 
+ok "待同步 $(printf '%s\n' "$FILES" | wc -l | tr -d ' ') 个文件"
+
 say "1. 备份将被覆盖的文件"
 mkdir -p "$BAK" || die "创建备份目录失败：$BAK"
-for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
-           panel/core/__init__.py panel/core/authguard.py panel/core/fetch.py panel/core/gguf.py panel/core/htmltext.py panel/core/modellook.py panel/core/net.py panel/core/panelfs.py panel/core/panelhwinfo.py panel/core/panelpaths.py panel/core/panelproc.py panel/core/panelsess.py panel/core/paths.py panel/core/platform.py panel/core/providers.py panel/core/recommend.py panel/core/search.py panel/core/shellguard.py panel/core/tuning.py panel/core/webconf.py panel/core/workspace.py \
-           panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
-           web/assets/i18n.js web/assets/chat/i18n.js \
-           web/assets/chat.css web/assets/avatars/user.png \
-           web/assets/chat/pure.js web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render-sidebar.js web/assets/chat/render-ctx.js web/assets/chat/render-msg.js web/assets/chat/render.js \
-           web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools-policy.js web/assets/chat/tools-ui.js web/assets/chat/tools.js \
-           web/assets/chat/events-input.js web/assets/chat/events-model.js web/assets/chat/events-settings.js web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/workspaces.js \
-           web/assets/chat/skins.js web/skins/skins.json web/skins/icons/default.png \
-           panel/assets/ui.css \
-           panel/assets/ui/theme.js panel/assets/ui/i18n.js \
-           panel/assets/ui/core.js panel/assets/ui/render.js \
-           panel/assets/ui/render-card.js panel/assets/ui/render-form.js panel/assets/ui/render-look.js panel/assets/ui/render-status.js \
-           panel/assets/ui/actions.js \
-           panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \
-           scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
+while IFS= read -r rel; do
   if [ -f "$DEST/$rel" ]; then
     mkdir -p "$BAK/$(dirname "$rel")"
     cp -a "$DEST/$rel" "$BAK/$rel" || die "备份失败：$DEST/$rel → $BAK/$rel（未继续覆盖）"
   fi
-done
+done <<EOF
+$FILES
+EOF
+
 ok "备份到 $BAK"
 
 say "2. 复制最新文件"
@@ -80,24 +97,11 @@ copy_one() {
   cp -f "$SRC_REPO/$rel" "$DEST/$rel" || die "复制失败：$rel"
   ok "$rel"
 }
-for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tools.py panel/trust.py panel/ui.html web/chat.html shell/llama_chat.py \
-           panel/core/__init__.py panel/core/authguard.py panel/core/fetch.py panel/core/gguf.py panel/core/htmltext.py panel/core/modellook.py panel/core/net.py panel/core/panelfs.py panel/core/panelhwinfo.py panel/core/panelpaths.py panel/core/panelproc.py panel/core/panelsess.py panel/core/paths.py panel/core/platform.py panel/core/providers.py panel/core/recommend.py panel/core/search.py panel/core/shellguard.py panel/core/tuning.py panel/core/webconf.py panel/core/workspace.py \
-           panel/api/__init__.py panel/api/get_routes.py panel/api/post_routes.py \
-           web/assets/i18n.js web/assets/chat/i18n.js \
-           web/assets/chat.css web/assets/avatars/user.png \
-           web/assets/chat/pure.js web/assets/chat/core.js web/assets/chat/state.js web/assets/chat/render-sidebar.js web/assets/chat/render-ctx.js web/assets/chat/render-msg.js web/assets/chat/render.js \
-           web/assets/chat/settings.js web/assets/chat/send.js web/assets/chat/tools-policy.js web/assets/chat/tools-ui.js web/assets/chat/tools.js \
-           web/assets/chat/events-input.js web/assets/chat/events-model.js web/assets/chat/events-settings.js web/assets/chat/events.js web/assets/chat/init.js web/assets/chat/workspaces.js \
-           web/assets/chat/skins.js web/skins/skins.json web/skins/icons/default.png \
-           panel/assets/ui.css \
-           panel/assets/ui/theme.js panel/assets/ui/i18n.js \
-           panel/assets/ui/core.js panel/assets/ui/render.js \
-           panel/assets/ui/render-card.js panel/assets/ui/render-form.js panel/assets/ui/render-look.js panel/assets/ui/render-status.js \
-           panel/assets/ui/actions.js \
-           panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \
-           scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
+while IFS= read -r rel; do
   copy_one "$rel"
-done
+done <<EOF
+$FILES
+EOF
 chmod +x "$DEST/shell/llama_chat.py" "$DEST/scripts/start-llama.sh" 2>/dev/null || true
 
 say "3. 清理已不再引用的旧前端产物"
