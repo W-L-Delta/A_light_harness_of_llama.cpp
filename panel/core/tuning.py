@@ -1,0 +1,516 @@
+"""调参参考与一键推荐（从 app.py 抽出）。
+
+依赖：panelproc（池/端口）、panelhwinfo（显存/内存）、core.recommend（预算与估算）、
+models（模型卡与参数）、panelsess（web_cfg）、panelpaths（BENCH_FILE / log）。
+本模块只做计算与建议，不改进程状态。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+
+from config import (ROOT, parse_conf, cfg_get, backup_conf, update_conf,
+                     resolve_path)
+from core.gguf import gguf_meta
+from core.panelhwinfo import gpu_info, memory_info
+from core.panelpaths import BENCH_FILE, log
+from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
+from core.panelsess import web_cfg
+from core.recommend import (
+    compute_buffer_mb, estimate_tps, gpu_share, kv_cache_mb, need_mb as gpu_need_mb,
+    params_b as estimate_params_b, pick_offload, quality_tier, quant_bpp,
+)
+from models import (ROLES, SAMPLING_KEYS, TOOL_LEVELS, as_int, all_roles, build_models,
+                    card_settings, family_of, image_size, quant_of, scan_models,
+                    mmproj_matches)
+
+def hardware_snapshot(exclude_role: str = "") -> dict:
+    """探测硬件 + 算「这张卡能用多少显存」。
+
+    常驻模式下要把其它实例已经占的显存扣掉，否则推荐会按满显存算、一开就 OOM。
+    """
+    values = parse_conf()
+    gpu = gpu_info(force=True) or {}
+    mem = memory_info(0) or {}
+    total = int(gpu.get("total_mb") or 0)
+    others = 0
+    if pool_cfg(values)["enabled"]:
+        for role, inst in pool_instance_info(values).items():
+            if role == exclude_role or not inst.get("running"):
+                continue
+            others += int(inst.get("vram_measured_mb") or inst.get("vram_mb")
+                          or inst.get("vram_est_mb") or 0)
+    try:
+        free_disk = shutil.disk_usage(str(ROOT)).free / (1024 ** 3)
+    except OSError:
+        free_disk = 0.0
+    return {
+        "gpu_name": gpu.get("name") or "",
+        "vram_total_mb": total,
+        "vram_used_mb": int(gpu.get("used_mb") or 0),
+        "vram_others_mb": others,
+        "vram_free_mb": max(0, total - others - 400),   # 留 400MB 余量给桌面/其它
+        "ram_total_gb": float(mem.get("total_gb") or 0),
+        "ram_used_gb": float(mem.get("used_gb") or 0),
+        "cpu_threads": os.cpu_count() or 0,
+        "disk_free_gb": round(free_disk, 1),
+    }
+
+
+PURPOSE_PROFILES = {
+    "chat": {
+        "max_tokens": 4096,
+        "sampling": {"temp": "0.80", "top_p": "0.95", "top_k": "40", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.05", "repeat_last_n": "64"},
+    },
+    "code": {
+        "max_tokens": 8192,
+        "sampling": {"temp": "0.25", "top_p": "0.90", "top_k": "20", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.03", "repeat_last_n": "64"},
+    },
+    "longtext": {
+        "max_tokens": 8192,
+        "sampling": {"temp": "0.60", "top_p": "0.90", "top_k": "30", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.05", "repeat_last_n": "128"},
+    },
+    "translate": {
+        "max_tokens": 4096,
+        "sampling": {"temp": "0.20", "top_p": "0.90", "top_k": "20", "min_p": "0.0",
+                     "presence_penalty": "0.0", "frequency_penalty": "0.0",
+                     "repeat_penalty": "1.03", "repeat_last_n": "64"},
+    },
+    "rp": {
+        "max_tokens": 4096,
+        "sampling": {"temp": "1.00", "top_p": "0.98", "top_k": "60", "min_p": "0.02",
+                     "presence_penalty": "0.30", "frequency_penalty": "0.10",
+                     "repeat_penalty": "1.08", "repeat_last_n": "128"},
+    },
+}
+PURPOSE_ORDER = ("code", "translate", "longtext", "rp", "chat")
+
+
+def load_bench() -> dict:
+    try:
+        data = json.loads(BENCH_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_bench(role: str, entry: dict) -> None:
+    data = load_bench()
+    data[role] = entry
+    try:
+        BENCH_FILE.parent.mkdir(parents=True, exist_ok=True)
+        BENCH_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _extra_without_nmoe(text: str) -> str:
+    return " ".join(t for t in str(text or "").split()
+                    if not t.startswith("--n-cpu-moe") and not t.startswith("--cpu-moe"))
+
+
+def tuning_reference(role: str = "") -> dict:
+    """按本机硬件 + 当前模型/配置生成“调参参考”，不写配置、不依赖问卷。"""
+    values = parse_conf()
+    roles = all_roles(values)
+    role = str(role or "").strip().lower() or cfg_get(values, "models", "active", "base")
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    info = build_models(values).get(role) or {}
+    meta = gguf_meta(info.get("path") or "")
+    cur = card_settings(values, role)
+    hw = hardware_snapshot(exclude_role=role)
+    layers = int(meta.get("layers") or 0)
+    experts = int(meta.get("experts") or 0)
+    ctx_train = int(meta.get("ctx_train") or 0)
+    ngl = as_int(info.get("ngl"), 0)
+    ctx = as_int(info.get("ctx"), 0)
+    parallel = as_int(cur.get("parallel"), 1)
+    ctk = str(info.get("ctk") or "q8_0")
+    ctv = str(info.get("ctv") or "q8_0")
+    size_mb = (info.get("size") or 0) / (1024 * 1024)
+    share = min(1.0, (ngl / layers) if layers and ngl > 0 else 0.0)
+    try:
+        kv_mb = kv_cache_mb(meta, ctx, ctk, ctv) if ctx > 0 else 0.0
+    except Exception:
+        kv_mb = 0.0
+    buffer_mb = compute_buffer_mb(ctx) if ctx > 0 else 0.0
+    mmproj_mb = 0.0
+    if info.get("vision_ok") and info.get("mmproj") and cur.get("vision"):
+        mp = resolve_path(info["mmproj"])
+        mmproj_mb = image_size(mp) / (1024 * 1024) if mp.exists() else 0.0
+    peak_mb = size_mb * share + kv_mb * share + buffer_mb + mmproj_mb
+    total = int(hw.get("vram_total_mb") or 0)
+    used = int(hw.get("vram_used_mb") or 0)
+    used_pct = (used / total * 100.0) if total > 0 else 0.0
+    extra = str(cur.get("extra_args") or "")
+    has_cpu_moe = bool(re.search(r"(?:^|\s)--(?:n-cpu-moe|cpu-moe)(?:\s|=|$)", extra))
+
+    items = []
+    def item(code, level, values=None):
+        items.append({"code": code, "level": level, "values": values or {}})
+
+    if not info:
+        item("no_model", "warn")
+    elif total <= 0:
+        item("no_gpu", "warn")
+    else:
+        if layers <= 0:
+            item("ngl_unknown", "info", {"ngl": ngl})
+        elif ngl >= layers:
+            item("ngl_all", "ok", {"ngl": ngl, "layers": layers})
+        else:
+            item("ngl_partial", "info", {"ngl": ngl, "layers": layers})
+        if used_pct >= 85:
+            item("vram_high", "warn", {"used": used, "total": total, "pct": round(used_pct)})
+        elif used_pct and used_pct < 70:
+            item("vram_headroom", "ok", {"free": max(0, total - used), "total": total})
+        if ctx_train and ctx > ctx_train:
+            item("ctx_over_train", "warn", {"ctx": ctx, "train": ctx_train})
+        elif ctx >= 32768:
+            item("ctx_large", "info", {"ctx": ctx, "kv": round(kv_mb)})
+        q8 = ctk.startswith("q8") if ctk else False
+        q4 = ctk.startswith("q4") if ctk else False
+        if q8 and ctv.startswith("q8") and (used_pct >= 75 or ctx >= 32768):
+            item("kv_quant", "info", {"kv": round(kv_mb), "ctk": ctk, "ctv": ctv})
+        elif q4 and ctv.startswith("q4"):
+            item("kv_low", "ok", {"ctk": ctk, "ctv": ctv})
+        if not cur.get("flash_attn"):
+            item("flash_off", "info")
+        if experts > 1:
+            if has_cpu_moe:
+                item("moe_active", "ok", {"experts": experts})
+            else:
+                item("moe_hint", "info", {"experts": experts})
+        if parallel > 1:
+            item("parallel", "info", {"parallel": parallel, "ctx": ctx})
+        bench = load_bench().get(role) or {}
+        if bench.get("tps"):
+            item("bench", "info", {"tps": round(float(bench["tps"]), 1), "ctx": bench.get("ctx") or "—"})
+    item("recommend_hint", "info")
+
+    # 只保留最有信息量的前 8 条；warn 优先
+    order = {"warn": 0, "ok": 1, "info": 2}
+    items = sorted(items, key=lambda x: order.get(x["level"], 3))[:8]
+    return {
+        "role": role,
+        "label": info.get("label") or role,
+        "facts": {
+            "gpu": hw.get("gpu_name") or "",
+            "vram_total": total,
+            "vram_used": used,
+            "vram_free": int(hw.get("vram_free_mb") or 0),
+            "ram_total": round(float(hw.get("ram_total_gb") or 0), 1),
+            "cpu_threads": int(hw.get("cpu_threads") or 0),
+            "model": info.get("label") or role,
+            "file": Path(info.get("path") or "").name if info.get("path") else "",
+            "quant": info.get("quant") or "",
+            "size_mb": round(size_mb),
+            "layers": layers,
+            "experts": experts,
+            "ngl": ngl,
+            "ctx": ctx,
+            "ctx_train": ctx_train,
+            "parallel": parallel,
+            "ctk": ctk,
+            "ctv": ctv,
+            "flash_attn": bool(cur.get("flash_attn")),
+            "kv_mb": round(kv_mb),
+            "weights_mb": round(size_mb),
+            "peak_mb": round(peak_mb),
+            "vram_pct": round(used_pct),
+        },
+        "items": items,
+    }
+
+
+def recommend_card(payload: dict) -> dict:
+    """根据硬件 + 问卷，给这张卡一套建议值（只算不写）。"""
+    values = parse_conf()
+    role = str(payload.get("model") or "").strip().lower() or cfg_get(values, "models", "active", "base")
+    roles = all_roles(values)
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    info = build_models(values).get(role) or {}
+    meta = gguf_meta(info.get("path") or "")
+    cur = card_settings(values, role)
+    ans = payload.get("answers") or {}
+
+    purposes = [p for p in (ans.get("purposes") or ["chat"]) if p in PURPOSE_PROFILES] or ["chat"]
+    purpose = next((p for p in PURPOSE_ORDER if p in purposes), "chat")
+    profile = PURPOSE_PROFILES[purpose]
+    quality = max(0, min(100, as_int(ans.get("quality"), 60)))
+    ctx_per = max(2048, min(as_int(ans.get("ctx_per"), 32768), 262144))
+    sessions = max(1, min(as_int(ans.get("sessions"), 1), 8))
+    offload_ok = bool(ans.get("offload"))
+    want_vision = bool(ans.get("vision"))
+    want_web = bool(ans.get("web"))
+    tools_level = str(ans.get("tools_level") or "read").strip().lower()
+    if tools_level not in TOOL_LEVELS:
+        tools_level = "read"
+
+    notes = []
+    ctx_train = int(meta.get("ctx_train") or 0)
+    if ctx_train and ctx_per * sessions > ctx_train:
+        ctx_per = max(2048, ctx_train // sessions)
+        notes.append(f"模型训练上下文只有 {ctx_train}，每会话上下文收到 {ctx_per}")
+    # llama.cpp 的 -c 是总量：每会话 × 并发
+    ctx = ctx_per * sessions
+
+    if quality >= 66:
+        ctk, ctv = "q8_0", "q8_0"
+    elif quality >= 33:
+        ctk, ctv = "q8_0", "q4_0"
+    else:
+        ctk, ctv = "q4_0", "q4_0"
+
+    hw = hardware_snapshot(exclude_role=role)
+    if hw["vram_total_mb"] <= 0:
+        # 探测不到 NVIDIA 显存（没独显 / 驱动没装 / nvidia-smi 不在 PATH）：
+        # 不要瞎给一套更差的参数（以前会一路缩到 ngl=0、ctx=2048），保留当前值并说明
+        keep = {
+            "n_gpu_layers": str(info.get("ngl", "")),
+            "ctx_size": str(info.get("ctx", "")),
+            "parallel": str(cur["parallel"]),
+            "cache_type_k": info.get("ctk") or "q8_0",
+            "cache_type_v": info.get("ctv") or "q8_0",
+            "flash_attn": "on" if cur["flash_attn"] else "off",
+            "max_tokens": str(info.get("max_tokens", "")),
+            "extra_args": cur.get("extra_args") or "",
+            "vision": "true" if cur["vision"] else "false",
+            "web": "true" if cur["web"] else "false",
+            "tools_level": cur["tools_level"],
+        }
+        return {
+            "role": role,
+            "label": info.get("label") or role,
+            "answers": {"purposes": purposes, "quality": quality, "ctx_per": ctx_per,
+                        "sessions": sessions, "offload": offload_ok,
+                        "vision": want_vision, "web": want_web, "tools_level": tools_level},
+            "hardware": hw,
+            "gguf": meta,
+            "current": dict(keep),
+            "proposed": keep,
+            "budget": {"vram_total_mb": 0, "vram_others_mb": 0, "reserve_mb": 400,
+                       "available_mb": 0, "weights_mb": 0, "weights_gpu_mb": 0,
+                       "kv_mb": 0, "kv_gpu_mb": 0, "buffer_mb": 0, "mmproj_mb": 0,
+                       "peak_mb": 0, "gpu_share": 1, "fits": False, "vram_fits": False},
+            "estimate": {"tps": 0, "tps_src": "探测不到显存", "params_b": 0, "quality_tier": "未知"},
+            "reasons": [],
+            "notes": ["探测不到 NVIDIA 显存（nvidia-smi 不可用 / 没有可用的独显驱动），算不出预算。"
+                      "已保留当前参数、不做改动；装好驱动后重试，或手动调 CPU 参数。"],
+            "gpu_missing": True,
+        }
+    avail = hw["vram_free_mb"]
+    weights_mb = (info.get("size") or 0) / (1024 * 1024)
+    layers = int(meta.get("layers") or 0) or 99
+    experts = int(meta.get("experts") or 0)
+
+    mmproj_mb = 0.0
+    vision = False
+    if want_vision:
+        if info.get("vision_ok") and info.get("mmproj"):
+            p = resolve_path(info["mmproj"])
+            mmproj_mb = image_size(p) / (1024 * 1024) if p.exists() else 0
+            vision = True
+            notes.append(f"视觉投影约占 {mmproj_mb:.0f} MiB 显存（{os.path.basename(info['mmproj'])}）")
+        else:
+            notes.append("这张卡没有可用的 mmproj，视觉已关闭：" + (info.get("vision_reason") or "未配置投影"))
+
+    kv_total = kv_cache_mb(meta, ctx, ctk, ctv)
+
+    def need_mb(ngl: int, nmoe: int) -> float:
+        """GPU 侧占用：权重（按上卡比例）+ 对应层 KV + 计算缓冲 + 投影。"""
+        return gpu_need_mb(weights_mb, kv_total, ngl, layers, nmoe=nmoe,
+                           experts=experts, buffer_mb=compute_buffer_mb(ctx),
+                           mmproj_mb=mmproj_mb)
+
+    config: dict = {}
+    while True:
+        config = pick_offload(weights_mb, kv_total, layers, experts, avail,
+                              compute_buffer_mb(ctx), mmproj_mb, offload_ok)
+        if config:
+            break
+        if ctx_per > 2048:
+            ctx_per //= 2
+            ctx = ctx_per * sessions
+            kv_total = kv_cache_mb(meta, ctx, ctk, ctv)
+            notes.append(f"显存放不下，每会话上下文缩到 {ctx_per}")
+            continue
+        config = {"ngl": 0, "nmoe": 0}
+        break
+
+    ngl, nmoe = config["ngl"], config["nmoe"]
+    # GPU 份额：砍 ngl 时按层数比例；MoE 下把专家放 CPU 后只剩注意力/输出层
+    share = gpu_share(ngl, layers, nmoe=nmoe, experts=experts)
+    if nmoe and experts:
+        notes.append(f"专家层放 CPU（--n-cpu-moe {nmoe}/{layers}）：显存换速度，注意力层仍全在 GPU")
+    if ngl < layers and not nmoe:
+        notes.append(f"显存只够 {ngl}/{layers} 层上 GPU，其余走 CPU")
+    if not offload_ok and ngl < layers:
+        notes.append("按「必须全上显存」放不下：最多只能 %d/%d 层。建议允许溢出到内存，或换更小的量化"
+                     % (ngl, layers))
+
+    if want_web and not web_cfg(values)["enabled"]:
+        notes.append("全局联网默认是关的；这张卡会单独打开（全局只是默认值，卡上写了就按卡走）")
+
+    extra = _extra_without_nmoe(cur.get("extra_args") or "")
+    if nmoe:
+        extra = (extra + f" --n-cpu-moe {nmoe}").strip()
+
+    # 速度：优先用这张卡实测过的 tok/s（同量化、同 ctx 档）
+    bench = load_bench().get(role) or {}
+    tps_src = ""
+    tps = 0.0
+    if bench.get("tps") and abs(int(bench.get("ctx") or 0) - ctx) <= max(4096, ctx // 4):
+        tps, tps_src = float(bench["tps"]), "实测（近似配置）"
+    else:
+        tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe)
+
+    # 质量档：参数量 × 量化（经验值）
+    pb = estimate_params_b(weights_mb, info.get("quant"))
+    tier = quality_tier(pb)
+
+    peak = need_mb(ngl, nmoe)
+    vram_fits = bool(avail <= 0 or peak <= avail)
+    # 「必须全上显存」时，光 vram 装得下不算数，得真的每层都在 GPU 上
+    fits = bool(vram_fits and (offload_ok or ngl >= layers))
+
+    proposed = {
+        "n_gpu_layers": str(ngl),
+        "ctx_size": str(ctx),
+        "parallel": str(sessions),
+        "cache_type_k": ctk,
+        "cache_type_v": ctv,
+        "flash_attn": "on",
+        "max_tokens": str(profile["max_tokens"]),
+        "extra_args": extra,
+        "vision": "true" if vision else "false",
+        "web": "true" if want_web else "false",
+        "tools_level": tools_level,
+    }
+    proposed.update(profile["sampling"])
+
+    reasons = [
+        f"用途：{'/'.join(purposes)} → 采样偏向「{purpose}」，max_tokens {profile['max_tokens']}",
+        f"每会话 {ctx_per} × 并发 {sessions} = 总上下文 {ctx}（llama.cpp 的 -c 是总量）",
+        f"质量 {quality}% → KV 量化 {ctk}/{ctv}",
+    ]
+    if hw["vram_others_mb"]:
+        reasons.append(f"已扣除其它常驻实例占用的 {hw['vram_others_mb']} MiB")
+
+    return {
+        "role": role,
+        "label": info.get("label") or role,
+        "answers": {"purposes": purposes, "quality": quality, "ctx_per": ctx_per,
+                    "sessions": sessions, "offload": offload_ok,
+                    "vision": vision, "web": want_web, "tools_level": tools_level},
+        "hardware": hw,
+        "gguf": meta,
+        "current": {
+            "n_gpu_layers": str(info.get("ngl")),
+            "ctx_size": str(info.get("ctx")),
+            "parallel": str(cur["parallel"]),
+            "cache_type_k": info.get("ctk"),
+            "cache_type_v": info.get("ctv"),
+            "flash_attn": "on" if cur["flash_attn"] else "off",
+            "max_tokens": str(info.get("max_tokens")),
+            "extra_args": cur.get("extra_args") or "",
+            "vision": "true" if cur["vision"] else "false",
+            "web": "true" if cur["web"] else "false",
+            "tools_level": cur["tools_level"],
+            **{k: (info.get("sampling") or {}).get(k, "") for k in SAMPLING_KEYS},
+        },
+        "proposed": proposed,
+        "budget": {
+            "vram_total_mb": hw["vram_total_mb"],
+            "vram_others_mb": hw["vram_others_mb"],
+            "reserve_mb": 400,
+            "available_mb": round(avail),
+            "weights_mb": round(weights_mb),
+            "weights_gpu_mb": round(weights_mb * share),
+            "kv_mb": round(kv_total),
+            "kv_gpu_mb": round(kv_total * share),
+            "buffer_mb": round(compute_buffer_mb(ctx)),
+            "mmproj_mb": round(mmproj_mb),
+            "peak_mb": round(peak),
+            "gpu_share": round(share, 3),
+            "fits": fits,
+            "vram_fits": vram_fits,
+        },
+        "estimate": {"tps": tps, "tps_src": tps_src,
+                     "params_b": round(pb, 1), "quality_tier": tier},
+        "reasons": reasons,
+        "notes": notes,
+    }
+
+
+def apply_recommend(payload: dict) -> dict:
+    """把建议值写回这张卡（只写配置，不重启）。"""
+    values = parse_conf()
+    role = str(payload.get("model") or "").strip().lower()
+    roles = all_roles(values)
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    section = "gpu" if role == "base" else role
+    p = payload.get("apply") or {}
+    if not isinstance(p, dict):
+        raise ValueError("apply 必须是对象")
+
+    def _int(key, lo, hi):
+        v = as_int(p.get(key), lo)
+        return max(lo, min(hi, v))
+
+    ngl = _int("n_gpu_layers", 0, 256)
+    ctx = _int("ctx_size", 512, 1048576)
+    parallel = _int("parallel", 1, 16)
+    max_tokens = _int("max_tokens", 16, 32768)
+    ctk = str(p.get("cache_type_k") or "q8_0").lower()
+    ctv = str(p.get("cache_type_v") or "q8_0").lower()
+    if ctk not in CACHE_TYPES or ctv not in CACHE_TYPES:
+        raise ValueError("KV cache 类型不支持")
+    fa = "on" if str(p.get("flash_attn") or "on").lower() in ("on", "true", "1", "yes") else "off"
+    vision = "true" if str(p.get("vision") or "false").lower() in ("true", "1", "yes", "on") else "false"
+    web = "true" if str(p.get("web") or "false").lower() in ("true", "1", "yes", "on") else "false"
+    tools_level = str(p.get("tools_level") or "off").lower()
+    if tools_level not in TOOL_LEVELS:
+        tools_level = "off"
+    if vision == "true" and not (build_models(values).get(role) or {}).get("vision_ok"):
+        raise ValueError("这张卡没有可用的 mmproj，不能开视觉")
+
+    updates = {section: {
+        "n_gpu_layers": str(ngl),
+        "ctx_size": str(ctx),
+        "cache_type_k": ctk,
+        "cache_type_v": ctv,
+        "flash_attn": fa,
+        "max_tokens": str(max_tokens),
+        "parallel": str(parallel),
+        "vision": vision,
+        "web": web,
+        "tools_level": tools_level,
+        "extra_args": str(p.get("extra_args") or "").replace("\n", " ").strip(),
+    }}
+    for key in SAMPLING_KEYS:
+        raw = p.get(key)
+        if raw in (None, ""):
+            continue
+        try:
+            float(str(raw))
+        except ValueError:
+            raise ValueError(f"采样参数 {key} 不是数字：{raw}") from None
+        updates[section][key] = str(raw).strip()
+    backup_conf()
+    update_conf(updates)
+    log(f"recommend applied: {role} ngl={ngl} ctx={ctx} parallel={parallel} kv={ctk}/{ctv} ")
+    return {"ok": True, "role": role, "written": updates[section]}
