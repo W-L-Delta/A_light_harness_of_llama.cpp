@@ -342,9 +342,8 @@
   function modelAvatar(id) {
     if (!id) return "/skins/icons/default.png";
     if (cfgAvatars[id]) return cfgAvatars[id];
-    const c = (modelCatalog || []).find((x) => x.id === id);
-    const fam = c && c.family;
-    return "/skins/icons/" + ((fam === "qwen" || fam === "deepseek") ? fam : "default") + ".png";
+    // 不再按模型家族选图：家族概念已移除，默认图标只有一张
+    return "/skins/icons/default.png";
   }
 
   function userAvatar() {

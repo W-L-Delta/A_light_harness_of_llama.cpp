@@ -409,20 +409,13 @@
         <div class="hintx profile-note" data-i18n="仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。">仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。</div>
       </div>
       <hr class="dlg-sep">
-      <div class="fld"><label data-i18n="皮肤">皮肤</label>
-        <select id="sSkin">
-          <option value="auto" data-i18n="跟随模型（默认）">跟随模型（默认）</option>
-          <option value="none" data-i18n="默认 · 纯黑">默认 · 纯黑</option>
-          <option value="deepseek" data-i18n="DeepSeek · 深蓝">DeepSeek · 深蓝</option>
-          <option value="qwen" data-i18n="Qwen · 天蓝">Qwen · 天蓝</option>
-        </select>
-      </div>
-      <div class="fld"><label data-i18n="强调色">强调色</label>
+      <div class="fld"><label data-i18n="默认主题色">默认主题色</label>
         <div class="rowline">
           <input id="sAccent" type="color" style="flex:0 0 60px;width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
-          <button id="sAccentAuto" data-i18n="跟随皮肤">跟随皮肤</button>
-          <span class="hintx" style="margin:0" id="accentHint">未自定义</span>
+          <button id="sAccentAuto" data-i18n="恢复默认（黑）">恢复默认（黑）</button>
+          <span class="hintx" style="margin:0" id="accentHint">未设置（黑）</span>
         </div>
+        <div class="hintx" data-i18n="模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。">模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。</div>
       </div>
             <div class="fld"><label data-i18n="语言">语言</label>
         <select id="sLang">
@@ -518,7 +511,7 @@
   });
   $("sAccentAuto").onclick = () => {
     accentCustom = false;
-    $("accentHint").textContent = "跟随皮肤";
+    $("accentHint").textContent = "未设置（黑）";
     state.settings.accent = "";
     $("sAccent").value = currentAccent();
     syncSkinCfg();
@@ -566,7 +559,6 @@
         userName: ($("sUserName").value || "").trim(),
         userAvatar: userAvatarDraft || "",
         showSpaces: $("sShowSpaces").checked,
-        skin: $("sSkin").value || "auto",
         accent: accentCustom ? ($("sAccent").value || "") : "",
         includeListing: $("sWsListing").checked,
         language: $("sLang").value === "en" ? "en" : "zh",
