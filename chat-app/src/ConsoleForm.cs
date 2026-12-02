@@ -1,0 +1,77 @@
+// ConsoleForm.cs —— 程序内的 llama.cpp 控制台（再开一个 WebView2，指向面板 8090）
+
+using System;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace LlamaChat
+{
+    internal sealed class ConsoleForm : Form
+    {
+        private readonly WebView2 view;
+
+        public ConsoleForm()
+        {
+            Text = Program.ReadLangEn() ? "llama.cpp Console" : "llama.cpp 控制台";
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(1024, 720);                         // 首次是小窗
+            MinimumSize = new Size(900, 600);
+            WindowMemory.Restore(this, "console", false);       // 不再首次铺满；用户放大后会记住
+            WindowMemory.Track(this, "console");
+            BackColor = Color.FromArgb(11, 14, 20);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            HandleCreated += delegate { Dwm.ApplyDark(Handle); };
+
+            view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
+            Controls.Add(view);
+            Load += async (s, e) => await BootAsync();
+        }
+
+        private async System.Threading.Tasks.Task BootAsync()
+        {
+            try
+            {
+                string dataDir = Path.Combine(Program.StateDir, "WebView2");
+                Directory.CreateDirectory(dataDir);
+                var options = new CoreWebView2EnvironmentOptions(
+                    "--disable-background-timer-throttling --disable-renderer-backgrounding " +
+                    "--disable-backgrounding-occluded-windows");
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, dataDir, options);
+                await view.EnsureCoreWebView2Async(env);
+
+                view.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                view.CoreWebView2.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs e)
+                {
+                    e.Handled = true;
+                    Program.OpenExternal(e.Uri);
+                };
+
+                // 控制台页的「对话」按钮：切回主窗口的聊天面板（不新开程序）
+                view.CoreWebView2.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    string raw = null;
+                    try { raw = e.TryGetWebMessageAsString(); } catch { }
+                    if (string.IsNullOrEmpty(raw)) return;
+                    if (raw.IndexOf("\"open-chat\"", StringComparison.Ordinal) >= 0) Program.ShowChat();
+                    if (raw.IndexOf("\"theme\"", StringComparison.Ordinal) >= 0)
+                    {
+                        string cap = Program.StrField(raw, "caption");
+                        if (cap.Length > 0)
+                            Dwm.ApplyColors(Handle, cap, Program.StrField(raw, "text"),
+                                            Program.StrField(raw, "border"));
+                    }
+                };
+
+                view.CoreWebView2.Navigate("http://127.0.0.1:8090/");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "控制台打开失败：" + ex.Message, "llama.cpp 控制台",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+    }
+}
