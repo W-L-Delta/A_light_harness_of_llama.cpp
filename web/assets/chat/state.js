@@ -37,6 +37,16 @@
     const ws = workspaces.find((w) => w.id === activeWs);
     let activeConv = raw.activeConv;
     if (!ws.convs.some((c) => c.id === activeConv)) activeConv = ws.convs[0].id;
+    // v0.2.4 迁移：settings.accent 的语义从「强调色」变成「默认主题色（整套配色的种子）」。
+    // 旧值是个高亮色（例如 #4dfcff），直接拿来推导底色会把界面变成浅色主题，所以一次性清掉。
+    // 用 localStorage 打标记，避免每次加载都把用户后来主动选的颜色也清掉。
+    try {
+      if (!localStorage.getItem("llama-theme-v2")) {
+        s.accent = "";
+        localStorage.setItem("llama-theme-v2", "1");
+      }
+    } catch (e) {}
+
     return { v: 3, settings: s, workspaces, activeWs, activeConv,
              updatedAt: Number(raw.updatedAt) || 0 };
   }
