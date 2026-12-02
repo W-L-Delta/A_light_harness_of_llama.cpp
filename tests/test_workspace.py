@@ -47,7 +47,9 @@ class NormalizeWorkspaceTest(unittest.TestCase):
         # 这里用 mock 稳定复现（Windows 上也能跑），要求回退默认工作区并提示。
         with mock.patch.object(Path, "expanduser", side_effect=RuntimeError("no such user")):
             path, note = normalize_workspace("~no_such_user/ws", self.root, is_win=False)
-        self.assertEqual(path, str((self.root / "workspace").resolve()))
+        # 临时目录在 Windows CI 上可能是 8.3 短名（RUNNER~1），resolve() 会展开成长名；
+        # 两边都规范化后再比较，避免「同一个目录、两种写法」的假失败。
+        self.assertEqual(Path(path).resolve(), (self.root / "workspace").resolve())
         self.assertIn("回退", note)
         self.assertIn("~no_such_user/ws", note)
 
