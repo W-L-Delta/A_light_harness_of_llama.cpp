@@ -333,15 +333,9 @@
   <section class="card" id="tipsCard">
     <div class="card-head">
       <h2 data-i18n="调参参考">调参参考</h2>
-      <span class="hint" data-i18n="本机 GPU">本机 GPU</span>
     </div>
-    <ul class="tips">
-      <li><b>-ngl 35</b> <span data-i18n="已是全部 32 层上 GPU，再往上加没有收益；往下调显存省得很少、速度掉很多。">已是全部 32 层上 GPU，再往上加没有收益；往下调显存省得很少、速度掉很多。</span></li>
-      <li><span data-i18n="显存吃紧时优先压">显存吃紧时优先压</span> <b data-i18n="KV 缓存">KV 缓存</b> <span data-i18n="（q8_0 → q4_0），而不是降 ngl。">（q8_0 → q4_0），而不是降 ngl。</span></li>
-      <li><span data-i18n="长上下文很吃显存：先看 KV 缓存涨了多少，再决定要不要降。">长上下文很吃显存：先看 KV 缓存涨了多少，再决定要不要降。</span></li>
-      <li><span data-i18n="MoE 模型可以用">MoE 模型可以用</span> <b>--cpu-moe</b> <span data-i18n="让专家留在内存，显著降低显存占用。">让专家留在内存，显著降低显存占用。</span></li>
-      <li><span data-i18n="改完点「应用并重启」，再用上面的对话测速对比速度。">改完点「应用并重启」，再用上面的对话测速对比速度。</span></li>
-    </ul>
+    <div class="tips-meta" id="tipsMeta">检测中…</div>
+    <div id="tipsList" class="tips"></div>
   </section>
   </div>
 

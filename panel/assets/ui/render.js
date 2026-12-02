@@ -994,6 +994,85 @@
     });
   }
 
+  // ---------------- 调参参考（按本机 + 当前模型动态生成） ----------------
+  let tipsLast = null;
+  let tipsSeq = 0;
+  const TIP_TEXT = {
+    no_model: "未选择模型。",
+    no_gpu: "未检测到可用 NVIDIA 显卡；以下建议只适用于 CPU 推理。",
+    ngl_all: "-ngl 已是全部 {layers} 层上 GPU；再往上加没有收益，往下调通常省不了多少显存、却会明显掉速度。",
+    ngl_partial: "-ngl 当前只 {ngl}/{layers} 层上 GPU；显存有余量时优先提高它，接近上限时再考虑降低（速度会掉）。",
+    ngl_unknown: "模型层数未知；先按当前值和实测显存调整。",
+    vram_high: "显存已用 {used}/{total} MiB（{pct}%）；优先降 ctx 或 KV 量化，再考虑降 ngl / 换量化。",
+    vram_headroom: "显存还有余量（约 {free}/{total} MiB）；可以尝试提高 ngl 或上下文，再用测速验证。",
+    ctx_over_train: "上下文 {ctx} 超过模型训练上下文 {train}；建议降到 {train} 以内。",
+    ctx_large: "当前上下文 {ctx} tokens，KV 约占 {kv} MiB；长上下文先看 KV 占用。",
+    kv_quant: "当前 KV 缓存约 {kv} MiB（{ctk}/{ctv}）；显存紧张可试 q8_0→q4_0，质量略降。",
+    kv_low: "KV 已经是 {ctk}/{ctv}，继续压缩空间有限；优先降 ctx。",
+    flash_off: "Flash Attn 关闭；llama.cpp 支持时开启通常更省显存、更快。",
+    moe_hint: "检测到 MoE（{experts} experts）；可试 --n-cpu-moe 把专家放内存，显存降、速度也会降。",
+    moe_active: "已使用 --n-cpu-moe：专家在 CPU，优先保证注意力层在 GPU。",
+    parallel: "并发 {parallel} × 每会话 ctx = 总上下文 {ctx}；并发越高总 KV 越大。",
+    bench: "最近一次测速：{tps} tok/s（记录于 ctx {ctx}）。",
+    recommend_hint: "需要按用途 / 质量 / 并发重算一套具体数值：点右上角「一键推荐」。",
+  };
+  const TIP_META = "本机 {gpu} · 显存已用 {used}/{total} MiB · {model} · ngl {ngl}/{layers} · ctx {ctx}";
+
+  function renderTips(data) {
+    tipsLast = data;
+    const meta = $("#tipsMeta");
+    const list = $("#tipsList");
+    if (!meta || !list) return;
+    const f = (data && data.facts) || {};
+    meta.textContent = T(TIP_META, {
+      gpu: f.gpu || T("未检测到"),
+      used: f.vram_used || 0,
+      total: f.vram_total || 0,
+      model: f.model || f.label || "—",
+      ngl: f.ngl ?? "—",
+      layers: f.layers || "—",
+      ctx: f.ctx || "—",
+    });
+    list.replaceChildren();
+    const items = (data && data.items) || [];
+    if (!items.length) {
+      const row = document.createElement("div");
+      row.className = "tip-row tip-info";
+      row.textContent = T("暂无额外建议；先选一个模型。");
+      list.appendChild(row);
+      return;
+    }
+    items.forEach((it) => {
+      const text = TIP_TEXT[it.code] || it.code;
+      const row = document.createElement("div");
+      row.className = "tip-row tip-" + (it.level || "info");
+      const dot = document.createElement("span");
+      dot.className = "tip-dot";
+      dot.textContent = it.level === "warn" ? "▲" : (it.level === "ok" ? "●" : "•");
+      const body = document.createElement("span");
+      body.textContent = T(text, it.values || {});
+      row.appendChild(dot); row.appendChild(body);
+      list.appendChild(row);
+    });
+  }
+
+  async function refreshTips() {
+    if (!state || !state.selected) return;
+    const seq = ++tipsSeq;
+    try {
+      const data = await api("/api/tuning-reference?role=" + encodeURIComponent(state.selected), { cache: "no-store" });
+      if (seq !== tipsSeq) return;
+      renderTips(data);
+    } catch (e) {
+      if (seq !== tipsSeq) return;
+      const meta = $("#tipsMeta");
+      if (meta) meta.textContent = T("读取本机参考失败：{msg}", { msg: e.message });
+    }
+  }
+
+  window.renderTips = renderTips;
+  window.refreshTips = refreshTips;
+
   async function refresh() {
     try {
       const d = await api("/api/state");
@@ -1007,6 +1086,7 @@
       renderModels();
       renderStatus();
       renderTrust();
+      refreshTips();
     } catch (e) {
       toast(T("无法连接面板后端：{msg}", { msg: e.message }), true);
     }

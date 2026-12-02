@@ -81,6 +81,14 @@ def get_9_skins(h, path, query, A):
 def get_10_tools(h, path, query, A):
     return h._json(A.tools_state())
 
+def get_12_tuning_reference(h, path, query, A):
+    role = (query.get("role") or [""])[0]
+    try:
+        return h._json(A.tuning_reference(role))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+
+
 def get_11_fs(h, path, query, A):
     target = (query.get("path") or [""])[0]
     try:
@@ -98,6 +106,7 @@ ROUTES = {
     "/api/trust/suggest": get_6_trust_suggest,
     "/api/skins": get_7_skins,
     "/api/tools": get_10_tools,
+    "/api/tuning-reference": get_12_tuning_reference,
     "/api/fs": get_11_fs,
 }
 

@@ -40,6 +40,7 @@ Skins (Default / Qwen / DeepSeek):
 - **Chat / console dual panels**: switch with one click in the top bar, and **float the console out into its own window**; opened in a browser it is an ordinary web page (clicking "Console" opens a new tab)
 - **One parameter set per model card**: GPU layers, context, KV quantization, Flash Attn, vision, web access, tool limit, concurrency
 - **One-click recommendation**: reads the GGUF header + current VRAM and does the math for a single small-VRAM GPU / multiple GPUs / MoE against the real budget; a short questionnaire produces a suggested parameter set, and after a preview it writes to this card only
+- **Dynamic tuning reference**: generated from the local GPU / VRAM and the current model’s layers / quant / context / KV / concurrency, instead of hard-coded tips for one machine
 - **UI language**: switch between Simplified Chinese and English in Settings; the chat and console follow and keep it after restart
 - The English UI covers navigation, settings, the console, common dialogs and backend API errors; raw logs, model output and some dynamic technical text remain in their source language
 - **Three layers of tool control**: card permission limit → session permission → trust level (whether to ask / how many steps can run in a row)
