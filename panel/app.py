@@ -43,7 +43,7 @@ import i18n as local_i18n
 from config import (ROOT, CONF, PANEL_DIR, BACKUP_DIR, parse_conf, cfg_get,
                     backup_conf, update_conf, resolve_path)
 from core.gguf import gguf_meta
-from core import shellguard
+from core import authguard, shellguard
 from core.paths import inside
 from core.panelpaths import (SCRIPTS, LOGS, PID_FILE, IS_WIN, LAUNCHER, UI_FILE,
                              CREATE_NO_WINDOW, DATA_DIR, SESS_FILE, BENCH_FILE, FS_LIMIT,
@@ -388,6 +388,7 @@ def build_state() -> dict:
         "pool": {**pool_cfg(values), "instances": pool_instance_info(values)},
         "other_files": others,
         "platform": "win" if IS_WIN else "linux",
+        "auth": authguard.state_info(values),
         "settings": {
             "threads": as_int(cfg_get(values, "server", "threads", "8"), 8),
             "parallel": as_int(cfg_get(values, "server", "parallel", "1"), 1),
@@ -582,11 +583,14 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     # ---- 输出 ----
-    def _send(self, status: int, body: bytes, content_type: str):
+    def _send(self, status: int, body: bytes, content_type: str,
+              extra: list[tuple[str, str]] | None = None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (extra or []):
+            self.send_header(name, value)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -688,6 +692,19 @@ class Handler(BaseHTTPRequestHandler):
         if origin and origin not in allowed_origins:
             self._error("origin not allowed", 403)
             return False
+        # 可选鉴权：没配 [panel] token 时下面这段等于不存在（默认行为不变）。
+        # 防的是「同一台机器上的其它用户/进程」，不是公网访问。
+        token = authguard.panel_token()
+        if token:
+            parsed = urllib.parse.urlparse(self.path)
+            if not authguard.check(token, self.headers,
+                                   urllib.parse.parse_qs(parsed.query)):
+                if parsed.path.startswith("/api/"):
+                    self._error("需要访问口令（[panel] token）", 401)
+                else:
+                    self._send(401, authguard.login_html().encode("utf-8"),
+                               "text/html; charset=utf-8")
+                return False
         return True
 
     def do_GET(self):
@@ -697,12 +714,18 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
 
+        # 浏览器一次性引导：/?token=xxx 校验通过后种 cookie，之后口令不再出现在 URL 里
+        extra: list[tuple[str, str]] = []
+        token = authguard.panel_token()
+        if token and query.get("token") and authguard.check(token, {}, query):
+            extra.append(("Set-Cookie", authguard.cookie_header(token)))
+
         if path in ("/", "/index.html"):
             try:
                 body = UI_FILE.read_bytes()
             except OSError:
                 return self._error("ui.html 缺失", 500)
-            return self._send(200, body, "text/html; charset=utf-8")
+            return self._send(200, body, "text/html; charset=utf-8", extra)
         if path in ("/chat", "/chat.html"):
             try:
                 body = (ROOT / "web" / "chat.html").read_bytes()
@@ -1004,9 +1027,9 @@ def main():
         message = (
             "安全限制：面板只允许监听本机回环地址（127.0.0.1 / ::1 / localhost），"
             f"拒绝 --host {host_arg or '(空)'}。\n"
-            "原因：面板没有鉴权，且 Host/Origin 校验依赖「只有本机能访问」；\n"
-            "把网卡 IP 放开会引入 DNS rebinding 风险。\n"
-            "需要从别的机器访问请用 SSH 端口转发：\n"
+            "原因：面板只靠回环 + Host/Origin 校验；把网卡 IP 放开会引入 DNS rebinding 风险。\n"
+            "需要从别的机器访问请用 SSH 端口转发（也可以用 [panel] token 加一道口令，\n"
+            "但那只是防同机/同网的随手调用，不是公网认证方案）：\n"
             f"  ssh -L {args.port}:127.0.0.1:{args.port} 用户名@这台机器"
         )
         log("错误: " + message.replace("\n", " | "))
@@ -1047,6 +1070,12 @@ def main():
     _keepalive_refresh_async()
     log(f"配置: {CONF}")
     log(f"服务: {url}")
+    if authguard.panel_token():
+        log("鉴权: 已启用 [panel] token（浏览器首次用 /?token=... 进入）")
+    else:
+        _auth_warn = authguard.warning()
+        if _auth_warn:
+            log("提示: " + _auth_warn)
     log("Ctrl+C 停止")
     if args.open:
         threading.Timer(0.6, lambda: open_browser(url)).start()
