@@ -60,7 +60,11 @@ class RepoNameTest(unittest.TestCase):
             self.assertIn(CANONICAL, text, f"{rel} 里缺少当前仓库规范链接 {CANONICAL}")
 
     def test_linux_installer_uses_canonical_repo(self):
-        text = (ROOT / "scripts" / "install-linux.sh").read_text(encoding="utf-8")
+        # main（Windows 发布分支）不带 Linux 安装脚本；在 main 上跳过
+        path = ROOT / "scripts" / "install-linux.sh"
+        if not path.exists():
+            self.skipTest("当前分支不含 Linux 安装脚本（main）")
+        text = path.read_text(encoding="utf-8")
         self.assertIn(CANONICAL + ".git", text, "install-linux.sh 的 REPO 默认值不是当前仓库名")
         self.assertIn(CANONICAL.replace("github.com", "raw.githubusercontent.com"), text,
                       "install-linux.sh 注释里的 raw 下载地址不是当前仓库名")
