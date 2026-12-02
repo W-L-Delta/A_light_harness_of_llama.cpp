@@ -269,7 +269,8 @@
     const bh = $("#bgHint");
     if (bh) bh.textContent = look.background ? T("已设置自定义背景") : T("不传则只显示默认渐变");
     const ac = $("#sModelAccent");
-    if (ac) ac.value = look.accent || themeAccentHex();
+    // 未设置时显示黑（默认主题），避免拾色器和实际效果对不上
+    if (ac) ac.value = look.accent || "#000000";
     const ah = $("#accentHint2");
     if (ah) ah.textContent = look.accent ? T("自定义主题色") : T("未设置（用默认主题色）");
   }

@@ -205,19 +205,22 @@
     });
   }
 
+  let lastModel = "";
   function currentModel() {
     const sel = $("model");
-    const stat = $("stat");
-    if (!sel || !sel.value) return "";
-    // 没连上时不认下拉里的旧值，避免显示上次模型的配色
-    if (stat && stat.textContent !== I18N.t("已连接")) return "";
-    return sel.value;
+    // 以前这里要求状态文字恰好是「已连接」才认模型 —— 打开设置/重连时状态一变，
+    // 模型就变成空串，主题立刻落回默认黑、背景也被清掉。现在只认下拉框，
+    // 下拉框为空时才用上次记住的模型。
+    if (sel && sel.value) { lastModel = sel.value; return sel.value; }
+    return lastModel;
   }
 
   // 每个模型卡的主题：{accent, image}。由面板在 state 里下发，绑定到 window.__themeCfg
+  let lookCache = {};
   function themeFor(model) {
-    const map = window.__themeCfg || {};
-    const hit = model && map[model];
+    const map = window.__themeCfg;
+    if (map && typeof map === "object" && Object.keys(map).length) lookCache = map;
+    const hit = model && lookCache[model];
     return hit && typeof hit === "object" ? hit : {};
   }
 

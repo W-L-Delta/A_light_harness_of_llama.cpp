@@ -72,7 +72,8 @@
     const s = state.settings, w = ws();
     accentCustom = !!(s.accent && s.accent.length);
     $("sLang").value = s.language || "zh";
-    $("sAccent").value = s.accent || currentAccent();
+    // 未设置时显示黑：默认主题就是黑，拾色器不该显示「强调色」那种跟界面对不上的颜色
+    $("sAccent").value = s.accent || "#000000";
     $("accentHint").textContent = s.accent ? I18N.t("自定义颜色") : I18N.t("未设置（黑）");
     $("sSystem").value = s.system;
     $("sUserName").value = s.userName || "";
