@@ -178,11 +178,7 @@ resolve_model() {
 # ------------------------------------------------------------ 参数拼装
 build_args() {
   local role section model alias
-  case "$(gv router enabled false)" in
-    true|1|yes|on)
-      warn "Linux 启动器暂不支持 [router] 多模型模式：只启动 [models] active 指定的模型"
-      ;;
-  esac
+  # 多模型由「常驻」实现（每张卡一个实例、各自端口），不用 llama-server 的 router 模式
   role="${INSTANCE_ROLE:-$(gv models active base)}"
   if [ "$role" = "base" ]; then
     section="gpu"
