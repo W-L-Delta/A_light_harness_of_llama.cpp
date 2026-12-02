@@ -134,7 +134,12 @@ running_pid() {
 }
 
 find_server() {
-  local c
+  local c pref
+  # 优先安装时选的后端（setup-linux.sh 写进 [gpu] backend）
+  pref="$(gv gpu backend '')"
+  if [ -n "$pref" ] && [ -x "$ROOT/bin/$pref/llama-server" ]; then
+    printf '%s' "$ROOT/bin/$pref/llama-server"; return 0
+  fi
   for c in "$ROOT"/bin/*/llama-server "$ROOT/bin/llama-server" "$ROOT/bin/build/bin/llama-server"; do
     [ -x "$c" ] && { printf '%s' "$c"; return 0; }
   done

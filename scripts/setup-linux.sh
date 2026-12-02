@@ -92,7 +92,10 @@ aux_pat = (data.get("aux", {}).get(aux) or {}).get("pattern", "-") if aux != "-"
 print(data["api"], spec["pattern"], aux, aux_pat)
 PY
   ) || die "读取 scripts/llama-assets.json 失败"
-  JSON="$( [ "$DRY" = "1" ] && echo '' || curl -fsSL --max-time 40 -H 'User-Agent: llama-local-setup' "$API" )"
+  # release 元数据也走镜像：只镜像资产 URL 的话，被墙时脚本会在查版本这一步静默中止
+  API_URL="${LLAMA_API:-$API}"
+  JSON="$( [ "$DRY" = "1" ] && echo '' || curl -fsSL --max-time 40 -H 'User-Agent: llama-local-setup' "$API_URL" )" \
+    || die "查询版本失败：$API_URL（可用 LLAMA_API=... 指定镜像）"
 
   if [ "$DRY" = "1" ]; then
     say "    （dry-run：跳过下载）"
@@ -116,6 +119,8 @@ PY
 
     mkdir -p "$BIN_DIR"
     TMP="$(mktemp -d)"
+# 任何退出路径（校验失败、下载失败、解压失败）都要清掉那几百 MB 的临时目录
+trap 'rm -rf "$TMP"' EXIT INT TERM
     fetch() {
       local url="$1" out="$2" p
       for p in "" "$MIRROR"; do
@@ -184,7 +189,6 @@ PY
     fi
 
     chmod +x "$BIN_DIR"/llama-* 2>/dev/null || true
-    rm -rf "$TMP"
     [ -x "$SERVER_BIN" ] || die "解压后没找到 llama-server，检查 bin/$BACKEND 内容"
     ok "$("$SERVER_BIN" --version 2>&1 | head -n1)"
   fi
@@ -203,6 +207,7 @@ else
   else
     sed -e 's#models\\#models/#g' \
         -e "s#^workspace .*#workspace  = $HOME/llama-workspace#" \
+        -e "s#^backend .*#backend      = $BACKEND#" \
         "$SRC" > "$CONF"
     mkdir -p "$HOME/llama-workspace"
     ok "已生成 scripts/llama.conf.ini（workspace = ~/llama-workspace）"
@@ -237,7 +242,7 @@ if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
 
   DESK_DIR="$HOME/.local/share/applications"
   mkdir -p "$DESK_DIR"
-  sed -e "s#@ROOT@#$ROOT#g" \
+  sed -e "s#@ROOT@#$ROOT#g" -e "s#%#\\\\%#g" \
       "$ROOT/scripts/llama-local.desktop" > "$DESK_DIR/llama-local.desktop"
   ok "已写入 $DESK_DIR/llama-local.desktop"
 fi
