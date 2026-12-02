@@ -28,3 +28,8 @@ panel/sessions/
 chat-app/lib/*.dll
 # 面板自动备份的 conf（运行时产物）
 panel/backups/
+
+# 工具缓存（ruff / pytest / mypy）
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/

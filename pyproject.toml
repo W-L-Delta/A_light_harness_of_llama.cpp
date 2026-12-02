@@ -1,0 +1,50 @@
+# 工程化配置：项目元数据 + ruff（lint / 格式化）
+#
+# 这个项目**不是** Python 包：它是「纯标准库脚本 + 网页前端 + WinForms 外壳」的应用，
+# 靠拷贝目录运行，不通过 pip 安装。这里写 [project] 只是为了让版本号/最低 Python
+# 版本有个单一出处，同时给 ruff 和 CI 一个统一的配置入口。
+#
+# 版本号以 git tag 为准（v0.2.4 发布时打 tag）；这里的 version 跟着发版改。
+
+[project]
+name = "llama-local-chat"
+version = "0.2.4"
+description = "本地 llama.cpp 对话程序 + 控制面板（Windows 外壳 / Linux 浏览器入口）"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "W-L-Delta" }]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+]
+
+# ---------------------------------------------------------------------------
+# ruff
+# ---------------------------------------------------------------------------
+# 目标版本与 requires-python 一致；不要用 3.11+ 独有语法。
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+# 这些目录不是本项目源码：依赖副本、运行时产物、模型权重
+extend-exclude = [
+  "bin",
+  "dist",
+  "logs",
+  "models",
+  "chat-app/lib",
+  "web/vendor",
+]
+
+[tool.ruff.lint]
+# **只阻塞硬错误**：语法错误、未定义名、f-string 用错、无效的 noqa。
+# 全量规则（F401 未用导入 137 处、I001 导入排序 17 处、E501 行宽等）先只报告，
+# 等真正开始收拾技术债时再逐条收进来（见交接文档 §11.6）。
+select = ["E9", "F63", "F7", "F82"]
+
+[tool.ruff.lint.per-file-ignores]
+# 测试里允许用 assert / 私有名，不做额外限制（当前规则集下本来也没触发）
+"tests/*" = []
