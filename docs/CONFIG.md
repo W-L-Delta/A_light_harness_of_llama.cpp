@@ -13,13 +13,12 @@
 | `[gpu]` | base 模型的参数（ngl、ctx、KV 类型、flash-attn、采样、max_tokens） |
 | `[qwen36]` `[deepseek]` | 覆盖段：只写和 `[gpu]` 不同的键 |
 | `[vision]` | `enabled` 是否加载 mmproj |
-| `[router]` | **未实现**：两个启动器都不支持，`scripts/models.ini` 也不被任何代码读取（保留仅为历史占位） |
 | `[extra]` | 追加到命令行的通用参数（如 `--reasoning-budget 512`） |
 | `[sampling]` | 采样参数兜底值（模型段没写时用） |
 | `[tools]` | 工具权限：`level` 默认级别、`ceiling` 上限、`workspace` 沙箱根、`max_rounds` |
 | `[web]` | 联网：`enabled`、`engine`、`fallback`、`max_results`、`scan_pages`、`fetch_pages`、`block_private` |
 | `[chat]` | 对话程序：`summarize`、`sum_threshold`、`sum_keep` |
-| `[pool]` | 多模型常驻：`enabled` / `models`（常驻集合）/ `max_instances` |
+| `[pool]` | **多模型就靠这个**：常驻集合里每张卡各跑一个 llama-server（各自端口），切模型不用重启；`enabled` / `models` / `max_instances` |
 | `[panel]` | 控制台自身：`token`（可选访问口令，留空 = 不启用） |
 | `[shell]` | shell 工具白名单：`allow_commands` / `allow_dirs`（默认留空 = 不限制） |
 
