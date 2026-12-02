@@ -60,7 +60,9 @@ for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tool
            web/assets/chat/skins.js web/skins/skins.json web/skins/icons/default.png \
            panel/assets/ui.css \
            panel/assets/ui/theme.js panel/assets/ui/i18n.js \
-           panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
+           panel/assets/ui/core.js panel/assets/ui/render.js \
+           panel/assets/ui/render-card.js panel/assets/ui/render-form.js panel/assets/ui/render-look.js panel/assets/ui/render-status.js \
+           panel/assets/ui/actions.js \
            panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   if [ -f "$DEST/$rel" ]; then
@@ -89,7 +91,9 @@ for rel in panel/app.py panel/i18n.py panel/config.py panel/models.py panel/tool
            web/assets/chat/skins.js web/skins/skins.json web/skins/icons/default.png \
            panel/assets/ui.css \
            panel/assets/ui/theme.js panel/assets/ui/i18n.js \
-           panel/assets/ui/core.js panel/assets/ui/render.js panel/assets/ui/actions.js \
+           panel/assets/ui/core.js panel/assets/ui/render.js \
+           panel/assets/ui/render-card.js panel/assets/ui/render-form.js panel/assets/ui/render-look.js panel/assets/ui/render-status.js \
+           panel/assets/ui/actions.js \
            panel/assets/ui/recommend.js panel/assets/ui/trust.js panel/assets/ui/init.js \
            scripts/start-llama.sh scripts/llama.conf.example.ini scripts/llama-bin-hashes.txt; do
   copy_one "$rel"

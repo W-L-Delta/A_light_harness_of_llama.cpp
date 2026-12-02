@@ -1,0 +1,302 @@
+// render-status.js —— 控制台模块
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  function renderStatus() {
+    const d = state.data;
+    if (!d) return;
+    const job = d.job || {};
+    const busy = !!job.running;
+    const poolInfo = d.pool || {};
+    const poolInstList = Object.values(poolInfo.instances || {});
+    const poolUp = poolInstList.filter((x) => x.running).length;
+    const poolMode = !!poolInfo.enabled && poolInstList.length > 0;
+    const pill = $("#pill");
+    pill.className = "pill";
+    if (busy) { pill.classList.add("busy"); pill.textContent = T("加载中"); }
+    else if (poolMode) {
+      // 常驻模式下 8080 本来就是停的，不能用它的 health 判断「运行中」
+      pill.classList.add(poolUp ? "on" : "off");
+      pill.textContent = poolUp ? T("常驻 {on}/{total}", { on: poolUp, total: poolInstList.length }) : T("常驻：实例未启动");
+      pill.title = poolInstList.map((x) => (x.running ? "● " : "○ ") + x.role + " :" + x.port).join("\n");
+    }
+    else if (d.running) { pill.classList.add("on"); pill.textContent = T("运行中"); }
+    else { pill.classList.add("off"); pill.textContent = T("已停止"); }
+
+    $("#subPath").textContent = d.root;
+    $("#footConf").textContent = d.conf;
+
+    const loaded = d.loaded;
+    // 状态卡：单模型显示当前模型；多模型常驻显示实例概况
+    const poolNow = d.pool || {};
+    if (poolNow.enabled) {
+      const list = Object.values(poolNow.instances || {});
+      const on = list.filter((x) => x.running);
+      $("#loadedName").textContent = T("多模型常驻");
+      $("#loadedAlias").textContent = T("{on}/{total} 个实例运行中", { on: on.length, total: list.length });
+      $("#loadedAlias").title = list.map((x) => (x.running ? "● " : "○ ") + x.label + " :" + x.port).join("\n");
+    } else {
+      const key = loaded
+        ? Object.keys(d.models || {}).find((k) => (d.models[k] || {}).alias === loaded.id)
+        : "";
+      $("#loadedName").textContent = loaded
+        ? ((key && d.models[key].label) || loaded.id)
+        : (d.running ? T("加载中…") : T("未运行"));
+      $("#loadedAlias").textContent = loaded ? loaded.id : "—";
+      $("#loadedAlias").title = "";
+    }
+    $("#fCtx").textContent = loaded && loaded.n_ctx ? fmtNum(loaded.n_ctx) : "—";
+    $("#fQuant").textContent = loaded ? `${loaded.ftype || "?"} / ${loaded.n_params ? (loaded.n_params / 1e9).toFixed(2) + "B" : "?"}` : "—";
+    $("#fPid").textContent = d.pid || "—";
+    $("#fTps").textContent = d.last_eval ? `${d.last_eval.tps} tok/s` : "—";
+    $("#uptime").textContent = d.uptime ? T("已运行 {uptime}", { uptime: fmtUptime(d.uptime) }) : "";
+
+    if (d.gpu) {
+      const pct = Math.min(100, Math.round(d.gpu.used_mb / d.gpu.total_mb * 100));
+      $("#gpuName").textContent = PRIVACY ? T("本机 GPU") : d.gpu.name;
+      $("#gpuVal").textContent = PRIVACY ? T("已隐藏") : `${d.gpu.used_mb} / ${d.gpu.total_mb} MiB (${pct}%)`;
+    applyPrivacy();
+      const bar = $("#gpuBar");
+      const seg = $("#gpuSeg");
+      const legend = $("#gpuLegend");
+      const poolSeg = (d.pool && d.pool.enabled) ? Object.values(d.pool.instances || {}) : [];
+      if (poolSeg.length && seg && legend) {
+        // 多模型常驻：按实例画分段（实际显存拿不到时用配置估算）
+        const colors = ["#4f9dff", "#2fbf8f", "#e0a33a", "#c76bff", "#ff7b72", "#6bd5e0"];
+        bar.style.width = "0%";
+        seg.innerHTML = "";
+        legend.innerHTML = "";
+        legend.style.display = "flex";
+        let acc = 0;
+        poolSeg.forEach((inst, i) => {
+          const mb = inst.vram_measured_mb || inst.vram_mb || inst.vram_est_mb || 0;
+          const label = (inst.vram_measured_mb || inst.vram_mb) ? "" : T("（估算）");
+          // 同内存条：未运行的实例不占显存，只进图例，不进分段
+          if (inst.running) {
+            const w = Math.min(100 - acc, (mb / d.gpu.total_mb) * 100);
+            if (w > 0) {
+              const el = document.createElement("i");
+              el.style.width = w + "%";
+              el.style.background = colors[i % colors.length];
+              el.title = inst.label + " · " + Math.round(mb) + " MiB" + label;
+              seg.appendChild(el);
+              acc += w;
+            }
+          }
+          legend.insertAdjacentHTML("beforeend",
+            '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
+            esc(inst.label) + " · " + Math.round(mb) + " MiB" + label +
+            " · :" + inst.port + (inst.running ? "" : esc(T("（未运行）"))) + "</span>");
+        });
+        const rest = Math.max(0, 100 - acc);
+        legend.insertAdjacentHTML("beforeend",
+          '<span><b style="background:#2a3644"></b>' + esc(T("其余/空闲 {pct}%", { pct: rest.toFixed(0) })) + "</span>");
+      } else {
+        if (seg) seg.innerHTML = "";
+        if (legend) { legend.innerHTML = ""; legend.style.display = "none"; }
+        bar.style.width = pct + "%";
+      }
+      bar.className = pct >= 97 ? "crit" : pct >= 88 ? "hot" : "";
+    }
+
+    if (d.memory && d.memory.total_gb) {
+      const m = d.memory;
+      const pct = Math.min(100, m.percent || Math.round((m.used_gb / m.total_gb) * 100));
+      $("#ramVal").textContent = PRIVACY ? T("已隐藏") : `${m.used_gb} / ${m.total_gb} GB (${pct}%)`;
+      const ramSegPool = (d.pool && d.pool.enabled) ? Object.values(d.pool.instances || {}) : [];
+      const rseg = $("#ramSeg");
+      const rlegend = $("#ramLegend");
+      const rb = $("#ramBar");   // 必须在下面的分支之前声明（曾放在后面，常驻分支直接 TDZ 报错）
+      if (ramSegPool.length && rseg && rlegend) {
+        const colors = ["#4f9dff", "#2fbf8f", "#e0a33a", "#c76bff", "#ff7b72", "#6bd5e0"];
+        let racc = 0;
+        const totalMb = (m.total_gb || 0) * 1024;
+        rseg.innerHTML = ""; rlegend.innerHTML = ""; rlegend.style.display = "flex";
+        ramSegPool.forEach((inst, i) => {
+          const mb = inst.ram_measured_mb || inst.ram_est_mb || 0;
+          // 只有真在跑的实例才画进分段：没启动的不占内存，画进去会把「其余/空闲」压成 0
+          if (inst.running) {
+            const w = totalMb > 0 ? Math.min(100 - racc, (mb / totalMb) * 100) : 0;
+            if (w > 0) {
+              const el = document.createElement("i");
+              el.style.width = w + "%";
+              el.style.background = colors[i % colors.length];
+              rseg.appendChild(el);
+              racc += w;
+            }
+          }
+          rlegend.insertAdjacentHTML("beforeend",
+            '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
+            esc(inst.label) + " · " + Math.round(mb) + " MiB" +
+            ((inst.ram_measured_mb || inst.ram_mb) ? "" : esc(T("（估算）"))) + " · :" + inst.port +
+            (inst.running ? "" : esc(T("（未运行）"))) + "</span>");
+        });
+        rlegend.insertAdjacentHTML("beforeend",
+          '<span><b style="background:#2a3644"></b>' + esc(T("其余/空闲 {pct}%", { pct: Math.max(0, 100 - racc).toFixed(0) })) + "</span>");
+        if (rb) rb.style.width = "0%";
+      } else {
+        if (rseg) rseg.innerHTML = "";
+        if (rlegend) { rlegend.innerHTML = ""; rlegend.style.display = "none"; }
+      }
+      rb.style.width = pct + "%";
+      rb.className = pct >= 93 ? "crit" : pct >= 85 ? "hot" : "";
+      $("#ramProc").textContent = m.proc_gb ? T("llama-server 工作集 {gb} GB", { gb: m.proc_gb }) : "";
+    }
+
+    // Linux 版：面板由 systemd 守护，不要让用户从页面里关掉
+    if (d.platform === "linux") {
+      const q = $("#btnQuit");
+      if (q) q.style.display = "none";
+    }
+    const ka = d.keepalive || {};
+    const kaKnown = ka.exists === true || ka.exists === false;
+    const kaBox = $("#keepalive");
+    kaBox.checked = ka.enabled === true;
+    kaBox.disabled = !kaKnown || ka.exists === false || ka.readonly === true;
+    $("#fKeepalive").textContent = ka.readonly ? (ka.enabled ? T("systemd 已启用") : T("systemd 未启用"))
+      : ka.exists === false ? T("未注册") : !kaKnown ? T("无法查询") : (ka.enabled ? T("已启用") : T("已关闭"));
+    $("#fNextRun").textContent = (kaKnown && ka.exists && ka.nextRun) ? ka.nextRun : "—";
+    $("#kaWrap").title = ka.exists === false
+      ? T("计划任务 llama-keepalive 未注册")
+      : T("保活：每 3 分钟检查一次 llama-server")
+        + (ka.lastRun ? T("\n上次：{time}", { time: ka.lastRun }) : "")
+        + (ka.nextRun ? T("\n下次：{time}", { time: ka.nextRun }) : "");
+
+    const JOB_TEXT = {
+      apply: T("正在应用并重启…"), restart: T("正在重启…"), stop: T("正在停止…"),
+      "pool-apply": T("正在重启常驻实例…"), "pool-restart": T("正在重启全部常驻实例…"),
+      "pool-off": T("正在恢复单实例 8080…"),
+    };
+    $("#jobState").textContent = busy ? (JOB_TEXT[job.kind] || T("处理中…")) : (job.started ? (job.ok ? T("上次操作成功") : T("上次操作失败")) : T("空闲"));
+    $("#jobTime").textContent = busy ? job.elapsed + "s" : "";
+    if (job.output && job.output.length) {
+      $("#jobLog").classList.remove("empty");
+      $("#jobLog").textContent = job.output.join("\n");
+      $("#jobLog").scrollTop = $("#jobLog").scrollHeight;
+    }
+
+    // 常驻模式下「重启/停止」是实例语义，按钮文案跟着变，避免误会成 8080
+    const btnRestart = $("#btnRestart"), btnStop = $("#btnStop");
+    if (btnRestart) {
+      btnRestart.textContent = poolMode ? T("重启全部") : T("重启");
+      btnRestart.title = poolMode ? T("逐个重启全部常驻实例（8080 单实例不参与）") : T("重启 llama-server");
+    }
+    if (btnStop) {
+      btnStop.textContent = poolMode ? T("停止全部") : T("停止");
+      btnStop.title = poolMode ? T("停掉全部常驻实例（常驻集合保留）") : T("停止 llama-server");
+    }
+    ["#btnApply", "#btnRestart", "#btnStop", "#btnTest"].forEach((s) => { $(s).disabled = busy; });
+
+  }
+
+  function fmtUptime(sec) {
+    if (sec < 60) return T("{n} 秒", { n: sec });
+    if (sec < 3600) return T("{n} 分钟", { n: Math.floor(sec / 60) });
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+    return T("{h} 小时 {m} 分", { h, m });
+  }
+
+  // 隐私模式（截图分享用）：地址加 ?privacy=1
+  const PRIVACY = (() => {
+    try { return new URLSearchParams(location.search).get("privacy") === "1"; } catch (e) { return false; }
+  })();
+  function applyPrivacy() {
+    if (!PRIVACY) return;
+    const set = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt; };
+    const hide = (sel) => { const el = document.querySelector(sel); if (el) el.style.visibility = "hidden"; };
+    set("#subPath", "—");
+    set("#gpuName", T("本机 GPU"));
+    set("#gpuVal", T("已隐藏"));
+    set("#ramVal", T("已隐藏"));
+    set("#ramProc", "");
+    document.querySelectorAll(".hint").forEach((el) => {
+      if (/rtx|geforce|gtx|radeon/i.test(el.textContent || "")) el.textContent = "";
+    });
+    set("#fPid", "—");
+    set("#fTps", "—");
+    // 进程号、上次生成速度也属于本机数据
+    document.querySelectorAll(".metric .v, .kv .v").forEach((el) => {
+      if (/^\d+$/.test((el.textContent || "").trim())) el.textContent = "—";
+    });
+    document.querySelectorAll("textarea,input").forEach((el) => {
+      if (el.id === "sModelPrompt" && el.value) { el.value = T("（隐私模式已隐藏）"); }
+    });
+  }
+
+  // ---------------- 调参参考（按本机 + 当前模型动态生成） ----------------
+  let tipsLast = null;
+  let tipsSeq = 0;
+  const TIP_TEXT = {
+    no_model: "未选择模型。",
+    no_gpu: "未检测到可用 NVIDIA 显卡；以下建议只适用于 CPU 推理。",
+    ngl_all: "-ngl 已是全部 {layers} 层上 GPU；再往上加没有收益，往下调通常省不了多少显存、却会明显掉速度。",
+    ngl_partial: "-ngl 当前只 {ngl}/{layers} 层上 GPU；显存有余量时优先提高它，接近上限时再考虑降低（速度会掉）。",
+    ngl_unknown: "模型层数未知；先按当前值和实测显存调整。",
+    vram_high: "显存已用 {used}/{total} MiB（{pct}%）；优先降 ctx 或 KV 量化，再考虑降 ngl / 换量化。",
+    vram_headroom: "显存还有余量（约 {free}/{total} MiB）；可以尝试提高 ngl 或上下文，再用测速验证。",
+    ctx_over_train: "上下文 {ctx} 超过模型训练上下文 {train}；建议降到 {train} 以内。",
+    ctx_large: "当前上下文 {ctx} tokens，KV 约占 {kv} MiB；长上下文先看 KV 占用。",
+    kv_quant: "当前 KV 缓存约 {kv} MiB（{ctk}/{ctv}）；显存紧张可试 q8_0→q4_0，质量略降。",
+    kv_low: "KV 已经是 {ctk}/{ctv}，继续压缩空间有限；优先降 ctx。",
+    flash_off: "Flash Attn 关闭；llama.cpp 支持时开启通常更省显存、更快。",
+    moe_hint: "检测到 MoE（{experts} experts）；可试 --n-cpu-moe 把专家放内存，显存降、速度也会降。",
+    moe_active: "已使用 --n-cpu-moe：专家在 CPU，优先保证注意力层在 GPU。",
+    parallel: "并发 {parallel} × 每会话 ctx = 总上下文 {ctx}；并发越高总 KV 越大。",
+    bench: "最近一次测速：{tps} tok/s（记录于 ctx {ctx}）。",
+    recommend_hint: "需要按用途 / 质量 / 并发重算一套具体数值：点右上角「一键推荐」。",
+  };
+  const TIP_META = "本机 {gpu} · 显存已用 {used}/{total} MiB · {model} · ngl {ngl}/{layers} · ctx {ctx}";
+
+  function renderTips(data) {
+    tipsLast = data;
+    const meta = $("#tipsMeta");
+    const list = $("#tipsList");
+    if (!meta || !list) return;
+    const f = (data && data.facts) || {};
+    meta.textContent = T(TIP_META, {
+      gpu: f.gpu || T("未检测到"),
+      used: f.vram_used || 0,
+      total: f.vram_total || 0,
+      model: f.model || f.label || "—",
+      ngl: f.ngl ?? "—",
+      layers: f.layers || "—",
+      ctx: f.ctx || "—",
+    });
+    list.replaceChildren();
+    const items = (data && data.items) || [];
+    if (!items.length) {
+      const row = document.createElement("div");
+      row.className = "tip-row tip-info";
+      row.textContent = T("暂无额外建议；先选一个模型。");
+      list.appendChild(row);
+      return;
+    }
+    items.forEach((it) => {
+      const text = TIP_TEXT[it.code] || it.code;
+      const row = document.createElement("div");
+      row.className = "tip-row tip-" + (it.level || "info");
+      const dot = document.createElement("span");
+      dot.className = "tip-dot";
+      dot.textContent = it.level === "warn" ? "▲" : (it.level === "ok" ? "●" : "•");
+      const body = document.createElement("span");
+      body.textContent = T(text, it.values || {});
+      row.appendChild(dot); row.appendChild(body);
+      list.appendChild(row);
+    });
+  }
+
+  async function refreshTips() {
+    if (!state || !state.selected) return;
+    const seq = ++tipsSeq;
+    try {
+      const data = await api("/api/tuning-reference?role=" + encodeURIComponent(state.selected), { cache: "no-store" });
+      if (seq !== tipsSeq) return;
+      renderTips(data);
+    } catch (e) {
+      if (seq !== tipsSeq) return;
+      const meta = $("#tipsMeta");
+      if (meta) meta.textContent = T("读取本机参考失败：{msg}", { msg: e.message });
+    }
+  }
+
+  window.renderTips = renderTips;
+  window.refreshTips = refreshTips;
