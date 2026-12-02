@@ -316,12 +316,17 @@ Linux 上仍然保留：工具审批、信任等级、皮肤、Markdown / KaTeX�
 ```
 llama-local/
 ├── chat-app/            原生外壳（C# WinForms + WebView2）
-│   ├── src/Program.cs
-│   ├── build.ps1
+│   ├── src/*.cs         按类拆开：Program / MainForm / ConsoleForm / Dwm / WindowMemory / DarkMenuRenderer
+│   ├── build.ps1        编译 src/*.cs → llama-chat.exe
 │   └── lib/             编译用的 WebView2 托管库（不入库）
 ├── panel/               控制台（Python 标准库，无第三方依赖）
-│   ├── app.py           HTTP 服务、配置读写、一键推荐、工具执行
+│   ├── app.py           入口：路由分发（do_GET / do_POST）+ main()
+│   ├── ctl.py           工具执行与白名单、信任等级、/api/state 汇总
+│   ├── httpbase.py      输出、静态资源、回环 Host / 同源 Origin / 口令校验
+│   ├── ops.py           应用参数、常驻重启、保活开关、测速
 │   ├── tools.py         文件 / 联网工具与安全护栏
+│   ├── core/            底层模块（jobrunner / keepalive / search / panelproc …）
+│   ├── assets/ui/       控制台前端：render*.js / actions / recommend / trust / theme
 │   ├── ui.html          控制台界面
 │   └── start.cmd
 ├── web/                 对话前端（静态页）
