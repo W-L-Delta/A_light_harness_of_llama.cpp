@@ -43,7 +43,7 @@ import i18n as local_i18n
 from config import (ROOT, CONF, PANEL_DIR, BACKUP_DIR, parse_conf, cfg_get,
                     backup_conf, update_conf, resolve_path)
 from core.gguf import gguf_meta
-from core import authguard, shellguard
+from core import authguard, modellook, shellguard
 from core.paths import inside
 from core.panelpaths import (SCRIPTS, LOGS, PID_FILE, IS_WIN, LAUNCHER, UI_FILE,
                              CREATE_NO_WINDOW, DATA_DIR, SESS_FILE, BENCH_FILE, FS_LIMIT,
@@ -259,6 +259,13 @@ def exec_tool(payload: dict) -> dict:
     return result
 
 
+# 模型外观（主题色 / 聊天背景）—— 路由通过 A.xxx 调用，所以在这里挂成模块级别名
+model_look = modellook.state_look
+save_model_theme = modellook.save_accent
+save_model_background = modellook.save_background
+clear_model_background = modellook.clear_background
+
+
 # --------------------------------------------------------------------------
 # 一键推荐：按卡设置 + 硬件预算（GGUF 解析见 core/gguf.py）
 # --------------------------------------------------------------------------
@@ -389,6 +396,7 @@ def build_state() -> dict:
         "other_files": others,
         "platform": "win" if IS_WIN else "linux",
         "auth": authguard.state_info(values),
+        "modelLook": modellook.state_look(),
         "settings": {
             "threads": as_int(cfg_get(values, "server", "threads", "8"), 8),
             "parallel": as_int(cfg_get(values, "server", "parallel", "1"), 1),

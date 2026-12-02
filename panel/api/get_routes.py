@@ -47,6 +47,28 @@ def get_6_trust_suggest(h, path, query, A):
         return h._error(f"未知模型：{role}", 400)
     return h._json({"ok": True, "role": role, **A.trust_suggestion(values, role)})
 
+def get_model_look(h, path, query, A):
+    """每个模型卡的主题色 / 聊天背景（聊天页启动时读一次）。
+
+    聊天页下拉里的值是模型的 id / alias，而 sidecar 是按 role 存的，
+    所以这里把同一份外观按「role / id / alias」各挂一份，聊天页不必自己猜。
+    """
+    look = A.model_look()
+    out = dict(look)
+    try:
+        models = A.build_models(A.parse_conf())
+    except Exception:  # noqa: BLE001
+        models = {}
+    for role, info in (models or {}).items():
+        entry = look.get(str(role).lower())
+        if not entry or not isinstance(info, dict):
+            continue
+        for key in (info.get("id"), info.get("alias"), role):
+            if key:
+                out.setdefault(str(key), entry)
+    return h._json(out)
+
+
 def get_7_skins(h, path, query, A):
     target = A.SKIN_DIR / "skins.json"
     if not target.exists():
@@ -105,6 +127,7 @@ ROUTES = {
     "/api/models/scan": get_5_models_scan,
     "/api/trust/suggest": get_6_trust_suggest,
     "/api/skins": get_7_skins,
+    "/api/model-look": get_model_look,
     "/api/tools": get_10_tools,
     "/api/tuning-reference": get_12_tuning_reference,
     "/api/fs": get_11_fs,

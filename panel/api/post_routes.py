@@ -530,6 +530,31 @@ def post_24_quit(h, path, payload, A):
     A.threading.Timer(0.3, A.shutdown).start()
     return
 
+def post_model_theme(h, path, payload, A):
+    """设置某个模型卡的主题色（accent 为空 = 用默认主题色）。"""
+    role = str(payload.get("role") or "").strip().lower()
+    try:
+        data = A.save_model_theme(role, payload.get("accent"))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model theme saved for {role}")
+    return h._json({"ok": True, "look": data.get(role, {})})
+
+
+def post_model_background(h, path, payload, A):
+    """上传 / 清除某个模型卡的聊天背景（data URL，和头像一个路子）。"""
+    role = str(payload.get("role") or "").strip().lower()
+    try:
+        if payload.get("clear"):
+            data = A.clear_model_background(role)
+        else:
+            data = A.save_model_background(role, str(payload.get("background") or ""))
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"model background updated for {role}")
+    return h._json({"ok": True, "look": data.get(role, {})})
+
+
 def post_model_avatar(h, path, payload, A):
     role = str(payload.get("role") or "").strip().lower()
     try:
@@ -570,6 +595,8 @@ ROUTES = {
     "/api/debug/log": post_11_debug_log,
     "/api/model-name": post_12_model_name,
     "/api/model-avatar": post_model_avatar,
+    "/api/model-theme": post_model_theme,
+    "/api/model-background": post_model_background,
     "/api/model-prompt": post_13_model_prompt,
     "/api/tools/config": post_14_tools_config,
     "/api/tools/exec": post_15_tools_exec,
