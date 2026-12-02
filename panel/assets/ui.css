@@ -286,10 +286,16 @@
   }
   #jobLog { max-height: 96px; }
   .empty { color: var(--dim); font-size: 12px; }
-  .tips { margin: 2px 0 0; padding-left: 17px; color: var(--muted); font-size: 12px; line-height: 1.75; }
+  .tips { margin: 2px 0 0; padding-left: 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
   .tips li { margin-bottom: 4px; }
   .tips li::marker { color: var(--accent); }
   .tips b { color: #cad7e7; font-weight: 600; }
+  .tips .tip-row { display: flex; gap: 7px; margin-bottom: 5px; }
+  .tips .tip-dot { flex: 0 0 auto; color: var(--dim2); }
+  .tips .tip-warn .tip-dot { color: var(--amber); }
+  .tips .tip-ok .tip-dot { color: var(--green, #4ade80); }
+  .tips .tip-info .tip-dot { color: var(--accent); }
+  .tips-meta { margin: 4px 0 8px; color: var(--dim); font: 10.5px/1.55 var(--mono); overflow-wrap: anywhere; }
 
   /* ---------- test ---------- */
   .test-row { display: flex; gap: 8px; }

@@ -296,6 +296,7 @@
     state.selected = card.dataset.role;
     renderModels();
     fillForm();
+    if (typeof refreshTips === "function") refreshTips();
   });
 
   $("#nglRange").addEventListener("input", () => {
