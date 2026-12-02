@@ -76,19 +76,28 @@ if [ -x "$SERVER_BIN" ]; then
 else
   command -v jq >/dev/null && HAVE_JQ=1 || HAVE_JQ=0
   say "    查询最新版本…"
-  API="https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
+  # 资产规则两端共用：scripts/llama-assets.json
+  ASSETS="$ROOT/scripts/llama-assets.json"
+  [ -f "$ASSETS" ] || die "缺少 scripts/llama-assets.json（两个安装器共用的资产规则）"
+  # 注意 heredoc 的结束符必须顶格（bash 规则），下面几行故意不缩进
+  read -r API PAT AUX AUX_PAT < <(python3 - "$ASSETS" "$BACKEND" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+backend = sys.argv[2]
+spec = (data.get("backends", {}).get("linux", {}) or {}).get(backend)
+if not spec or not spec.get("pattern"):
+    raise SystemExit(f"资产清单里没有 linux/{backend} 的规则")
+aux = spec.get("aux") or "-"
+aux_pat = (data.get("aux", {}).get(aux) or {}).get("pattern", "-") if aux != "-" else "-"
+print(data["api"], spec["pattern"], aux, aux_pat)
+PY
+  ) || die "读取 scripts/llama-assets.json 失败"
   JSON="$( [ "$DRY" = "1" ] && echo '' || curl -fsSL --max-time 40 -H 'User-Agent: llama-local-setup' "$API" )"
 
   if [ "$DRY" = "1" ]; then
     say "    （dry-run：跳过下载）"
   else
-    # 选版本：第一个带对应 Ubuntu 包的 release
-    case "$BACKEND" in
-      cuda)   PAT='-bin-ubuntu-cuda-[0-9.]+-x64\.tar\.gz$' ;;
-      vulkan) PAT='-bin-ubuntu-vulkan-x64\.tar\.gz$' ;;
-      rocm)   PAT='-bin-ubuntu-rocm-[0-9.]+-x64\.tar\.gz$' ;;
-      *)      PAT='-bin-ubuntu-x64\.tar\.gz$' ;;
-    esac
+    # PAT 已由上面的 llama-assets.json 读出（不再在这里硬编码）
 
     read -r TAG URL DIGEST < <(python3 - "$JSON" "$PAT" <<'PY'
 import json, re, sys
@@ -152,13 +161,14 @@ PY
     tar -xzf "$TMP/llama.tar.gz" -C "$BIN_DIR" --strip-components=1 2>/dev/null \
       || tar -xzf "$TMP/llama.tar.gz" -C "$BIN_DIR"
 
-    # CUDA 还需要 cudart
-    if [ "$BACKEND" = "cuda" ]; then
-      CU_URL="$(python3 - "$JSON" <<'PY'
+    # 需要额外运行库的后端（目前是 linux/cuda 的 cudart）：正则来自 llama-assets.json
+    if [ "$AUX" != "-" ] && [ "$AUX_PAT" != "-" ]; then
+      CU_URL="$(python3 - "$JSON" "$AUX_PAT" <<'PY'
 import json, re, sys
+pat = sys.argv[2]
 for rel in json.loads(sys.argv[1]):
     for a in rel.get("assets", []):
-        if re.search(r'^cudart-.*-bin-ubuntu-cuda-[0-9.]+-x64\.tar\.gz$', a["name"]):
+        if re.search(pat, a["name"]):
             print(a["browser_download_url"]); raise SystemExit
 PY
 )"
@@ -169,7 +179,7 @@ PY
         tar -xzf "$TMP/cudart.tar.gz" -C "$TMP/cudart"
         find "$TMP/cudart" -maxdepth 3 -name '*.so*' -exec cp -a {} "$BIN_DIR"/ \;
       else
-        warn "没找到 CUDA cudart 包，CUDA 后端可能缺少运行库"
+        warn "没找到 $AUX 包，$BACKEND 后端可能缺少运行库"
       fi
     fi
 
