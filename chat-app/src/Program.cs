@@ -118,6 +118,8 @@ namespace LlamaChat
             if (consoleForm.WindowState == FormWindowState.Minimized)
                 consoleForm.WindowState = FormWindowState.Normal;
             consoleForm.Show();
+            // 只调 Activate() 时，同进程里后激活的窗口会把它压下去（正是浮出后被主窗遮住的原因）
+            consoleForm.BringToFront();
             consoleForm.Activate();
         }
 
@@ -322,15 +324,16 @@ namespace LlamaChat
                         && int.TryParse(p[2], out x) && int.TryParse(p[3], out y))
                     {
                         if (p.Length > 4) int.TryParse(p[4], out state);
-                        if (state == 2)
+                        if (w > 0 && h > 0)
                         {
-                            f.WindowState = FormWindowState.Maximized;
-                            applied = true;
-                        }
-                        else if (w > 0 && h > 0)
-                        {
+                            // 夹进工作区：以前只夹了尺寸、没夹位置，窗口可能一开就有一截在屏幕外，
+                            // 标题栏被切成半截（README 的「浮出控制台」截图就是这么来的）。
                             Rectangle wa = Screen.FromPoint(new Point(x, y)).WorkingArea;
-                            var rect = new Rectangle(x, y, Math.Min(w, wa.Width), Math.Min(h, wa.Height));
+                            int nw = Math.Min(w, wa.Width);
+                            int nh = Math.Min(h, wa.Height);
+                            int nx = Math.Min(Math.Max(x, wa.Left), wa.Right - nw);
+                            int ny = Math.Min(Math.Max(y, wa.Top), wa.Bottom - nh);
+                            var rect = new Rectangle(nx, ny, nw, nh);
                             bool visible = false;
                             foreach (Screen sc in Screen.AllScreens)
                             {
@@ -343,6 +346,9 @@ namespace LlamaChat
                                 applied = true;
                             }
                         }
+                        // 上次是最大化：先还原 RestoreBounds 再最大化。
+                        // 以前只设 WindowState 不设 Bounds，取消最大化会掉回构造时的尺寸。
+                        if (state == 2 && applied) f.WindowState = FormWindowState.Maximized;
                     }
                 }
             }
@@ -548,7 +554,8 @@ namespace LlamaChat
 
         internal void FloatConsole()
         {
-            Program.OpenConsoleFloat();
+            // 顺序很重要：ShowChatTab() 结尾会 Activate() 主窗口，
+            // 必须放在浮出之前，否则刚弹出的控制台会被主窗口压到下层。
             if (consoleView.CoreWebView2 != null && consoleView.Visible)
             {
                 // 内嵌那份先停掉，否则两个控制台会同时轮询 /api/state（每轮都跑 nvidia-smi）
@@ -556,6 +563,7 @@ namespace LlamaChat
             }
             consoleLoaded = false;
             ShowChatTab();
+            Program.OpenConsoleFloat();
             UpdateMenuState();
         }
 
@@ -649,9 +657,9 @@ namespace LlamaChat
         {
             Text = "llama.cpp 控制台";
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(1280, 860);
+            Size = new Size(1024, 720);                         // 首次是小窗
             MinimumSize = new Size(900, 600);
-            WindowMemory.Restore(this, "console", true);   // 首次铺满，之后按上次的尺寸
+            WindowMemory.Restore(this, "console", false);       // 不再首次铺满；用户放大后会记住
             WindowMemory.Track(this, "console");
             BackColor = Color.FromArgb(11, 14, 20);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
