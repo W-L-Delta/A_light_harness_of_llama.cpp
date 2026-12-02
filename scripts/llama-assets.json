@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "note": "两个安装器（setup.ps1 与 scripts/setup-linux.sh）共用的 llama.cpp 资产选择规则。改这里两端同时生效；发行包仍然按 Windows / Linux 分开打。",
+  "api": "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30",
+  "backends": {
+    "win": {
+      "cuda": {
+        "pattern": "-bin-win-cuda-\\d+\\.\\d+-x64\\.zip$",
+        "aux": "cudart"
+      },
+      "vulkan": {
+        "pattern": "-bin-win-vulkan-x64\\.zip$"
+      }
+    },
+    "linux": {
+      "cuda": {
+        "pattern": "-bin-ubuntu-cuda-[0-9.]+-x64\\.tar\\.gz$",
+        "aux": "cudart_linux"
+      },
+      "vulkan": {
+        "pattern": "-bin-ubuntu-vulkan-x64\\.tar\\.gz$"
+      },
+      "rocm": {
+        "pattern": "-bin-ubuntu-rocm-[0-9.]+-x64\\.tar\\.gz$"
+      },
+      "cpu": {
+        "pattern": "-bin-ubuntu-x64\\.tar\\.gz$"
+      }
+    }
+  },
+  "aux": {
+    "cudart": {
+      "pattern": "^cudart-llama-b\\d+-bin-win-cuda-[0-9.]+-x64\\.zip$",
+      "note": "Windows + CUDA 还要额外拉运行库包；Linux 的 cuda 包已自带"
+    },
+    "cudart_linux": {
+      "pattern": "^cudart-llama-b\\d+-bin-ubuntu-cuda-[0-9.]+-x64\\.tar\\.gz$",
+      "note": "Linux + CUDA 的运行库包（资产名以 cudart- 开头，解压后把 .so* 拷进 bin/cuda）"
+    }
+  },
+  "defaults": {
+    "win": "vulkan",
+    "linux": "cpu"
+  }
+}

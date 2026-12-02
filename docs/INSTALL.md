@@ -1,0 +1,52 @@
+# 安装契约（Windows / Linux 共用）
+
+> 两个发行包**仍然分开**：Windows 包（`llama-local-chat-vX.Y.Z.zip`）不带 Linux 脚本，
+> Linux 包（`...-linux.zip`）带 `setup-linux.sh` / systemd 单元 / 桌面入口。
+> 这份文档约束的是**两个安装器的行为约定**，不是打包方式。
+
+## 为什么需要这份契约
+
+`setup.ps1` 和 `scripts/setup-linux.sh` 是两套实现（PowerShell / bash），
+但**它们要做同一件事**。以前两边各自硬编码「怎么在 GitHub release 里挑包」，
+已经漂移过一次（per_page 30 vs 15、后端枚举不同）。所以：
+
+- **能共享的数据只有一份**：`scripts/llama-assets.json`
+- 两边都不许再写死资产名正则
+
+## 共享数据：`scripts/llama-assets.json`
+
+```jsonc
+{
+  "api": "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30",
+  "backends": {
+    "win":   { "cuda": { "pattern": "...", "aux": "cudart" }, "vulkan": { "pattern": "..." } },
+    "linux": { "cuda": {...}, "vulkan": {...}, "rocm": {...}, "cpu": {...} }
+  },
+  "aux": { "cudart": { "pattern": "..." } },   // Windows + CUDA 的额外运行库包
+  "defaults": { "win": "vulkan", "linux": "cpu" }
+}
+```
+
+- `pattern` 是**正则**，直接匹配 release 资产名（两个脚本都按正规则用）
+- 新增后端：只改这份 JSON，两端同时生效
+- 读取方式：PowerShell `ConvertFrom-Json`；bash 走 `python3`（安装器本来就依赖 python3）
+
+## 两个安装器必须一致的步骤
+
+| 步骤 | 内容 |
+|---|---|
+| 1 | 依赖检查（PowerShell 版本 / curl / python3） |
+| 2 | 按 `llama-assets.json` 选版本与资产 → 下载 → **校验**（GitHub digest 优先，其次 `scripts/llama-bin-hashes.txt`）→ 解包到 `bin/<backend>/` |
+| 3 | 写配置（`scripts/llama.conf.ini`，已存在则保留用户改动） |
+| 4 | 注册后台服务（Windows：计划任务；Linux：systemd 单元）——**平台专属，不共享代码** |
+| 5 | 自检（`llama-server` 能否起来、端口是否监听） |
+
+校验规则：下载下来的包若在 `llama-bin-hashes.txt` 里有 pin，就必须匹配；
+没有 pin 时给出提示（不阻断，但打印实际哈希方便回填）。
+
+## 平台专属部分（不打算合并）
+
+- Windows：拉 WebView2 运行时、用 `csc.exe` 编译 `llama-chat.exe`、注册计划任务
+- Linux：探测 `nvidia-smi` / `lspci` / Vulkan、注册 systemd 单元、装桌面入口
+
+这些没有共同语义，强行抽公共层只会更难读。
