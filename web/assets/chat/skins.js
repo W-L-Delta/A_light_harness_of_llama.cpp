@@ -255,11 +255,16 @@
 
   // 每个模型卡的主题：{accent, image}。由面板在 state 里下发，绑定到 window.__themeCfg
   let lookCache = {};
+  function roleOf(model) {
+    const alias = window.__themeAlias || {};
+    return (model && alias[model]) || model || "";
+  }
   function themeFor(model) {
     const map = window.__themeCfg;
-    if (map && typeof map === "object" && Object.keys(map).length) lookCache = map;
-    const hit = model && lookCache[model];
-    return hit && typeof hit === "object" ? hit : {};
+    // 注意：空对象也要覆盖缓存 —— 用户把最后一个模型外观清掉时，接口会返回 {}
+    if (map && typeof map === "object") lookCache = map;
+    const hit = model && lookCache[roleOf(model)];
+    return hit && typeof hit === "object" ? { ...hit, __role: roleOf(model) } : {};
   }
 
   function tick() {
@@ -272,8 +277,10 @@
     const themeColor = custom.theme || cfg.accent || "";
     // 强调色：模型卡单独配的；没配就跟主题色一致
     const accentColor = custom.accent || cfg.accentColor || "";
-    // sidecar 里的字段叫 background（不是 image）
-    const imageUrl = custom.background || "";
+    // 背景图单独走 URL（带内容 rev，浏览器可长期缓存）；custom.bg 是 rev，不是图本身
+    const imageUrl = custom.bg
+      ? "/api/model-background?role=" + encodeURIComponent(custom.__role || "") + "&rev=" + custom.bg
+      : "";
     const brandName = $("brandName");
     if (brandName) {
       const label = skin.title || "llama.cpp";

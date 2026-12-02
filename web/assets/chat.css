@@ -1,8 +1,14 @@
   :root{
     --bg:#0b0e14; --panel:#11151c; --panel2:#0e1218; --line:#1e2632; --line2:#2a3444;
     --text:#d8dfe9; --dim:#8592a3; --dim2:#5d6a7a;
-    --accent:#4c8dff; --accent-soft:#1b2b47; --green:#3fb950; --red:#f85149; --amber:#d29922;
-    --user-bg:#1d3a63; --user-line:#2a4f83;
+      --accent:#4c8dff; --accent-soft:#1b2b47; --green:#3fb950; --red:#f85149; --amber:#d29922;
+      --user-bg:#1d3a63; --user-line:#2a4f83;
+    /* 主题引擎注入的语义变量的默认值：/api/skins 拉不到时也不能让界面失效 */
+    --bg0:#0b0e14; --bg1:#0a0e16;
+    --field:#0f141b; --hover:#161d27; --sunken:#080b10;
+    --accent-fg:#ffffff; --accent-text:#a9c8ff;
+    --danger-bg:#3a1a1a; --danger-line:#5c2a2a; --danger-fg:#ff9d95;
+    --stripe:rgba(255,255,255,.02); --border:#1e2632; --caption:#000000;
   }
   *{box-sizing:border-box}
   html,body{height:100%}

@@ -36,7 +36,14 @@ function syncSkinCfg() {
 async function loadModelLook() {
   try {
     const look = await apiGet("/api/model-look");
-    if (look && typeof look === "object") window.__themeCfg = look;
+    if (look && typeof look === "object" && look.entries) {
+      // 新形状：{entries: {role: {theme,accent,bg}}, aliases: {id/alias: role}}
+      window.__themeCfg = look.entries;
+      window.__themeAlias = look.aliases || {};
+    } else if (look && typeof look === "object") {
+      window.__themeCfg = look;          // 旧形状兜底
+      window.__themeAlias = {};
+    }
   } catch (e) { /* 面板没起来就先不套自定义主题 */ }
   if (typeof window.__themeRefresh === "function") window.__themeRefresh();
 }

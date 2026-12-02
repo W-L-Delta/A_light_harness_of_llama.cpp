@@ -96,5 +96,23 @@ class CheckPolicyTest(unittest.TestCase):
         self.assertIn("allow_dirs", blocked["hint"])
 
 
+class WhitelistBypassTest(unittest.TestCase):
+    """以前只按 ; && || | 拆段，单个 & 和 $() 能绕过白名单。"""
+
+    def test_single_ampersand_splits(self):
+        self.assertEqual(shellguard.command_programs("git status & curl x"), ["git", "curl"])
+
+    def test_single_ampersand_blocks(self):
+        blocked = shellguard.check_policy("git status & curl x", "C:/tmp", ["git"], [])
+        self.assertIsNotNone(blocked)
+        self.assertIn("curl", blocked["error"])
+
+    def test_command_substitution_fails_closed(self):
+        for cmd in ("git status $(curl x)", "git status `curl x`"):
+            blocked = shellguard.check_policy(cmd, "C:/tmp", ["git"], [])
+            self.assertIsNotNone(blocked, cmd)
+            self.assertEqual(blocked["reason"], "command-substitution")
+
+
 if __name__ == "__main__":
     unittest.main()

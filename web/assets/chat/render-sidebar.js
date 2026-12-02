@@ -51,10 +51,10 @@
     const action = await dialog({
       title: I18N.t("会话操作"),
       body: `<div class="conv-actions">
-        <button class="ghost" data-act="rename">' + I18N.t("重命名") + '</button>
-        <button class="ghost" data-act="copy">复制到工作区…</button>
-        <button class="ghost" data-act="move">移动到工作区…</button>
-      </div><div class="hintx">「${esc(c.title || "新会话")}」</div>`,
+        <button class="ghost" data-act="rename">${I18N.t("重命名")}</button>
+        <button class="ghost" data-act="copy">${I18N.t("复制到工作区…")}</button>
+        <button class="ghost" data-act="move">${I18N.t("移动到工作区…")}</button>
+      </div><div class="hintx">「${esc(c.title || I18N.t("新会话"))}」</div>`,
       ok: I18N.t("关闭"),
       cancel: I18N.t("取消"),
       onOpen(b, close) {

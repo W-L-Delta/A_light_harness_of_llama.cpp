@@ -288,11 +288,18 @@
     const look = lookOf(m && m.role);
     const bg = $("#sModelBg");
     if (bg) {
-      if (look.background) { bg.src = look.background; bg.style.display = ""; }
-      else { bg.removeAttribute("src"); bg.style.display = "none"; }
+      if (look.bg) {
+        // 背景通过独立 URL 取（带 rev，可长期缓存），不再把 data URL 塞进 state
+        bg.src = "/api/model-background?role=" + encodeURIComponent(String((m && m.role) || ""))
+          + "&rev=" + look.bg;
+        bg.style.display = "";
+      } else {
+        bg.removeAttribute("src");
+        bg.style.display = "none";
+      }
     }
     const bh = $("#bgHint");
-    if (bh) bh.textContent = look.background ? T("已设置自定义背景") : T("不传则只显示默认渐变");
+    if (bh) bh.textContent = (look.bg || look.background) ? T("已设置自定义背景") : T("不传则只显示默认渐变");
     // 主题色（全局主色）与强调色（胶囊/按钮）分开显示；
     // 未配置时显示「设置里的默认值」，这样看到的颜色就是实际生效的颜色
     const th = $("#sModelTheme");
@@ -340,8 +347,13 @@
     if (!state.data) state.data = {};
     if (!state.data.modelLook) state.data.modelLook = {};
     const key = String(role || "").toLowerCase();
-    if (look && (look.accent || look.background)) state.data.modelLook[key] = look;
-    else delete state.data.modelLook[key];
+    // 主题色 / 强调色 / 背景 三者任意一个都算「有外观」；
+    // 只写 theme 时（模型外观卡的主题色）不能当成"已清除"，否则拾色器会立刻弹回黑色。
+    if (look && (look.theme || look.accent || look.background || look.bg)) {
+      state.data.modelLook[key] = look;
+    } else {
+      delete state.data.modelLook[key];
+    }
     refreshLook(promptModel);
   }
   function readAvatarFile(file) {

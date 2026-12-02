@@ -90,7 +90,8 @@ def audit(event: dict) -> None:
 #   [shell] allow_commands = git, ls, python
 #   [shell] allow_dirs     = D:\work, /home/me/work
 # --------------------------------------------------------------------------
-_SEGMENT = re.compile(r"(?:;|&&|\|\||\||\n|\r)")
+# 单 & / 单 | 也要拆：只拆 &&/|| 会漏掉 `git status & curl x`（Windows 和 bash 都成立）
+_SEGMENT = re.compile(r"(?:;|&|\||\n|\r)")
 _EXTS = (".exe", ".cmd", ".bat", ".com", ".ps1", ".sh")
 
 
@@ -139,6 +140,15 @@ def check_policy(command: str, workspace: str,
                  allow_commands: list[str], allow_dirs: list[str]) -> dict | None:
     """命中白名单限制就返回 {reason, error, hint}，否则 None。"""
     if allow_commands:
+        # 命令替换（$(...) 和反引号）里的内容无法静态判断是哪个程序 —— 白名单模式下直接拒绝，
+        # 而不是"看着像 git 就放行"。宁可让用户临时清空白名单，也不假装拦住了。
+        if re.search(r"\$\(", command or "") or "`" in (command or ""):
+            return {
+                "reason": "command-substitution",
+                "error": "命令里含 $( ) 或反引号，白名单模式无法可靠解析",
+                "hint": "白名单只支持直接调用程序；确实需要 shell 特性时，临时清空 "
+                        "[shell] allow_commands（并清楚这是在放开限制）",
+            }
         allowed = {str(c).strip().lower() for c in allow_commands if str(c).strip()}
         programs = command_programs(command)
         bad = [p for p in programs if p not in allowed]

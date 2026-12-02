@@ -17,6 +17,23 @@
     --dim: #5d6b7f;
     --accent: #45d6b0;
     --accent-soft: rgba(69, 214, 176, .12);
+    /* 语义变量默认值（深色主题）。theme.js 设了主题色时会用 inline 值覆盖；
+       没设主题色时（全新安装 / 点了「恢复默认」）必须靠这里，否则输入框、进度条、
+       主按钮会因为没有定义而失效。 */
+    --field: #0e141c;
+    --sunken: #0b0f14;
+    --hover: #212b3b;
+    --line-strong: #38465c;
+    --on-accent: #04120e;
+    --accent-strong: #2fb392;
+    --accent-border: rgba(69, 214, 176, .35);
+    --accent-faint: rgba(69, 214, 176, .04);
+    --stripe: rgba(255, 255, 255, .018);
+    /* 别名：JS/主题里也有人用不带连字符的名字 */
+    --panel2: #1a2230;
+    --line2: #263041;
+    --dim2: #5d6b7f;
+    --green: #4ade80;
     --amber: #f0b64b;
     --red: #ef6b6b;
     --blue: #6aa9ff;
