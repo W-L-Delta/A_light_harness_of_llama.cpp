@@ -65,33 +65,35 @@
   function updateMaxtokInfo() {
     const el = $("maxtokInfo");
     if (!el) return;
-    el.textContent = "单轮回答 token 数上限：" + (modelId ? maxtokFor(modelId) : "—");
+    el.textContent = I18N.t("单轮回答 token 数上限：{n}", { n: modelId ? maxtokFor(modelId) : "—" });
   }
 
   function fillSettings() {
     const s = state.settings, w = ws();
     accentCustom = !!(s.accent && s.accent.length);
+    $("sLang").value = s.language || "zh";
     $("sSkin").value = s.skin || "auto";
     $("sAccent").value = s.accent || currentAccent();
-    $("accentHint").textContent = s.accent ? "自定义颜色" : "未自定义";
+    $("accentHint").textContent = s.accent ? I18N.t("自定义颜色") : I18N.t("未自定义");
     $("sSystem").value = s.system;
     $("sUserName").value = s.userName || "";
     $("sUserAvatarImg").src = s.userAvatar || "/assets/avatars/user.png";
     userAvatarDraft = s.userAvatar || "";
     const mp = (cfgPrompt[modelId] || "").trim();
     $("modelPromptHint").textContent = mp
-      ? "当前模型提示词：" + (mp.length > 60 ? mp.slice(0, 60) + "…" : mp) + "（在控制台改）"
-      : "当前模型没有专属提示词（可在控制台「模型提示词」里添加）";
+      ? I18N.t("当前模型提示词：{text}（在控制台改）", { text: mp.length > 60 ? mp.slice(0, 60) + "…" : mp })
+      : I18N.t("当前模型没有专属提示词（可在控制台「模型提示词」里添加）");
     $("sToolLevel").value = toolCfg.level || "off";
     updateToolHint();
     $("sShowSpaces").checked = s.showSpaces !== false;
     $("sumHint").textContent = chatCfg.summarize === false
-      ? "历史摘要：已关闭（在控制台开启）"
-      : "历史摘要：占用超过 " + Math.round((chatCfg.sum_threshold || 0.5) * 100) +
-        "% 时压缩旧对话，保留最近 " + (chatCfg.sum_keep || 4) + " 轮（在控制台调整）";
+      ? I18N.t("历史摘要：已关闭（在控制台开启）")
+      : I18N.t("历史摘要：占用超过 {pct}% 时压缩旧对话，保留最近 {n} 轮（在控制台调整）",
+               { pct: Math.round((chatCfg.sum_threshold || 0.5) * 100), n: chatCfg.sum_keep || 4 });
     $("sRootFolder").value = rootWorkspace();
     $("sWsListing").checked = !!w.includeListing;
     refreshMigrateLegacyBtn();
+    if (window.I18N) I18N.apply(document);
   }
 
   // 旧路径工作区迁入入口：没有可迁移项时置灰，避免点了才发现没事可做

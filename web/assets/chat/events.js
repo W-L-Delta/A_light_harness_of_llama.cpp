@@ -5,14 +5,14 @@
   function updateToolHint() {
     const on = (toolCfg.tools || []).filter((t) => t.enabled).map((t) => t.name);
     const base = toolCfg.level === "off"
-      ? "关闭：新会话默认不带工具"
-      : "新会话默认 " + PERM_LABEL[toolCfg.level] + "（" + on.join(" / ") + "）";
+      ? I18N.t("关闭：新会话默认不带工具")
+      : I18N.t("新会话默认 {perm}（{tools}）", { perm: permText(toolCfg.level), tools: on.join(" / ") });
     const root = sandboxRoot();
-    let hint = base + " · 沙箱根 " + (root || "—");
+    let hint = base + I18N.t(" · 沙箱根 {root}", { root: root || "—" });
     if (!((ws() && ws().folder) || "").trim() && toolCfg.workspace_note) {
       hint += "（⚠ " + toolCfg.workspace_note + "）";
     }
-    hint += " · 单个会话的权限在输入框左边的 🔒 按钮里改";
+    hint += I18N.t(" · 单个会话的权限在输入框左边的 🔒 按钮里改");
     $("toolHint").textContent = hint;
   }
   // 设置弹窗是后来注入的，用事件委托避免绑定时机问题
@@ -279,14 +279,14 @@
     const loadable = loadedIds.has(next);
     if (!loadable) {
       const go = await dialog({
-        title: "这个模型还没载入",
+        title: I18N.t("这个模型还没载入"),
         body: `<div class="dlg-tip">「${esc(nameFor(next))}」目前不在显存里，只有已载入的模型能直接切换。</div>
                <div class="hintx">` +
                (poolCfg.enabled
                  ? "想让它随时可用：去控制台「加载的模型」里给它勾上「常驻」。否则需要把当前模型切成它并重启服务（20~40 秒）。"
                  : "需要打开控制台把当前模型切到它并重启服务（大约 20–40 秒，视模型大小而定）。") +
                `</div>`,
-        ok: "打开控制台",
+        ok: I18N.t("打开控制台"),
         cancel: "取消",
         danger: false,
       });
@@ -346,10 +346,10 @@
       const root = rootWorkspace();
       if (!root) { await ensureRootAndMigrate(); }
       const box = await dialog({
-        title: "新建工作区",
+        title: I18N.t("新建工作区"),
         body: fieldHTML({ id: "nwName", label: "名称", value: "工作区 " + (state.workspaces.length + 1) }) +
               '<div class="hintx">会在总工作区下创建同名子目录。</div>',
-        ok: "创建",
+        ok: I18N.t("创建"),
         onOpen(b, close) {
           b.querySelector("[data-yes]").onclick = () => {
             const name = b.querySelector("#nwName").value.trim() || "工作区";
@@ -392,67 +392,75 @@
   setMask.className = "dlg-mask";
   setMask.style.display = "none";
   setMask.innerHTML = `<div class="dlg" style="width:560px">
-    <div class="dlg-h">设置<span class="spacer"></span><button class="ghost" data-close="1">关闭</button></div>
+    <div class="dlg-h"><span data-i18n="设置">设置</span><span class="spacer"></span><button class="ghost" data-close="1" data-i18n="关闭">关闭</button></div>
     <div class="dlg-b">
       <div class="profile-box">
-        <div class="profile-head">我的资料</div>
-        <div class="fld"><label>名字</label><input id="sUserName" maxlength="20" placeholder="我"></div>
-        <div class="fld"><label>头像</label>
+        <div class="profile-head" data-i18n="我的资料">我的资料</div>
+        <div class="fld"><label data-i18n="名字">名字</label><input id="sUserName" maxlength="20" data-i18n-placeholder="我" placeholder="我"></div>
+        <div class="fld"><label data-i18n="头像">头像</label>
           <div class="rowline">
             <img id="sUserAvatarImg" class="av-preview" alt="">
-            <button id="btnUserAvatar" type="button">上传…</button>
-            <button id="btnUserAvatarReset" type="button">默认</button>
+            <button id="btnUserAvatar" type="button" data-i18n="上传…">上传…</button>
+            <button id="btnUserAvatarReset" type="button" data-i18n="默认">默认</button>
             <input type="file" id="userAvatarFile" accept="image/*" hidden>
           </div>
         </div>
-        <div class="hintx profile-note">仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。</div>
+        <div class="hintx profile-note" data-i18n="仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。">仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。</div>
       </div>
       <hr class="dlg-sep">
-      <div class="fld"><label>皮肤</label>
+      <div class="fld"><label data-i18n="皮肤">皮肤</label>
         <select id="sSkin">
-          <option value="auto">跟随模型（默认）</option>
-          <option value="none">默认 · 纯黑</option>
-          <option value="deepseek">DeepSeek · 深蓝</option>
-          <option value="qwen">Qwen · 天蓝</option>
+          <option value="auto" data-i18n="跟随模型（默认）">跟随模型（默认）</option>
+          <option value="none" data-i18n="默认 · 纯黑">默认 · 纯黑</option>
+          <option value="deepseek" data-i18n="DeepSeek · 深蓝">DeepSeek · 深蓝</option>
+          <option value="qwen" data-i18n="Qwen · 天蓝">Qwen · 天蓝</option>
         </select>
       </div>
-      <div class="fld"><label>强调色</label>
+      <div class="fld"><label data-i18n="强调色">强调色</label>
         <div class="rowline">
           <input id="sAccent" type="color" style="flex:0 0 60px;width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
-          <button id="sAccentAuto">跟随皮肤</button>
+          <button id="sAccentAuto" data-i18n="跟随皮肤">跟随皮肤</button>
           <span class="hintx" style="margin:0" id="accentHint">未自定义</span>
         </div>
       </div>
-      <div class="fld"><label>总工作区</label>
-        <div class="rowline"><input id="sRootFolder"><button data-act="pickRoot" type="button">浏览…</button><button id="sMigrateLegacy" type="button" disabled>迁入旧路径</button></div>
-        <div class="hintx">所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。</div>
+            <div class="fld"><label data-i18n="语言">语言</label>
+        <select id="sLang">
+          <option value="zh">简体中文</option>
+          <option value="en">English</option>
+        </select>
+        <div class="hintx" data-i18n="界面语言。技术日志、后端错误和模型输出暂不翻译。">界面语言。技术日志、后端错误和模型输出暂不翻译。</div>
+      </div>
+<div class="fld"><label data-i18n="总工作区">总工作区</label>
+        <div class="rowline"><input id="sRootFolder"><button data-act="pickRoot" type="button" data-i18n="浏览…">浏览…</button><button id="sMigrateLegacy" type="button" disabled data-i18n="迁入旧路径">迁入旧路径</button></div>
+        <div class="hintx" data-i18n="所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。">所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。</div>
       </div>
       <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 14px">
-        <input type="checkbox" id="sWsListing" style="width:auto"> 把目录清单放进上下文
+        <input type="checkbox" id="sWsListing" style="width:auto"> <span data-i18n="把目录清单放进上下文">把目录清单放进上下文</span>
       </label>
-      <div class="fld"><label>系统提示词</label><textarea id="sSystem" rows="3" style="width:100%"></textarea></div>
+      <div class="fld"><label data-i18n="系统提示词">系统提示词</label><textarea id="sSystem" rows="3" style="width:100%"></textarea></div>
       <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 10px">
-        <input type="checkbox" id="sShowSpaces" style="width:auto"> 代码块里用「·」显示空格
+        <input type="checkbox" id="sShowSpaces" style="width:auto"> <span data-i18n="代码块里用「·」显示空格">代码块里用「·」显示空格</span>
       </label>
       <div class="hintx" id="sumHint">—</div>
-      <div class="fld"><label>新会话默认工具权限</label>
+      <div class="fld"><label data-i18n="新会话默认工具权限">新会话默认工具权限</label>
         <select id="sToolLevel">
-          <option value="off">关闭</option>
-          <option value="read">只读（列目录 / 读文件 / 搜索）</option>
-          <option value="write">工作区可写（+ 写文件 / 改文件 / 删除）</option>
-          <option value="full">完全访问（+ 执行命令）</option>
+          <option value="off" data-i18n="权限关闭">关闭</option>
+          <option value="read" data-i18n="只读（列目录 / 读文件 / 搜索）">只读（列目录 / 读文件 / 搜索）</option>
+          <option value="write" data-i18n="工作区可写（+ 写文件 / 改文件 / 删除）">工作区可写（+ 写文件 / 改文件 / 删除）</option>
+          <option value="full" data-i18n="完全访问（+ 执行命令）">完全访问（+ 执行命令）</option>
         </select>
       </div>
       <div class="hintx" id="toolHint">—</div>
       <div class="hintx" id="modelPromptHint">—</div>
-      <div class="hintx">temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。</div>
+      <div class="hintx" data-i18n="temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。">temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。</div>
     </div>
     <div class="dlg-f">
-      <button class="danger" id="sDelete">删除当前工作区</button><span class="spacer"></span>
-      <button id="sReset">恢复默认</button><button class="primary" id="sSave">保存</button>
+      <button class="danger" id="sDelete" data-i18n="删除当前工作区">删除当前工作区</button><span class="spacer"></span>
+      <button id="sReset" data-i18n="恢复默认">恢复默认</button><button class="primary" id="sSave" data-i18n="保存">保存</button>
     </div>
   </div>`;
   document.body.appendChild(setMask);
+  if (window.I18N) I18N.apply(setMask);
   const setClose = () => { setMask.style.display = "none"; };
   // Esc 关闭设置弹窗（与 dialog 行为一致）：输入法组合中不关，
   // 更上层还开着子对话框时也不关（交给子对话框自己的 Esc 处理）
@@ -560,6 +568,7 @@
         skin: $("sSkin").value || "auto",
         accent: accentCustom ? ($("sAccent").value || "") : "",
         includeListing: $("sWsListing").checked,
+        language: $("sLang").value === "en" ? "en" : "zh",
       };
       const w = ws();
       let migration = null;
@@ -578,7 +587,9 @@
       s.showSpaces = draft.showSpaces;
       s.skin = draft.skin;
       s.accent = draft.accent;
+      s.language = draft.language;
       w.includeListing = draft.includeListing;
+      I18N.setLang(draft.language, { persist: true });
 
       save(); syncSkinCfg(); renderAll(); connect(); setClose();
       // 迁移失败/目录缺失的提示放在最后，不能被「设置已保存」覆盖
@@ -593,12 +604,13 @@
     state.settings = Object.assign({}, DEF_SETTINGS, { rootWorkspace: keepRoot });
     accentCustom = false;
     userAvatarDraft = "";
-    save(); syncSkinCfg(); fillSettings(); connect(); toast("已恢复默认设置");
+    I18N.setLang("zh", { persist: true });
+    save(); syncSkinCfg(); renderAll(); connect(); toast(I18N.t("已恢复默认设置"));
   };
   $("sDelete").onclick = async () => {
     const w = ws();
     if (state.workspaces.length <= 1) { toast("至少保留一个工作区"); return; }
-    const ok = await confirmDlg("删除工作区", `删除「${w.name}」及其 ${w.convs.length} 个会话？此操作不可撤销。`);
+    const ok = await confirmDlg(I18N.t("删除工作区"), I18N.t("删除「{name}」及其 {n} 个会话？此操作不可撤销。", { name: w.name, n: w.convs.length }));
     if (!ok) return;
     state.workspaces = state.workspaces.filter((x) => x.id !== w.id);
     state.activeWs = state.workspaces[0].id;

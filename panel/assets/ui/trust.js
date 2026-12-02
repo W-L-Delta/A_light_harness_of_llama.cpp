@@ -20,15 +20,17 @@
   function renderTrust() {
     const m = trustCard();
     const level = m.trust || "standard";
-    $("#trustWho").textContent = m.label ? "当前卡片：" + m.label : "—";
+    $("#trustWho").textContent = m.label ? T("当前卡片：{label}", { label: m.label }) : "—";
     document.querySelectorAll("#trustPills button").forEach((b) => {
       b.classList.toggle("on", b.dataset.trust === level);
     });
     const ask = m.trust_ask || (TRUST_META[level] || {}).ask || "kind";
     const steps = m.trust_steps || (TRUST_META[level] || {}).steps || 8;
-    $("#trustLine").innerHTML = "询问：<b>" + esc(TRUST_ASK_TEXT[ask] || ask)
-      + "</b> · 最多 <b>" + steps + "</b> 步"
-      + (level === "custom" ? "" : "（" + esc((TRUST_META[level] || {}).desc || "") + "）");
+    $("#trustLine").innerHTML = T("询问：<b>{ask}</b> · 最多 <b>{steps}</b> 步", {
+      ask: esc(T(TRUST_ASK_TEXT[ask] || ask)),
+      steps: steps,
+    })
+      + (level === "custom" ? "" : T("（{desc}）", { desc: esc(T((TRUST_META[level] || {}).desc || "")) }));
     $("#trustCustom").style.display = level === "custom" ? "flex" : "none";
     if (level === "custom") {
       $("#trustAsk").value = ask;
@@ -51,16 +53,19 @@
         return;
       }
     }
-    const reasons = (j.reasons || []).join(" · ");
+    const reasons = (j.reasons || []).map(trustReasonText).join(" · ");
     const manual = m && m.trust_explicit && m.trust !== j.level;
-    $("#trustAuto").innerHTML = "自动判定：<b>" + esc(j.label || j.level) + "</b>（" + esc(reasons) + "）"
-      + (manual ? " · 当前为手动选择" : "")
-      + (j.lenient_ok ? "<br>这个模型能力足以用「宽松」——但宽松等于基本不设防，想清楚再选。" : "");
+    $("#trustAuto").innerHTML = T("自动判定：<b>{label}</b>（{reasons}）", {
+      label: esc(T(j.label || j.level)),
+      reasons: esc(reasons),
+    })
+      + (manual ? T(" · 当前为手动选择") : "")
+      + (j.lenient_ok ? "<br>" + esc(T("这个模型能力足以用「宽松」——但宽松等于基本不设防，想清楚再选。")) : "");
   }
 
   async function setTrust(level, ask, steps) {
     const m = trustCard();
-    if (!m || !m.exists) { toast("先选一张有模型文件的卡", true); return; }
+    if (!m || !m.exists) { toast(T("先选一张有模型文件的卡"), true); return; }
     const payload = { model: state.selected, trust: level };
     if (level === "custom") {
       payload.ask = ask || $("#trustAsk").value;
@@ -73,7 +78,7 @@
       });
       trustSuggestCache[state.selected] = null;
       await refresh();
-      toast("信任等级已改：" + ((TRUST_META[level] || {}).label || level));
+      toast(T("信任等级已改：{label}", { label: T((TRUST_META[level] || {}).label || level) }));
     } catch (e) { toast(e.message, true); }
   }
 
@@ -89,8 +94,10 @@
       }
       const cur = trustCard().trust || "standard";
       if (TRUST_RANK[level] > TRUST_RANK[cur]
-        && !confirm("放宽到「" + TRUST_META[level].label + "」：" + TRUST_META[level].desc
-          + "\n\n模型误操作的机会会变大，确定改吗？")) return;
+        && !confirm(T("放宽到「{label}」：{desc}\n\n模型误操作的机会会变大，确定改吗？", {
+          label: T(TRUST_META[level].label),
+          desc: T(TRUST_META[level].desc),
+        }))) return;
       setTrust(level);
     });
   });
