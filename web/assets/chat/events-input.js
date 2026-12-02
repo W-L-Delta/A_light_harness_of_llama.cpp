@@ -3,28 +3,7 @@
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
   // ---- 代码块：手动包裹 + 粘贴自动识别 ----
-  function looksLikeCode(text) {
-    const raw = text.replace(/\r/g, "");
-    const lines = raw.split("\n").filter((l) => l.trim());
-    if (!lines.length) return false;
-    const symbols = (raw.match(/[(){}\[\];<>=]/g) || []).length;
-    const nonspace = raw.replace(/\s/g, "").length || 1;
-    if (lines.length === 1 && !(raw.length >= 40 && symbols / nonspace > 0.06)) return false;
-    const cjk = (raw.match(/[\u4e00-\u9fff]/g) || []).length;
-    if (cjk / nonspace > 0.4) return false;
-    const KW = /(^\s*(#include|def |class |function |import |from |package |public |private |return |const |let |var |if |for |while |switch |case |SELECT|INSERT|UPDATE|DELETE|CREATE|<\/?[a-z]+))/i;
-    let hit = 0;
-    for (const line of lines) {
-      const t = line.trim();
-      if (KW.test(line)) { hit++; continue; }
-      if (/^\s{2,}\S/.test(line)) { hit++; continue; }
-      if (/(=>|::|->|==|!=|<=|>=|\+=|\+\+|&&|\|\||\/\/|\/\*|;\s*$|[,{]\s*$)/.test(t)) { hit++; continue; }
-      if (/[{}();\[\]]/.test(t) && /[=<>]/.test(t)) hit++;
-    }
-    return hit / lines.length >= 0.6;
-  }
-
-  const CODE_LANG = { py: "python", js: "js", ts: "ts", json: "json", c: "c", h: "c",
+    const CODE_LANG = { py: "python", js: "js", ts: "ts", json: "json", c: "c", h: "c",
     cpp: "cpp", hpp: "cpp", cs: "csharp", java: "java", go: "go", rs: "rust",
     sql: "sql", html: "html", css: "css", ps1: "powershell", sh: "bash", bat: "bat",
     yml: "yaml", yaml: "yaml", ini: "ini", toml: "toml", md: "markdown" };
@@ -208,7 +187,6 @@
   });
 
   // ---- 显式导出：classic script 之间只通过这份清单通信 ----
-  window.looksLikeCode = looksLikeCode;
   window.fence = fence;
   window.insertAtCursor = insertAtCursor;
   window.wrapAsCode = wrapAsCode;
