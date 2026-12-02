@@ -173,6 +173,7 @@
     "背景/面板/文字整套按它推导；未设置时用设置里的默认主题色": "The whole palette (background/panels/text) is derived from it; falls back to the default theme colour",
     "自定义强调色": "Custom accent colour",
     "跟随主题色": "Follows the theme colour",
+    "（未配置）": " (not configured)",
     "跟随设置里的默认主题色": "Follows the default theme colour in settings",
     "关闭面板": "Close panel",
     "是否同时停止模型服务？停掉的话保活任务会关闭，下次打开面板时自动恢复。":

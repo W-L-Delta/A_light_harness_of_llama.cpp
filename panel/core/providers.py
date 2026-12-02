@@ -24,6 +24,7 @@ from __future__ import annotations
 import html as html_mod
 import json
 import re
+import time
 import urllib.parse
 
 from core import net
@@ -91,6 +92,23 @@ def _json_body(body: str, who: str):
         raise RuntimeError(f"{who} 返回的不是 JSON（检查地址/鉴权，或接口是否改版）") from None
 
 
+# 每个引擎可以有自己的超时：timeout_<engine> > 全局 [web] timeout > 15，夹在 2..120 秒。
+# 为什么需要：SearXNG 是本机的、应当快失败（默认 8s）；而 arXiv/Wikipedia 走公网，
+# 共用一个大超时会让"某个慢引擎"拖住整条链。
+_ENGINES = ("searxng", "custom", "wiki", "github", "arxiv", "hn")
+
+
+def engine_timeout(engine: str) -> float:
+    raw = WEB.get(f"timeout_{engine}")
+    if raw in (None, ""):
+        raw = WEB.get("timeout", 15)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        val = 15.0
+    return max(2.0, min(120.0, val))
+
+
 def is_loopback(url: str) -> bool:
     """用户自己填的本机端点（127.0.0.1 / localhost）要放行 SSRF 拦截。"""
     try:
@@ -114,7 +132,8 @@ def searxng_fetch(query: str, n: int) -> list[Row]:
     url = (f"{base}/search?q={urllib.parse.quote(query)}"
            f"&format=json&safesearch=0&language=auto")
     try:
-        _final, _ctype, body = net._http_get(url, trusted_local=is_loopback(base))
+        _final, _ctype, body = net._http_get(
+            url, timeout=engine_timeout("searxng"), trusted_local=is_loopback(base))
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"SearXNG 请求失败：{type(exc).__name__}: {exc}"[:200]) from exc
     rows = rows_from_payload(_json_body(body, "SearXNG"), n)
@@ -155,7 +174,8 @@ def custom_fetch(query: str, n: int) -> list[Row]:
         # 模板里没有占位符时，退化成把查询词拼到末尾，避免「配了却永远搜同一个词」
         url += ("&" if "?" in url else "?") + "q=" + quoted
     try:
-        _final, _ctype, body = net._http_get(url, headers=custom_headers())
+        _final, _ctype, body = net._http_get(
+            url, timeout=engine_timeout("custom"), headers=custom_headers())
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"自定义搜索 API 请求失败：{type(exc).__name__}: {exc}"[:200]) from exc
     rows = rows_from_payload(_json_body(body, "自定义搜索 API"), n)
@@ -194,7 +214,7 @@ def wiki_fetch(query: str, n: int) -> list[Row]:
     url = ("https://%s.wikipedia.org/w/api.php?action=query&list=search&srsearch=%s"
            "&format=json&srlimit=%d&utf8=1" % (lang, urllib.parse.quote(query), max(1, n)))
     try:
-        _final, _ctype, body = net._http_get(url, timeout=max(6.0, float(WEB.get("timeout", 15))))
+        _final, _ctype, body = net._http_get(url, timeout=engine_timeout("wiki"))
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"Wikipedia 请求失败：{type(exc).__name__}: {exc}"[:200]) from exc
     payload = _json_body(body, "Wikipedia")
@@ -217,7 +237,8 @@ def github_fetch(query: str, n: int) -> list[Row]:
            % (urllib.parse.quote(query), max(1, n)))
     try:
         _final, _ctype, body = net._http_get(
-            url, headers={"Accept": "application/vnd.github+json"})
+            url, timeout=engine_timeout("github"),
+            headers={"Accept": "application/vnd.github+json"})
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"GitHub 请求失败：{type(exc).__name__}: {exc}"[:200]) from exc
     rows = rows_from_payload(_json_body(body, "GitHub"), n)
@@ -237,7 +258,7 @@ def arxiv_fetch(query: str, n: int) -> list[Row]:
     url = ("http://export.arxiv.org/api/query?search_query=all:%s&max_results=%d"
            % (urllib.parse.quote(query), max(1, n)))
     try:
-        _final, _ctype, body = net._http_get(url)
+        _final, _ctype, body = net._http_get(url, timeout=engine_timeout("arxiv"))
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"arXiv 请求失败：{type(exc).__name__}: {exc}"[:200]) from exc
     rows: list[Row] = []
@@ -261,7 +282,7 @@ def hn_fetch(query: str, n: int) -> list[Row]:
     url = ("https://hn.algolia.com/api/v1/search?query=%s&hitsPerPage=%d"
            % (urllib.parse.quote(query), max(1, n)))
     try:
-        _final, _ctype, body = net._http_get(url)
+        _final, _ctype, body = net._http_get(url, timeout=engine_timeout("hn"))
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"Hacker News 请求失败：{type(exc).__name__}: {exc}"[:200]) from exc
     payload = _json_body(body, "Hacker News")
