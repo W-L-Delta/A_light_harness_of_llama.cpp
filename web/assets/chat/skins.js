@@ -33,14 +33,14 @@
 
   function postTheme(skin) {
     const wv = window.chrome && window.chrome.webview;
-    if (!wv) return;
+    if (!wv || !skin) return;
     try {
       wv.postMessage(JSON.stringify({
         type: "theme",
         caption: skin.caption,
         text: skin.text,
         border: skin.border || "#1e2632",
-        accent: skin.accent
+        accent: skin.accent,
       }));
     } catch (e) {}
   }
@@ -59,27 +59,150 @@
     active = 1 - active;
   }
 
+  // 把「一个主题色」推导成整套配色。
+  // 亮/暗由底色明度决定：深色底配浅字，浅色底配深字（文字始终是 tinted 中性色，不是纯黑纯白）。
+  const VARS = ["--bg", "--bg0", "--bg1", "--panel", "--panel2", "--line", "--line2",
+    "--text", "--dim", "--dim2", "--accent", "--accent-soft", "--user-bg", "--user-line",
+    "--border", "--caption",
+    // 语义变量：控件底色 / 悬停 / 深底 / 强调色上的文字 / 危险色 / 条纹
+    "--field", "--hover", "--sunken", "--accent-fg", "--accent-text",
+    "--danger-bg", "--danger-line", "--danger-fg", "--stripe"];
+
+  function hexToHsl(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let h = 0, s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0));
+      else if (max === g) h = ((b - r) / d + 2);
+      else h = ((r - g) / d + 4);
+      h *= 60;
+    }
+    return { h, s: s * 100, l: l * 100 };
+  }
+  const hsl = (h, s, l) => "hsl(" + h.toFixed(0) + ", " + Math.max(0, Math.min(100, s)).toFixed(0) + "%, "
+    + Math.max(0, Math.min(100, l)).toFixed(0) + "%)";
+  const hsla = (h, s, l, a) => "hsla(" + h.toFixed(0) + ", " + Math.max(0, Math.min(100, s)).toFixed(0) + "%, "
+    + Math.max(0, Math.min(100, l)).toFixed(0) + "%, " + a + ")";
+
+  function derivePalette(hex) {
+    const c = hexToHsl(hex);
+    if (!c) return null;
+    const light = c.l > 58;          // 浅底 → 深字
+    const base = /^#?[0-9a-f]{6}$/i.test(String(hex).trim())
+      ? (String(hex).trim()[0] === "#" ? String(hex).trim() : "#" + String(hex).trim())
+      : "#000000";
+    if (light) {
+      return {
+        "--bg": hsl(c.h, c.s * 0.30, 97),
+        "--bg0": hsl(c.h, c.s * 0.28, 96),
+        "--bg1": hsl(c.h, c.s * 0.32, 90),
+        "--panel": hsla(c.h, c.s * 0.20, 100, 0.86),
+        "--panel2": hsla(c.h, c.s * 0.20, 99, 0.72),
+        "--line": hsla(c.h, c.s * 0.30, 25, 0.14),
+        "--line2": hsla(c.h, c.s * 0.30, 25, 0.22),
+        "--text": hsl(c.h, c.s * 0.35, 12),
+        "--dim": hsl(c.h, c.s * 0.25, 38),
+        "--dim2": hsl(c.h, c.s * 0.20, 52),
+        "--accent": base,
+        "--accent-soft": hsla(c.h, c.s, 45, 0.18),
+        "--user-bg": hsla(c.h, c.s * 0.55, 92, 0.90),
+        "--user-line": hsla(c.h, c.s * 0.55, 55, 0.55),
+        "--border": hsl(c.h, c.s * 0.30, 78),
+        "--caption": hsl(c.h, c.s * 0.30, 96),
+        "--field": hsl(c.h, c.s * 0.22, 100),
+        "--hover": hsl(c.h, c.s * 0.22, 95),
+        "--sunken": hsl(c.h, c.s * 0.22, 94),
+        "--accent-fg": c.l > 72 ? hsl(c.h, c.s * 0.40, 10) : "#ffffff",
+        "--accent-text": hsl(c.h, c.s * 0.55, 34),
+        "--danger-bg": hsl(0, 60, 96),
+        "--danger-line": hsl(0, 55, 78),
+        "--danger-fg": hsl(0, 62, 38),
+        "--stripe": "rgba(0, 0, 0, 0.03)",
+      };
+    }
+    return {
+      "--bg": hsl(c.h, c.s * 0.45, 5),
+      "--bg0": hsl(c.h, c.s * 0.45, 5),
+      "--bg1": hsl(c.h, c.s * 0.42, 11),
+      "--panel": hsla(c.h, c.s * 0.35, 8, 0.80),
+      "--panel2": hsla(c.h, c.s * 0.30, 7, 0.72),
+      "--line": hsla(c.h, c.s * 0.45, 60, 0.14),
+      "--line2": hsla(c.h, c.s * 0.45, 65, 0.22),
+      "--text": hsl(c.h, c.s * 0.18, 94),
+      "--dim": hsl(c.h, c.s * 0.16, 66),
+      "--dim2": hsl(c.h, c.s * 0.14, 50),
+      "--accent": base,
+      "--accent-soft": hsla(c.h, c.s, 45, 0.22),
+      "--user-bg": hsla(c.h, c.s * 0.50, 20, 0.62),
+      "--user-line": hsla(c.h, c.s * 0.55, 45, 0.55),
+      "--border": hsl(c.h, c.s * 0.35, 16),
+      "--caption": hsl(c.h, c.s * 0.45, 5),
+      "--field": hsl(c.h, c.s * 0.38, 7),
+      "--hover": hsl(c.h, c.s * 0.40, 12),
+      "--sunken": hsl(c.h, c.s * 0.42, 4),
+      "--accent-fg": c.l > 72 ? hsl(c.h, c.s * 0.40, 10) : "#ffffff",
+      "--accent-text": hsl(c.h, c.s * 0.65, 78),
+      "--danger-bg": hsl(0, 45, 14),
+      "--danger-line": hsl(0, 40, 30),
+      "--danger-fg": hsl(0, 75, 76),
+      "--stripe": "rgba(255, 255, 255, 0.03)",
+    };
+  }
+
+  // 默认主题（没设主题色）时的整份变量，来自 /api/skins 的 default 家族
+  function defaultVars(skin) {
+    return {
+      "--bg": skin.bg0,
+      "--bg0": skin.bg0,
+      "--bg1": skin.bg1,
+      "--panel": skin.panel,
+      "--panel2": skin.panel2,
+      "--line": skin.line,
+      "--line2": skin.line2,
+      "--text": skin.text,
+      "--dim": skin.dim,
+      "--dim2": skin.dim2 || skin.dim,
+      "--accent": skin.accent,
+      "--accent-soft": skin.accentSoft,
+      "--user-bg": skin.userBg,
+      "--user-line": skin.userLine,
+      "--border": skin.border || "#1e2632",
+      "--caption": skin.caption || "#000000",
+      "--field": skin.field || "#0f141b",
+      "--hover": skin.hover || "#161d27",
+      "--sunken": skin.sunken || "#080b10",
+      "--accent-fg": skin.accentFg || "#ffffff",
+      "--accent-text": skin.accentText || "#a9c8ff",
+      "--danger-bg": skin.dangerBg || "#3a1a1a",
+      "--danger-line": skin.dangerLine || "#5c2a2a",
+      "--danger-fg": skin.dangerFg || "#ff9d95",
+      "--stripe": skin.stripe || "rgba(255, 255, 255, 0.02)",
+    };
+  }
+
   function applySkin(skin, accent, imageUrl) {
     if (!skin) return;
-    setVar("--bg", skin.bg0);
-    setVar("--bg0", skin.bg0);
-    setVar("--bg1", skin.bg1);
-    setVar("--panel", skin.panel);
-    setVar("--panel2", skin.panel2);
-    setVar("--line", skin.line);
-    setVar("--line2", skin.line2);
-    setVar("--text", skin.text);
-    setVar("--dim", skin.dim);
-    setVar("--accent", (accent || skin.accent));
-    setVar("--accent-soft", accent ? (hexToRgba(accent, 0.18) || skin.accentSoft) : skin.accentSoft);
-    setVar("--user-bg", skin.userBg);
-    setVar("--user-line", skin.userLine);
+    // 主题色是「整套配色」的种子：背景、面板、边框、文字一起按它推导
+    const vars = (accent && derivePalette(accent)) || defaultVars(skin);
+    VARS.forEach((k) => setVar(k, vars[k]));
     crossfade(imageUrl || "");
     const tint = $("tint");
     if (tint) tint.style.opacity = imageUrl ? String(skin.tint || 0.55) : "1";
     const logo = $("brandLogo");
     if (logo && skin.logo) logo.src = LOGO_DIR + skin.logo;
-    postTheme(skin);
+    postTheme({
+      caption: vars["--caption"],
+      text: vars["--text"],
+      border: vars["--border"],
+      accent: vars["--accent"],
+    });
   }
 
   function currentModel() {
