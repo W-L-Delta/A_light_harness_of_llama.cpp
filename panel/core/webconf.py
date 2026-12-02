@@ -5,7 +5,7 @@ set_web_config() 只做就地 update，不重新绑定，所以各处 import 到
 """
 from __future__ import annotations
 
-# 联网配置由 app.py 从 [web] 段注入
+# 联网配置由 ctl.py 在调用工具前从 [web] 段注入
 WEB = {
     "enabled": False,
     "engine": "bing",

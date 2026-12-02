@@ -9,7 +9,8 @@
 所有写操作与命令执行在对话程序里都会先弹审批框，用户点了才真正执行。
 
 网络能力已按职责拆到 panel/core/，本文件不再直接实现：
-    core/search.py    搜索：引擎池/熔断、结果清洗打分、摘要抓取、web_search()
+    core/search*.py   搜索：引擎池/熔断（search_engines）、解析与摘要（search_parse）、
+                      打分排序与 web_search()（search）
     core/fetch.py     抓取：Edge 渲染、站点接口、Jina Reader、PDF、web_fetch()
     core/net.py       SSRF 护栏、URL 校验、opener、_http_get()
     core/htmltext.py  HTML → 纯文本 / 正文提取
@@ -265,7 +266,7 @@ def _run_shell(cmd: str, workspace: str) -> tuple[int, str, bool]:
     communicate()，而那个 communicate 不带超时 —— 只要命令留下的孙进程还握着
     stdout 管道，就会一直等到它退出（实测 timeout=1 实际等了 8 秒）。真实命令里
     ``start /b``、``python -m http.server`` 这类都会留下这种子进程，结果是
-    工具调用永久挂住、聊天页一直转圈。同项目 app.py 的 JobRunner 就是为这个坑改成写文件的。
+    工具调用永久挂住、聊天页一直转圈。同项目 core/jobrunner.py 的 JobRunner 就是为这个坑改成写文件的。
     """
     argv = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd]
             if IS_WIN else ["bash", "-lc", cmd])

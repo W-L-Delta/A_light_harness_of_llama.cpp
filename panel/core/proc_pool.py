@@ -1,6 +1,7 @@
 """多模型常驻池：配置解析、端口分配与探测、实例状态与启停命令。"""
 from __future__ import annotations
 
+import re
 import subprocess
 
 from config import PANEL_DIR, cfg_get, parse_conf
@@ -143,7 +144,7 @@ def port_owner_hint(port: int) -> str:
         text = decode_bytes(out.stdout)
         for line in text.splitlines():
             if f":{port} " in line or line.rstrip().endswith(f":{port}"):
-                m = __import__("re").search(r'\("([^"]+)",pid=(\d+)', line)
+                m = re.search(r'\("([^"]+)",pid=(\d+)', line)
                 if m:
                     return f"{m.group(1)} (PID {m.group(2)})"
     except Exception:  # noqa: BLE001
