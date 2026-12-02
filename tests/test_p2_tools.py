@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "panel"))
 
 import tools  # noqa: E402
+from core import net as net_mod  # noqa: E402
 
 RSS_OK = (
     '<rss><channel><item><title>alpha beta</title>'
@@ -45,20 +46,20 @@ class _WebTestCase(unittest.TestCase):
 
 class SearchFailureTest(_WebTestCase):
     def test_fetch_pool_raises_runtime_error_not_name_error(self):
-        with mock.patch.object(tools, "_http_get", side_effect=OSError("network down")):
+        with mock.patch.object(net_mod, "_http_get", side_effect=OSError("network down")):
             with self.assertRaises(RuntimeError) as ctx:
                 tools._fetch_pool("alpha", 1, "bing")
         self.assertIn("network down", str(ctx.exception))
         self.assertIn("bing", str(ctx.exception))
 
     def test_360_fetch_pool_reports_failure(self):
-        with mock.patch.object(tools, "_http_get", side_effect=OSError("network down")):
+        with mock.patch.object(net_mod, "_http_get", side_effect=OSError("network down")):
             with self.assertRaises(RuntimeError) as ctx:
                 tools._fetch_pool("alpha", 1, "360")
         self.assertIn("360", str(ctx.exception))
 
     def test_all_engines_failed_branch_reachable(self):
-        with mock.patch.object(tools, "_http_get", side_effect=OSError("network down")):
+        with mock.patch.object(net_mod, "_http_get", side_effect=OSError("network down")):
             with self.assertRaises(ValueError) as ctx:
                 tools.web_search("alpha")
         message = str(ctx.exception)
@@ -74,7 +75,7 @@ class SearchFailureTest(_WebTestCase):
             calls.append(url)
             return ("https://cn.bing.com/search", "application/rss+xml", RSS_OK)
 
-        with mock.patch.object(tools, "_http_get", side_effect=fake_http):
+        with mock.patch.object(net_mod, "_http_get", side_effect=fake_http):
             first = tools.web_search("alpha")
             after_first = len(calls)
             second = tools.web_search("alpha")
@@ -88,7 +89,7 @@ class SnippetEngineLabelTest(_WebTestCase):
     def test_shows_engine_name_not_final_url(self):
         rows = [("示例标题", "https://example.com/a", "示例描述")]
         fake_fetch = lambda *a, **k: (rows, "https://cn.bing.com/search?q=example", "bing")
-        with mock.patch.object(tools, "safe_url", lambda url: url), \
+        with mock.patch.object(net_mod, "safe_url", lambda url: url), \
              mock.patch.object(tools, "_fetch_pool", side_effect=fake_fetch):
             text = tools.search_snippets("https://example.com/page")
         first_line = text.splitlines()[0]
@@ -98,7 +99,7 @@ class SnippetEngineLabelTest(_WebTestCase):
     def test_360_engine_label(self):
         rows = [("示例标题", "https://example.com/a", "")]
         fake_fetch = lambda *a, **k: (rows, "https://www.so.com/s?q=x", "360")
-        with mock.patch.object(tools, "safe_url", lambda url: url), \
+        with mock.patch.object(net_mod, "safe_url", lambda url: url), \
              mock.patch.object(tools, "_fetch_pool", side_effect=fake_fetch):
             text = tools.search_snippets("https://example.com/page")
         self.assertIn("引擎：360", text.splitlines()[0])
