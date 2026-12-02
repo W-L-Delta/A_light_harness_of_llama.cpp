@@ -525,6 +525,62 @@ def post_22_test(h, path, payload, A):
 def post_23_keepalive(h, path, payload, A):
     return h._keepalive(payload)
 
+def _stop_all_servers(A) -> dict:
+    """停掉常驻集合或单实例；返回 stopped/failed（不发响应，供收尾流程复用）。"""
+    values = A.parse_conf()
+    pool = A.pool_cfg(values)
+    if pool["enabled"]:
+        ports = A.pool_port_map(values)
+        stopped, failed = [], []
+        for role in pool["models"]:
+            port = ports.get(role)
+            if not port or not A.health(port):
+                continue
+            if A.stop_pool_instance(port):
+                stopped.append(f"{role}:{port}")
+            else:
+                failed.append(f"{role}:{port}")
+        return {"stopped": stopped, "failed": failed}
+    try:
+        done = A.subprocess.run(A.control_cmd("stop"), capture_output=True, timeout=90,
+                                creationflags=A.CREATE_NO_WINDOW)
+        return {"stopped": [], "failed": [] if done.returncode == 0 else ["single"]}
+    except Exception:  # noqa: BLE001
+        return {"stopped": [], "failed": ["single"]}
+
+
+def post_25_exit(h, path, payload, A):
+    """外壳关窗时用：停模型 → 关保活（记下原状态）→ 退出面板。
+
+    先把响应发回去，收尾放到后台线程：停常驻实例可能要几十秒，
+    不能让 WinForms 在 FormClosing 里干等。
+    """
+    restore = bool(payload.get("restore_keepalive", True))
+    try:
+        was_on = bool(A.keepalive_state(force=True).get("enabled"))
+    except Exception:  # noqa: BLE001
+        was_on = False
+
+    def work() -> None:
+        try:
+            A.mark_exit_keepalive(was_on and restore)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if was_on and restore:
+                A.set_keepalive(False)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _stop_all_servers(A)
+        except Exception:  # noqa: BLE001
+            pass
+        A.shutdown()
+
+    A.threading.Thread(target=work, daemon=True).start()
+    return h._json({"ok": True, "keepaliveWasOn": was_on, "restore": restore})
+
+
 def post_24_quit(h, path, payload, A):
     h._json({"ok": True})
     A.threading.Timer(0.3, A.shutdown).start()
@@ -615,6 +671,7 @@ ROUTES = {
     "/api/test": post_22_test,
     "/api/keepalive": post_23_keepalive,
     "/api/quit": post_24_quit,
+    "/api/exit": post_25_exit,
 }
 
 PREFIXES = [

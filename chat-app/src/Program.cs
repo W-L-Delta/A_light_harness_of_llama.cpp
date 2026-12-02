@@ -20,6 +20,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Text;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -369,6 +370,44 @@ namespace LlamaChat
             catch { }
         }
 
+        // 点右上角 × 时问一句：要不要连模型服务一起停掉。
+        // 「是」= 停 llama-server → 关保活 → 退出面板（下次启动自动恢复保活状态）
+        // 「否」= 只关窗口，模型继续在后台跑
+        internal static void AskShutdownOnClose(Form f)
+        {
+            bool confirmed = false;
+            f.FormClosing += delegate (object s, FormClosingEventArgs e)
+            {
+                if (confirmed || e.CloseReason == CloseReason.WindowsShutDown) return;
+                DialogResult r = MessageBox.Show(f,
+                    "关闭前是否停止模型服务？\n\n" +
+                    "【是】停止 llama-server、关闭保活任务，并退出面板\n" +
+                    "         （下次打开会自动恢复到现在的保活状态）\n" +
+                    "【否】只关闭窗口，模型继续在后台运行",
+                    "llama.cpp 对话", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r != DialogResult.Yes) return;
+                confirmed = true;
+                PostJson(Program.ConsoleUrl + "/api/exit", "{\"restore_keepalive\":true}", 3000);
+            };
+        }
+
+        internal static void PostJson(string url, string json, int timeoutMs)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Timeout = timeoutMs;
+                req.Proxy = null;
+                byte[] body = Encoding.UTF8.GetBytes(json);
+                req.ContentLength = body.Length;
+                using (var stream = req.GetRequestStream()) stream.Write(body, 0, body.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse()) { }
+            }
+            catch { }
+        }
+
         // 关闭时保存；拖动/缩放停手 0.7 秒后也存一次（防止异常退出丢尺寸）
         public static void Track(Form f, string name)
         {
@@ -412,7 +451,6 @@ namespace LlamaChat
             menu.Items.Add(floatItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("刷新", null, delegate { ReloadCurrent(); });
-            menu.Items.Add("退出", null, delegate { Close(); });
 
             chatView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
             consoleView = new WebView2
@@ -431,6 +469,7 @@ namespace LlamaChat
             HandleCreated += delegate { Dwm.ApplyDark(Handle); };
             Load += async (s, e) => await BootAsync();
             WindowMemory.Track(this, "window");
+            WindowMemory.AskShutdownOnClose(this);
         }
 
         private async System.Threading.Tasks.Task BootAsync()
