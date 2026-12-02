@@ -116,6 +116,22 @@ class ChatGlobalsTest(unittest.TestCase):
                     owners[name] = (path.name, lineno)
         self.assertEqual(dupes, [], "聊天页跨文件重名：\n  " + "\n  ".join(dupes))
 
+    def test_every_module_is_referenced_by_html(self):
+        """拆出来的模块必须真的被 HTML 加载 —— 只加文件不加 <script> 会静默不生效。"""
+        pairs = [
+            (ROOT / "web" / "assets" / "chat", ROOT / "web" / "chat.html", "/assets/chat/"),
+            (ROOT / "panel" / "assets" / "ui", ROOT / "panel" / "ui.html", "/ui-assets/ui/"),
+        ]
+        for folder, page, prefix in pairs:
+            html = page.read_text(encoding="utf-8")
+            missing = []
+            for path in sorted(folder.glob("*.js")):
+                if path.name in SELF_ISOLATED:
+                    continue
+                if f"{prefix}{path.name}" not in html:
+                    missing.append(path.name)
+            self.assertEqual(missing, [], f"{page.name} 没有引用：{missing}")
+
     def test_every_module_is_wrapped(self):
         """每个模块都必须包进 IIFE 并带显式导出清单（§11.2 的命名空间化）。"""
         chat = ROOT / "web" / "assets" / "chat"
