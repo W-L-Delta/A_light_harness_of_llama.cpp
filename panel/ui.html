@@ -403,6 +403,17 @@
     </div>
     <pre id="logPre" class="empty">加载中…</pre>
   </section>
+
+  <!-- 命令审计：shell 每次执行/被拒都记一条（JSONL，4MB 轮转） -->
+  <section class="card" id="auditCard">
+    <div class="card-head logs-head">
+      <h2 data-i18n="命令审计">命令审计</h2>
+      <span class="spacer"></span>
+      <span class="hint" data-i18n="shell 每次执行或被拒都记一条；最多 4MB，超出轮转成 .log.1">shell 每次执行或被拒都记一条；最多 4MB，超出轮转成 .log.1</span>
+      <button class="ghost" id="btnAuditRefresh" data-i18n="刷新">刷新</button>
+    </div>
+    <pre id="auditPre" class="empty" data-i18n="点「刷新」加载最近 50 条">点「刷新」加载最近 50 条</pre>
+  </section>
 </main>
 
 <footer>

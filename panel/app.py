@@ -244,6 +244,18 @@ def exec_tool(payload: dict) -> dict:
             return {"ok": False, "tool": name, "needs_confirm": True, "risks": shell_risks,
                     "error": "shell 需要用户显式确认后才执行",
                     "hint": "在聊天弹窗里点「允许」；「完全权限 + 从不询问」下也会强制确认一次"}
+        # 可选白名单：留空不限制；配了就必须全部命中（逐段检查命令，见 shellguard）
+        blocked = shellguard.check_policy(
+            shell_command, workspace,
+            shellguard.parse_allow(cfg_get(values, "shell", "allow_commands", "")),
+            shellguard.parse_allow(cfg_get(values, "shell", "allow_dirs", "")),
+        )
+        if blocked:
+            shellguard.audit({"event": "shell-refused", "reason": blocked["reason"],
+                              "command": shell_command[:2000], "level": level, "role": role,
+                              "workspace": workspace, "risks": shell_risks})
+            return {"ok": False, "tool": name, "error": blocked["error"],
+                    "hint": blocked["hint"], "risks": shell_risks}
 
     result = local_tools.run(name, args, level, workspace, web_ok=web_ok)
     result = local_i18n.localize_tool_result(
@@ -260,6 +272,7 @@ def exec_tool(payload: dict) -> dict:
 
 
 # 模型外观（主题色 / 聊天背景）—— 路由通过 A.xxx 调用，所以在这里挂成模块级别名
+shellguard_tail = shellguard.tail
 model_look = modellook.state_look
 save_model_theme = modellook.save_color
 save_model_background = modellook.save_background
