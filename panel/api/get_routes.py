@@ -47,6 +47,15 @@ def get_6_trust_suggest(h, path, query, A):
         return h._error(f"未知模型：{role}", 400)
     return h._json({"ok": True, "role": role, **A.trust_suggestion(values, role)})
 
+def get_shell_audit(h, path, query, A):
+    """最近 N 条 shell 审计记录（执行 + 被拒），给控制台看。"""
+    try:
+        limit = max(1, min(500, int((query.get("lines") or ["50"])[0])))
+    except ValueError:
+        limit = 50
+    return h._json({"ok": True, "lines": limit, "entries": A.shellguard_tail(limit)})
+
+
 def get_model_look(h, path, query, A):
     """每个模型卡的主题色 / 聊天背景（聊天页启动时读一次）。
 
@@ -128,6 +137,7 @@ ROUTES = {
     "/api/trust/suggest": get_6_trust_suggest,
     "/api/skins": get_7_skins,
     "/api/model-look": get_model_look,
+    "/api/shell-audit": get_shell_audit,
     "/api/tools": get_10_tools,
     "/api/tuning-reference": get_12_tuning_reference,
     "/api/fs": get_11_fs,

@@ -397,6 +397,37 @@
     });
   }
 
+  // ---- 命令审计：只读展示，不改任何状态 ----
+  function fmtAuditEntry(e) {
+    const at = e.at || "";
+    const kind = e.event === "shell-run" ? T("执行") : T("拒绝");
+    let line = at + "  " + kind;
+    if (e.reason) line += "  " + e.reason;
+    if (e.exit !== undefined && e.exit !== null) line += "  exit=" + e.exit;
+    if (e.elapsed !== undefined && e.elapsed !== null) line += "  " + e.elapsed + "s";
+    if (e.level) line += "  [" + e.level + "]";
+    if (e.command) line += "\n    " + e.command;
+    if (Array.isArray(e.risks) && e.risks.length) line += "\n    " + T("风险：") + e.risks.join("、");
+    return line;
+  }
+
+  async function loadAudit() {
+    const pre = $("#auditPre");
+    if (!pre) return;
+    try {
+      const r = await api("/api/shell-audit?lines=50");
+      const list = (r && r.entries) || [];
+      pre.textContent = list.length
+        ? list.map(fmtAuditEntry).join("\n\n")
+        : T("还没有记录：shell 工具一次都没执行过");
+    } catch (e) {
+      pre.textContent = T("读取失败：{msg}", { msg: e.message });
+    }
+  }
+
+  const auditBtn = $("#btnAuditRefresh");
+  if (auditBtn) auditBtn.addEventListener("click", () => { loadAudit(); });
+
   $("#btnQuit").addEventListener("click", async () => {
     const mode = await askExitMode();
     if (!mode || mode === "cancel") return;

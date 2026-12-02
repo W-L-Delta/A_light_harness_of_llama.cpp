@@ -174,6 +174,15 @@
     "自定义强调色": "Custom accent colour",
     "跟随主题色": "Follows the theme colour",
     "（未配置）": " (not configured)",
+    "命令审计": "Command audit",
+    "执行": "run",
+    "拒绝": "refused",
+    "风险：": "risks: ",
+    "点「刷新」加载最近 50 条": "Click Refresh to load the latest 50 entries",
+    "shell 每次执行或被拒都记一条；最多 4MB，超出轮转成 .log.1":
+      "One entry per shell run or refusal; rotates at 4 MB",
+    "还没有记录：shell 工具一次都没执行过": "Nothing yet: the shell tool has never run",
+    "读取失败：{msg}": "Failed to read: {msg}",
     "跟随设置里的默认主题色": "Follows the default theme colour in settings",
     "关闭面板": "Close panel",
     "是否同时停止模型服务？停掉的话保活任务会关闭，下次打开面板时自动恢复。":
