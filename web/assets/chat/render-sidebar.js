@@ -1,3 +1,4 @@
+(function () {
 // render-sidebar.js —— 工作区 / 会话列表 / 顶部栏的渲染与会话操作
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -237,3 +238,16 @@
     updatePermChip();   // 换模型后工具上限/联网跟着这张卡变
     updateMaxtokInfo();
   }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.renderWs = renderWs;
+  window.convActions = convActions;
+  window.convToWorkspace = convToWorkspace;
+  window.renameConv = renameConv;
+  window.renameWs = renameWs;
+  window.saveDraft = saveDraft;
+  window.applyDraft = applyDraft;
+  window.renderConvs = renderConvs;
+  window.renderHeader = renderHeader;
+  window.ICON_FOLDER = ICON_FOLDER;
+})();

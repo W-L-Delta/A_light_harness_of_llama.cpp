@@ -1,3 +1,4 @@
+(function () {
 // events-model.js —— 切换模型后的处理与「这个会话用过哪些模型」的判定
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -56,4 +57,8 @@
     return "";
   }
 
-
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.handleModelChange = handleModelChange;
+  window.roleOfAlias = roleOfAlias;
+  window.lastAssistantModel = lastAssistantModel;
+})();

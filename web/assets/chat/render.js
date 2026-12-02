@@ -1,3 +1,4 @@
+(function () {
 // render.js —— 对话页的渲染编排与连接
 // 说明：分块已拆到 render-sidebar.js / render-ctx.js / render-msg.js；
 //       这里只剩 renderAll() 与 /v1/models 连接逻辑。共享全局作用域，加载顺序见 HTML。
@@ -94,3 +95,12 @@
       }
     }
   }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.renderAll = renderAll;
+  window.connect = connect;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "modelMisses", {
+    get: () => modelMisses, set: (v) => { modelMisses = v; }, configurable: true,
+  });
+})();

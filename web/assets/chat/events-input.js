@@ -1,3 +1,4 @@
+(function () {
 // events-input.js —— 输入框相关：代码块包裹、粘贴自动识别、整窗拖放
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -206,3 +207,12 @@
     if (!ok) e.target.value = prev;      // 取消/未载入 → 下拉回退
   });
 
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.looksLikeCode = looksLikeCode;
+  window.fence = fence;
+  window.insertAtCursor = insertAtCursor;
+  window.wrapAsCode = wrapAsCode;
+  window.lineIndent = lineIndent;
+  window.CODE_LANG = CODE_LANG;
+  window.PAIRS = PAIRS;
+})();

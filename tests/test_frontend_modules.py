@@ -33,15 +33,24 @@ def _clean(line: str) -> str:
     return line[:idx] if idx >= 0 else line
 
 
+def module_body(path: Path) -> list:
+    """模块正文：剥掉 `(function () { ... })();` 包壳（没包壳就原样返回）。"""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if len(lines) >= 2 and lines[0].strip() == "(function () {" and lines[-1].strip() == "})();":
+        return lines[1:-1]
+    return lines
+
+
 def declared_names(path: Path) -> dict:
-    """真正的顶层声明（花括号深度 0）名字 -> 行号。
+    """模块顶层的声明（花括号深度 0）名字 -> 行号。
 
     这些文件有「整块缩进 2 空格」的书写风格，所以不能靠缩进判断层级，
     必须按花括号深度判断——否则会把函数体内的声明误判成全局。
+    文件包进 IIFE 之后，顶层声明在剥壳后的第 0 层。
     """
     out = {}
     depth = 0
-    for i, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for i, raw in enumerate(module_body(path), 1):
         line = _clean(raw)
         if depth == 0:
             m = DECL.match(line)
@@ -51,6 +60,32 @@ def declared_names(path: Path) -> dict:
         depth += line.count("{") - line.count("}")
         if depth < 0:
             depth = 0
+    return out
+
+
+# IIFE 化的两个约定：包裹形式 + 显式导出清单
+_WRAPPED_HEAD = "(function () {"
+_WRAPPED_TAIL = "})();"
+_EXPORT_MARK = "// ---- 显式导出"
+EXPORT_ASSIGN = re.compile(r'^  window\.([A-Za-z_$][\w$]*)\s*=\s*\1;')
+EXPORT_DEFINE = re.compile(r'^  Object\.defineProperty\(window,\s*"([A-Za-z_$][\w$]*)"')
+
+# 这些文件本身就是一个完整闭包（主题引擎 / 词条表 / 启动脚本），不需要再包
+SELF_ISOLATED = {"skins.js", "i18n.js", "init.js"}
+
+
+def is_wrapped(path: Path) -> bool:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return bool(lines) and lines[0].strip() == _WRAPPED_HEAD and lines[-1].strip() == _WRAPPED_TAIL
+
+
+def exported_names(path: Path) -> dict:
+    """显式导出清单里的名字 -> 行号（只认 IIFE 顶层的两空格缩进）。"""
+    out = {}
+    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        m = EXPORT_ASSIGN.match(line) or EXPORT_DEFINE.match(line)
+        if m:
+            out.setdefault(m.group(1), i)
     return out
 
 
@@ -80,6 +115,35 @@ class ChatGlobalsTest(unittest.TestCase):
                 else:
                     owners[name] = (path.name, lineno)
         self.assertEqual(dupes, [], "聊天页跨文件重名：\n  " + "\n  ".join(dupes))
+
+    def test_every_module_is_wrapped(self):
+        """每个模块都必须包进 IIFE 并带显式导出清单（§11.2 的命名空间化）。"""
+        chat = ROOT / "web" / "assets" / "chat"
+        offenders = []
+        for path in sorted(chat.glob("*.js")):
+            if path.name in SELF_ISOLATED:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if not is_wrapped(path):
+                offenders.append(f"{path.name}: 没包 `(function () {{ ... }})();`")
+            elif _EXPORT_MARK not in text:
+                offenders.append(f"{path.name}: 缺少显式导出清单")
+            elif not exported_names(path):
+                offenders.append(f"{path.name}: 导出清单是空的")
+        self.assertEqual(offenders, [], "模块没按约定隔离：\n  " + "\n  ".join(offenders))
+
+    def test_exports_are_unique_across_files(self):
+        """导出清单是新的「全局表面」：同名导出会互相覆盖，必须唯一。"""
+        chat = ROOT / "web" / "assets" / "chat"
+        owners, dupes = {}, []
+        for path in sorted(chat.glob("*.js")):
+            for name, lineno in exported_names(path).items():
+                if name in owners and owners[name][0] != path.name:
+                    dupes.append(f"{name}: {owners[name][0]}:{owners[name][1]} 与 "
+                                 f"{path.name}:{lineno}")
+                else:
+                    owners[name] = (path.name, lineno)
+        self.assertEqual(dupes, [], "导出重名：\n  " + "\n  ".join(dupes))
 
     def test_policy_loads_before_tools(self):
         urls = [u for u, _ in page_scripts(ROOT / "web" / "chat.html")]

@@ -1,3 +1,4 @@
+(function () {
 // settings.js —— 对话页模块
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -110,3 +111,45 @@
       ? "把 " + legacy.length + " 个仍在使用旧路径的工作区移动到当前总工作区下"
       : I18N.t("当前没有旧路径工作区（正常流程不用管这个）");
   }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.loadPanelDefaults = loadPanelDefaults;
+  window.maxtokFor = maxtokFor;
+  window.updateMaxtokInfo = updateMaxtokInfo;
+  window.fillSettings = fillSettings;
+  window.refreshMigrateLegacyBtn = refreshMigrateLegacyBtn;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "cfgMaxTok", {
+    get: () => cfgMaxTok, set: (v) => { cfgMaxTok = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "cfgVision", {
+    get: () => cfgVision, set: (v) => { cfgVision = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "cfgPrompt", {
+    get: () => cfgPrompt, set: (v) => { cfgPrompt = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "poolCfg", {
+    get: () => poolCfg, set: (v) => { poolCfg = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "cfgNames", {
+    get: () => cfgNames, set: (v) => { cfgNames = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "cfgAvatars", {
+    get: () => cfgAvatars, set: (v) => { cfgAvatars = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "userAvatarDraft", {
+    get: () => userAvatarDraft, set: (v) => { userAvatarDraft = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "modelCatalog", {
+    get: () => modelCatalog, set: (v) => { modelCatalog = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "trustSig", {
+    get: () => trustSig, set: (v) => { trustSig = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "loadedIds", {
+    get: () => loadedIds, set: (v) => { loadedIds = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "chatCfg", {
+    get: () => chatCfg, set: (v) => { chatCfg = v; }, configurable: true,
+  });
+})();

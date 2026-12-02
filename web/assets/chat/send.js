@@ -1,3 +1,4 @@
+(function () {
 // send.js —— 对话页模块
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -372,3 +373,44 @@
   }
 
   function visionOk() { return !!cfgVision[modelId]; }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.localPathSep = localPathSep;
+  window.dirListing = dirListing;
+  window.buildSystem = buildSystem;
+  window.countTurns = countTurns;
+  window.splitIndex = splitIndex;
+  window.summarizeHistory = summarizeHistory;
+  window.ctxRatio = ctxRatio;
+  window.summarizeNow = summarizeNow;
+  window.maybeSummarize = maybeSummarize;
+  window.autoTitle = autoTitle;
+  window.setBusy = setBusy;
+  window.stopStream = stopStream;
+  window.showImage = showImage;
+  window.attachLabel = attachLabel;
+  window.renderAttach = renderAttach;
+  window.downscale = downscale;
+  window.uiLog = uiLog;
+  window.isWinClient = isWinClient;
+  window.fileUriToLocal = fileUriToLocal;
+  window.normalizeLocalImagePath = normalizeLocalImagePath;
+  window.localImagePath = localImagePath;
+  window.findImagePathInText = findImagePathInText;
+  window.shrinkDataUrl = shrinkDataUrl;
+  window.attachFromPath = attachFromPath;
+  window.addFiles = addFiles;
+  window.visionOk = visionOk;
+  window.TEXT_EXT = TEXT_EXT;
+  window.IMG_EXT_RE = IMG_EXT_RE;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "listingCache", {
+    get: () => listingCache, set: (v) => { listingCache = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "pendingAtts", {
+    get: () => pendingAtts, set: (v) => { pendingAtts = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "lightboxBound", {
+    get: () => lightboxBound, set: (v) => { lightboxBound = v; }, configurable: true,
+  });
+})();
