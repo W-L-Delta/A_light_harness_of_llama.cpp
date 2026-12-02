@@ -1,0 +1,218 @@
+// events-settings.js —— 设置弹窗（构造、Esc 关闭、旧路径迁移、保存与重置）
+// 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
+
+  // 设置弹窗
+  const setMask = document.createElement("div");
+  setMask.className = "dlg-mask";
+  setMask.style.display = "none";
+  setMask.innerHTML = `<div class="dlg" style="width:560px">
+    <div class="dlg-h"><span data-i18n="设置">设置</span><span class="spacer"></span><button class="ghost" data-close="1" data-i18n="关闭">关闭</button></div>
+    <div class="dlg-b">
+      <div class="profile-box">
+        <div class="profile-head" data-i18n="我的资料">我的资料</div>
+        <div class="fld"><label data-i18n="名字">名字</label><input id="sUserName" maxlength="20" data-i18n-placeholder="我" placeholder="我"></div>
+        <div class="fld"><label data-i18n="头像">头像</label>
+          <div class="rowline">
+            <img id="sUserAvatarImg" class="av-preview" alt="">
+            <button id="btnUserAvatar" type="button" data-i18n="上传…">上传…</button>
+            <button id="btnUserAvatarReset" type="button" data-i18n="默认">默认</button>
+            <input type="file" id="userAvatarFile" accept="image/*" hidden>
+          </div>
+        </div>
+        <div class="hintx profile-note" data-i18n="仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。">仅用于界面显示：名字和头像不会进入模型上下文，也不影响回答、权限或任何功能。</div>
+      </div>
+      <hr class="dlg-sep">
+      <div class="fld"><label data-i18n="默认主题色">默认主题色</label>
+        <div class="rowline">
+          <input id="sAccent" type="color" style="flex:0 0 60px;width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
+          <button id="sAccentAuto" data-i18n="恢复默认（黑）">恢复默认（黑）</button>
+          <span class="hintx" style="margin:0" id="accentHint">未设置（黑）</span>
+        </div>
+        <div class="hintx" data-i18n="模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。">模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。</div>
+      </div>
+      <div class="fld"><label data-i18n="默认强调色">默认强调色</label>
+        <div class="rowline">
+          <input id="sAccentColor" type="color" style="flex:0 0 60px;width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
+          <button id="sAccentColorAuto" data-i18n="跟随主题色">跟随主题色</button>
+          <span class="hintx" style="margin:0" id="accentColorHint">跟随主题色</span>
+        </div>
+        <div class="hintx" data-i18n="只影响有色的胶囊和按钮；未设置时跟随主题色。">只影响有色的胶囊和按钮；未设置时跟随主题色。</div>
+      </div>
+            <div class="fld"><label data-i18n="语言">语言</label>
+        <select id="sLang">
+          <option value="zh" data-i18n="简体中文">简体中文</option>
+          <option value="en" data-i18n="English">English</option>
+        </select>
+        <div class="hintx" data-i18n="界面语言。技术日志、模型输出和部分动态技术文案仍保留原文。">界面语言。技术日志、模型输出和部分动态技术文案仍保留原文。</div>
+      </div>
+<div class="fld"><label data-i18n="总工作区">总工作区</label>
+        <div class="rowline"><input id="sRootFolder"><button data-act="pickRoot" type="button" data-i18n="浏览…">浏览…</button><button id="sMigrateLegacy" type="button" disabled data-i18n="迁入旧路径">迁入旧路径</button></div>
+        <div class="hintx" data-i18n="所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。">所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。</div>
+      </div>
+      <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 14px">
+        <input type="checkbox" id="sWsListing" style="width:auto"> <span data-i18n="把目录清单放进上下文">把目录清单放进上下文</span>
+      </label>
+      <div class="fld"><label data-i18n="系统提示词">系统提示词</label><textarea id="sSystem" rows="3" style="width:100%"></textarea></div>
+      <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 10px">
+        <input type="checkbox" id="sShowSpaces" style="width:auto"> <span data-i18n="代码块里用「·」显示空格">代码块里用「·」显示空格</span>
+      </label>
+      <div class="hintx" id="sumHint">—</div>
+      <div class="fld"><label data-i18n="新会话默认工具权限">新会话默认工具权限</label>
+        <select id="sToolLevel">
+          <option value="off" data-i18n="权限关闭">关闭</option>
+          <option value="read" data-i18n="只读（列目录 / 读文件 / 搜索）">只读（列目录 / 读文件 / 搜索）</option>
+          <option value="write" data-i18n="工作区可写（+ 写文件 / 改文件 / 删除）">工作区可写（+ 写文件 / 改文件 / 删除）</option>
+          <option value="full" data-i18n="完全访问（+ 执行命令）">完全访问（+ 执行命令）</option>
+        </select>
+      </div>
+      <div class="hintx" id="toolHint">—</div>
+      <div class="hintx" id="modelPromptHint">—</div>
+      <div class="hintx" data-i18n="temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。">temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。</div>
+    </div>
+    <div class="dlg-f">
+      <button class="danger" id="sDelete" data-i18n="删除当前工作区">删除当前工作区</button><span class="spacer"></span>
+      <button id="sReset" data-i18n="恢复默认">恢复默认</button><button class="primary" id="sSave" data-i18n="保存">保存</button>
+    </div>
+  </div>`;
+  document.body.appendChild(setMask);
+  if (window.I18N) I18N.apply(setMask);
+  const setClose = () => { setMask.style.display = "none"; };
+  // Esc 关闭设置弹窗（与 dialog 行为一致）：输入法组合中不关，
+  // 更上层还开着子对话框时也不关（交给子对话框自己的 Esc 处理）
+  function otherDialogOpen() {
+    return Array.from(document.querySelectorAll(".dlg-mask")).some(
+      (m) => m !== setMask && m.style.display !== "none");
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (e.isComposing || e.keyCode === 229) return;   // 输入法取消候选时不关弹窗
+    if (setMask.style.display === "none") return;
+    if (otherDialogOpen()) return;
+    e.preventDefault();
+    setClose();
+  });
+  setMask.querySelector("[data-close]").onclick = setClose;
+  setMask.addEventListener("mousedown", (e) => { if (e.target === setMask) setClose(); });
+  setMask.querySelector('[data-act="pickRoot"]').onclick = async () => {
+    const p = await pickFolder($("sRootFolder").value.trim());
+    if (p) $("sRootFolder").value = p;
+  };
+  document.addEventListener("click", (e) => {
+    const fly = $("modelsFlyout");
+    if (fly && fly.open && !fly.contains(e.target)) fly.open = false;
+  });
+
+  $("btnUserAvatar").onclick = () => $("userAvatarFile").click();
+  $("userAvatarFile").addEventListener("change", async () => {
+    const f = $("userAvatarFile").files && $("userAvatarFile").files[0];
+    if (!f) return;
+    try {
+      userAvatarDraft = await resizeImageToDataUrl(f, 128);
+      $("sUserAvatarImg").src = userAvatarDraft;
+    } catch (e) {
+      toast("头像读取失败：" + e.message);
+    }
+    $("userAvatarFile").value = "";
+  });
+  $("btnUserAvatarReset").onclick = () => {
+    userAvatarDraft = "";
+    $("sUserAvatarImg").src = "/assets/avatars/user.png";
+  };
+
+  $("openSettings").addEventListener("click", () => { fillSettings(); setMask.style.display = "flex"; });
+
+  // 旧路径工作区迁入入口：复用 migrateDialog，正常保存流程不受影响
+  let migrateLegacyBusy = false;
+  $("sMigrateLegacy").onclick = async () => {
+    if (migrateLegacyBusy) return;
+    const current = rootWorkspace();
+    const typed = ($("sRootFolder").value || "").trim();
+    if (!current) { toast("请先设置总工作区"); return; }
+    if (typed && typed !== current) { toast("总工作区改过了，请先保存再迁入旧工作区"); return; }
+    migrateLegacyBusy = true;
+    const btn = $("sMigrateLegacy");
+    if (btn) btn.disabled = true;
+    try {
+      await migrateLegacyEntry(current);
+    } finally {
+      migrateLegacyBusy = false;
+      if (typeof refreshMigrateLegacyBtn === "function") refreshMigrateLegacyBtn();
+      else if (btn) btn.disabled = false;
+    }
+  };
+
+  // 保存设置：连点保护 + 先校验后赋值（校验失败时不动任何内存字段）
+  let sSaving = false;
+  $("sSave").onclick = async () => {
+    if (sSaving) return;
+    const root = ($("sRootFolder").value || "").trim();
+    if (!root) { toast("请先选择总工作区"); return; }
+    if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(root)) { toast("总工作区需要绝对路径"); return; }
+    if (isFilesystemRoot(root)) { toast("总工作区不能是盘符根/文件系统根，请选一个子目录"); return; }
+
+    sSaving = true;
+    const saveBtn = $("sSave");
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "保存中…"; }
+    try {
+      // 校验通过后才改内存字段：以前先赋值后校验 root，保存失败时
+      // system/skin 等字段已被改掉，会被下一次任意 save() 顺带写盘。
+      // 先快照表单：applyRoot 内部会 renderAll/fillSettings，不能让它把用户
+      // 尚未保存的 system/skin/头像等编辑覆盖掉。
+      const draft = {
+        system: $("sSystem").value,
+        userName: ($("sUserName").value || "").trim(),
+        userAvatar: userAvatarDraft || "",
+        showSpaces: $("sShowSpaces").checked,
+        accent: accentCustom ? ($("sAccent").value || "") : "",
+    accentColor: accentColorCustom ? ($("sAccentColor").value || "") : "",
+        includeListing: $("sWsListing").checked,
+        language: $("sLang").value === "en" ? "en" : "zh",
+      };
+      const w = ws();
+      let migration = null;
+      if (root !== rootWorkspace()) {
+        try {
+          migration = await applyRoot(root);
+        } catch (e) {
+          toast("修改总工作区失败：" + e.message);
+          return;
+        }
+      }
+      const s = state.settings;
+      s.system = draft.system;
+      s.userName = draft.userName;
+      s.userAvatar = draft.userAvatar;
+      s.showSpaces = draft.showSpaces;
+      s.skin = draft.skin;
+      s.accent = draft.accent;
+    s.accentColor = draft.accentColor;
+      s.language = draft.language;
+      w.includeListing = draft.includeListing;
+      I18N.setLang(draft.language, { persist: true });
+
+      save(); syncSkinCfg(); renderAll(); connect(); setClose();
+      // 迁移失败/目录缺失的提示放在最后，不能被「设置已保存」覆盖
+      toast(migrationSummary(migration, "设置已保存") || "设置已保存");
+    } finally {
+      sSaving = false;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "保存"; }
+    }
+  };
+  $("sReset").onclick = () => {
+    const keepRoot = state.settings.rootWorkspace || "";
+    state.settings = Object.assign({}, DEF_SETTINGS, { rootWorkspace: keepRoot });
+    accentCustom = false;
+    userAvatarDraft = "";
+    I18N.setLang("zh", { persist: true });
+    save(); syncSkinCfg(); renderAll(); connect(); toast(I18N.t("已恢复默认设置"));
+  };
+  $("sDelete").onclick = async () => {
+    const w = ws();
+    if (state.workspaces.length <= 1) { toast("至少保留一个工作区"); return; }
+    const ok = await confirmDlg(I18N.t("删除工作区"), I18N.t("删除「{name}」及其 {n} 个会话？此操作不可撤销。", { name: w.name, n: w.convs.length }));
+    if (!ok) return;
+    state.workspaces = state.workspaces.filter((x) => x.id !== w.id);
+    state.activeWs = state.workspaces[0].id;
+    state.activeConv = state.workspaces[0].convs[0].id;
+    save(); renderAll(); setClose();
+  };
