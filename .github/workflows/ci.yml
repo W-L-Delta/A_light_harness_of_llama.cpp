@@ -1,8 +1,10 @@
 # CI：静态检查 + 测试
 #
 # 设计取舍（写清楚，免得以后有人"顺手"改坏）：
-#   * **只跑单元测试在有 Windows 的机器上**：这个项目的主线是 Windows（外壳 + 计划任务 +
-#     PowerShell 启动器），Linux 分支只是部署目标。Windows runner 上跑全量测试才有意义。
+#   * **单元测试 Windows 全量 + Linux 全量各跑一份**：主线是 Windows（外壳 + 计划任务 +
+#     PowerShell 启动器），但 Linux 是部署目标，必须防止「只在 Windows 成立」的断言
+#     （2026-12-02 就有一个：用 Z:/nope/x.log 假装不可写，Linux 上 Z: 是普通目录，
+#      mkdir 成功 → 审计真的写进去 → 断言失败）。Linux 侧跑全量单测成本不高，值得。
 #   * **Linux runner 跑静态检查**：compileall / node --check / bash -n —— 覆盖"文档和脚本
 #     在另一端能不能被解析"，不需要真起 llama.cpp。
 #   * **lint 只阻塞硬错误**（未定义名/语法），全量 ruff 单独一个非阻塞 job，
@@ -91,6 +93,20 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: 全量单元测试
+        run: python -m unittest discover -s tests -v
+
+  # --------------------------------------------------- Linux 侧全量单测
+  tests-linux:
+    name: tests (ubuntu-latest, py3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: 全量单元测试（Linux）
         run: python -m unittest discover -s tests -v
 
   # ------------------------------------------------- 全量 lint（非阻塞，只看趋势）
