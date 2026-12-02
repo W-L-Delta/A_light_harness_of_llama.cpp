@@ -46,6 +46,30 @@ class ResolvePathTest(unittest.TestCase):
         self.assertTrue(inside(self.root, self.root / "a.txt"))
         self.assertFalse(inside(self.root, self.outside / "b.txt"))
 
+    def test_inside_lexical_rejects_sibling(self):
+        self.assertFalse(inside(self.root, self.outside / "b.txt", resolve=False))
+
+    def test_inside_lexical_vs_resolved_on_symlink(self):
+        """纯词法模式与解析模式的差别必须明确：受保护目录检查依赖前者。"""
+        link_dir = self.root / "linkdir"
+        try:
+            os.symlink(self.outside, link_dir, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("当前环境不支持创建符号链接")
+        child = link_dir / "b.txt"
+        self.assertFalse(inside(self.root, child), "解析模式应看穿符号链接")
+        self.assertTrue(inside(self.root, child, resolve=False), "词法模式只看字面路径")
+
+    def test_inside_lexical_vs_resolved_on_dotdot(self):
+        """不依赖符号链接也能证明两种模式不同：词法不会折叠 `..`。"""
+        sneaky = self.root / ".." / "outside" / "b.txt"
+        self.assertFalse(inside(self.root, sneaky), "解析模式会折叠 .. 看穿越界")
+        self.assertTrue(inside(self.root, sneaky, resolve=False), "词法模式只看字面前缀")
+
+    def test_inside_nonexistent_path(self):
+        self.assertTrue(inside(self.root, self.root / "not-created-yet.txt"))
+        self.assertTrue(inside(self.root, self.root / "not-created-yet.txt", resolve=False))
+
     def test_symlink_escape_denied(self):
         link = self.root / "link-out"
         try:

@@ -4,10 +4,20 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def inside(root: Path, target: Path) -> bool:
-    """target 解析后是否在 root 内（符号链接按真实路径判断）。"""
+def inside(root: Path, target: Path, *, resolve: bool = True) -> bool:
+    """target 是否在 root 内。
+
+    resolve=True（默认）：两边都按真实路径比较，符号链接连到外面会被识破。
+    resolve=False：只做纯词法比较，调用方保证传入的已经是 resolve 过的路径。
+
+    resolve=False 专门留给"受保护系统目录"这类检查：那里的基准目录来自环境变量，
+    本身没有 resolve，词法比较才是原本的语义；强行 resolve 会改变安全边界。
+    """
     try:
-        target.resolve().relative_to(root.resolve())
+        if resolve:
+            target.resolve().relative_to(root.resolve())
+        else:
+            target.relative_to(root)
         return True
     except ValueError:
         return False

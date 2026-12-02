@@ -43,6 +43,7 @@ import i18n as local_i18n
 from config import (ROOT, CONF, PANEL_DIR, BACKUP_DIR, parse_conf, cfg_get,
                     backup_conf, update_conf, resolve_path)
 from core.gguf import gguf_meta
+from core.paths import inside
 from core.recommend import (
     compute_buffer_mb, estimate_tps, gpu_share, kv_cache_mb, need_mb as gpu_need_mb,
     params_b as estimate_params_b, pick_offload, quality_tier, quant_bpp,
@@ -233,14 +234,7 @@ def fs_attach(path_value: str) -> dict:
     except Exception:  # noqa: BLE001
         pass
     rp = p.resolve()
-    def _within(p: Path, root: Path) -> bool:
-        try:
-            p.relative_to(root)
-            return True
-        except ValueError:
-            return False
-
-    if not any(_within(rp, a) for a in allowed):
+    if not any(inside(a, rp) for a in allowed):
         raise PermissionError(f"只允许读取家目录或工作区内的图片: {rp}")
     data = base64.b64encode(rp.read_bytes()).decode("ascii")
     return {"name": rp.name, "mime": mime, "size": rp.stat().st_size,
@@ -380,14 +374,6 @@ _POSIX_SYSTEM_DIRS = ("/etc", "/usr", "/bin", "/sbin", "/boot", "/dev", "/proc",
                       "/lib", "/lib64", "/run")
 
 
-def _path_within(child: Path, parent: Path) -> bool:
-    try:
-        child.relative_to(parent)
-        return True
-    except ValueError:
-        return False
-
-
 def _protected_path_reason(target: Path, home: Path | None = None) -> str:
     """返回 target 不允许当工作区/新建目录的原因；允许时返回空串。
 
@@ -415,7 +401,7 @@ def _protected_path_reason(target: Path, home: Path | None = None) -> str:
         home_path = home_path.resolve()
     except (RuntimeError, OSError):
         home_path = None
-    if home_path is not None and (p == home_path or _path_within(home_path, p)):
+    if home_path is not None and (p == home_path or inside(p, home_path, resolve=False)):
         return f"不能使用用户家目录或其上级目录：{p}"
     bases: list[Path] = []
     if IS_WIN:
@@ -435,7 +421,7 @@ def _protected_path_reason(target: Path, home: Path | None = None) -> str:
     else:
         bases = [Path(x) for x in _POSIX_SYSTEM_DIRS]
     for base in bases:
-        if p == base or _path_within(p, base):
+        if p == base or inside(base, p, resolve=False):
             return f"不能在系统目录下创建/使用目录：{p}（受保护目录 {base}）"
     return ""
 
@@ -462,14 +448,6 @@ def fs_mkdir(path_value: str) -> dict:
     except OSError as exc:
         raise ValueError(f"创建目录失败：{p}（{exc}）") from exc
     return {"ok": True, "path": str(p.resolve())}
-
-
-def _within(root: Path, target: Path) -> bool:
-    try:
-        target.relative_to(root)
-        return True
-    except ValueError:
-        return False
 
 
 def _is_dir_link(path: Path) -> bool:
@@ -553,9 +531,9 @@ def fs_move(src_value: str, dst_value: str) -> dict:
     roots = move_roots()
     if not roots:
         raise ValueError("没有可用工作区，拒绝移动")
-    if not any(rs == root or _within(root, rs) for root in roots):
+    if not any(rs == root or inside(root, rs) for root in roots):
         raise ValueError("源目录不在工作区内，拒绝移动")
-    if not any(_within(root, rd) for root in roots):
+    if not any(inside(root, rd) for root in roots):
         raise ValueError("目标目录不在工作区内，拒绝移动")
     rd.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(rs), str(rd))
