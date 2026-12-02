@@ -4,7 +4,12 @@
 
   const $ = (id) => document.getElementById(id);
   const CACHE_KEY = "llama-chat-cache-v3";
-  const DEF_SETTINGS = { base: "http://127.0.0.1:8080",
+  // 新用户 / 「恢复默认」的默认外观：白色主题 + 蓝色强调色。
+// 空串是「未设置」的哨兵值，真正渲染时由 skins.js / 设置弹窗回落到这两个常量。
+const DEFAULT_THEME = "#ffffff";
+const DEFAULT_ACCENT = "#4d6aff";
+
+const DEF_SETTINGS = { base: "http://127.0.0.1:8080",
                          system: "", temp: 0.7, topp: 0.8, showSpaces: true, skin: "auto", accent: "", accentColor: "", trustSig: "", userName: "", userAvatar: "", rootWorkspace: "", language: "zh" };
 
   const uid = () => Math.random().toString(36).slice(2, 10);
@@ -380,6 +385,8 @@ function resizeImageToDataUrl(file, size) {
   // ---- 显式导出：classic script 之间只通过这份清单通信 ----
   window.currentAccent = currentAccent;
   window.syncSkinCfg = syncSkinCfg;
+window.DEFAULT_THEME = DEFAULT_THEME;
+window.DEFAULT_ACCENT = DEFAULT_ACCENT;
   window.loadModelLook = loadModelLook;
   window.toast = toast;
   window.esc = esc;

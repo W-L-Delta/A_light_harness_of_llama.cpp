@@ -129,29 +129,29 @@
   $("btnConsole").addEventListener("click", openConsole);
   $("sAccent").addEventListener("input", () => {
     accentCustom = true;
-    $("accentHint").textContent = "自定义";
+    $("accentHint").textContent = I18N.t("自定义颜色");
     const s = state.settings;
     s.accent = $("sAccent").value;
     syncSkinCfg();
   });
   $("sAccentAuto").onclick = () => {
     accentCustom = false;
-    $("accentHint").textContent = "未设置（黑）";
+    $("accentHint").textContent = I18N.t("未设置（白）");
     state.settings.accent = "";
-    $("sAccent").value = currentAccent();
+    $("sAccent").value = window.DEFAULT_THEME || "#ffffff";
     syncSkinCfg();
   };
   $("sAccentColor").addEventListener("input", () => {
     accentColorCustom = true;
-    $("accentColorHint").textContent = "自定义";
+    $("accentColorHint").textContent = I18N.t("自定义颜色");
     state.settings.accentColor = $("sAccentColor").value;
     syncSkinCfg();
   });
   $("sAccentColorAuto").onclick = () => {
     accentColorCustom = false;
-    $("accentColorHint").textContent = "跟随主题色";
+    $("accentColorHint").textContent = I18N.t("默认蓝色");
     state.settings.accentColor = "";
-    $("sAccentColor").value = currentAccent();
+    $("sAccentColor").value = window.DEFAULT_ACCENT || "#4d6aff";
     syncSkinCfg();
   };
   // ---- 发送 / 停止 / 输入框草稿 / 模型下拉 ----
