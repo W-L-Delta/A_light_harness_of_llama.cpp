@@ -109,68 +109,75 @@
     return c.l > 58 ? hslToHex(c.h, c.s * 0.35, 12) : hslToHex(c.h, c.s * 0.18, 94);
   }
 
-  function derivePalette(hex) {
-    const c = hexToHsl(hex);
-    if (!c) return null;
-    const light = c.l > 58;          // 浅底 → 深字
-    const base = /^#?[0-9a-f]{6}$/i.test(String(hex).trim())
-      ? (String(hex).trim()[0] === "#" ? String(hex).trim() : "#" + String(hex).trim())
-      : "#000000";
-    if (light) {
-      return {
-        "--bg": hsl(c.h, c.s * 0.38, 97),
-        "--bg0": hsl(c.h, c.s * 0.38, 96),
-        "--bg1": hsl(c.h, c.s * 0.45, 89),
-        "--panel": hsla(c.h, c.s * 0.20, 100, 0.86),
-        "--panel2": hsla(c.h, c.s * 0.20, 99, 0.72),
-        "--line": hsla(c.h, c.s * 0.30, 25, 0.14),
-        "--line2": hsla(c.h, c.s * 0.30, 25, 0.22),
-        "--text": hsl(c.h, c.s * 0.35, 12),
-        "--dim": hsl(c.h, c.s * 0.25, 38),
-        "--dim2": hsl(c.h, c.s * 0.20, 52),
-        "--accent": base,
-        "--accent-soft": hsla(c.h, c.s, 45, 0.18),
-        "--user-bg": hsla(c.h, c.s * 0.55, 92, 0.90),
-        "--user-line": hsla(c.h, c.s * 0.55, 55, 0.55),
-        "--border": hsl(c.h, c.s * 0.30, 78),
-        "--caption": hsl(c.h, c.s * 0.30, 96),
-        "--field": hsl(c.h, c.s * 0.22, 100),
-        "--hover": hsl(c.h, c.s * 0.22, 95),
-        "--sunken": hsl(c.h, c.s * 0.22, 94),
-        "--accent-fg": c.l > 72 ? hsl(c.h, c.s * 0.40, 10) : "#ffffff",
-        "--accent-text": hsl(c.h, c.s * 0.55, 34),
-        "--danger-bg": hsl(0, 60, 96),
-        "--danger-line": hsl(0, 55, 78),
-        "--danger-fg": hsl(0, 62, 38),
-        "--stripe": "rgba(0, 0, 0, 0.03)",
-      };
+  // 相对亮度（WCAG）：决定文字用深色还是浅色
+  function relLum(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return 0;
+    const n = parseInt(m[1], 16);
+    const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const w = [0.2126, 0.7152, 0.0722];
+    let sum = 0;
+    for (let i = 0; i < 3; i++) {
+      const s = rgb[i] / 255;
+      const lin = s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      sum += lin * w[i];
     }
+    return sum;
+  }
+  function normHex(hex) {
+    const t = String(hex || "").trim();
+    if (/^#[0-9a-f]{6}$/i.test(t)) return t.toLowerCase();
+    if (/^[0-9a-f]{6}$/i.test(t)) return "#" + t.toLowerCase();
+    return "";
+  }
+  // 只动明度，色相/饱和度保持不变
+  function shade(hex, dl) {
+    const c = hexToHsl(hex);
+    return c ? hslToHex(c.h, c.s, c.l + dl) : hex;
+  }
+  // 同色半透明
+  function fade(hex, a) {
+    const c = hexToHsl(hex);
+    return c ? hsla(c.h, c.s, c.l, a) : hex;
+  }
+
+  // 主题色 = 用户选的那个颜色**本身**（不再调制成一套暗色）。
+  // 只按它的亮度决定文字深浅；面板/输入框是它的同色变体，保证还是同一个颜色。
+  function derivePalette(hex) {
+    const base = normHex(hex);
+    if (!base) return null;
+    const light = relLum(base) > 0.35;                    // 浅底 → 深字
+    const ink = light ? "#0f1115" : "#f7f9fc";
+    // 没单独配强调色时，取同色系里"和背景对比够"的变体：
+    // 很暗的底 → 提亮；中间调/浅底 → 压深。否则按钮会和背景糊在一起。
+    const y = relLum(base);
+    const accent = shade(base, y < 0.12 ? 45 : (y > 0.75 ? -55 : -28));
     return {
-      "--bg": hsl(c.h, c.s * 0.85, 10),
-      "--bg0": hsl(c.h, c.s * 0.85, 10),
-      "--bg1": hsl(c.h, c.s * 0.90, 19),
-      "--panel": hsla(c.h, c.s * 0.80, 9, 0.82),
-      "--panel2": hsla(c.h, c.s * 0.75, 8, 0.74),
-      "--line": hsla(c.h, c.s * 0.45, 60, 0.14),
-      "--line2": hsla(c.h, c.s * 0.45, 65, 0.22),
-      "--text": hsl(c.h, c.s * 0.18, 94),
-      "--dim": hsl(c.h, c.s * 0.16, 66),
-      "--dim2": hsl(c.h, c.s * 0.14, 50),
-      "--accent": base,
-      "--accent-soft": hsla(c.h, c.s, 45, 0.22),
-      "--user-bg": hsla(c.h, c.s * 0.50, 20, 0.62),
-      "--user-line": hsla(c.h, c.s * 0.55, 45, 0.55),
-      "--border": hsl(c.h, c.s * 0.45, 18),
-      "--caption": hsl(c.h, c.s * 0.45, 10),
-      "--field": hsl(c.h, c.s * 0.80, 12),
-      "--hover": hsl(c.h, c.s * 0.80, 18),
-      "--sunken": hsl(c.h, c.s * 0.85, 6),
-      "--accent-fg": c.l > 72 ? hsl(c.h, c.s * 0.40, 10) : "#ffffff",
-      "--accent-text": hsl(c.h, c.s * 0.65, 78),
-      "--danger-bg": hsl(0, 45, 14),
-      "--danger-line": hsl(0, 40, 30),
-      "--danger-fg": hsl(0, 75, 76),
-      "--stripe": "rgba(255, 255, 255, 0.03)",
+      "--bg": base,
+      "--bg0": base,
+      "--bg1": shade(base, light ? -6 : 7),
+      "--panel": fade(shade(base, light ? 4 : -6), 0.88),
+      "--panel2": fade(shade(base, light ? 3 : -9), 0.80),
+      "--line": light ? "rgba(15,17,21,0.15)" : "rgba(247,249,252,0.15)",
+      "--line2": light ? "rgba(15,17,21,0.24)" : "rgba(247,249,252,0.24)",
+      "--text": ink,
+      "--dim": light ? "rgba(15,17,21,0.70)" : "rgba(247,249,252,0.70)",
+      "--dim2": light ? "rgba(15,17,21,0.52)" : "rgba(247,249,252,0.52)",
+      "--accent": accent,
+      "--accent-soft": fade(accent, 0.20),
+      "--user-bg": fade(shade(base, light ? -5 : 12), 0.85),
+      "--user-line": fade(accent, 0.55),
+      "--border": shade(base, light ? -18 : 20),
+      "--caption": base,                                  // 标题栏就是选的颜色
+      "--field": fade(shade(base, light ? 3 : -10), 0.94),
+      "--hover": fade(shade(base, light ? -5 : 9), 0.92),
+      "--sunken": shade(base, light ? -9 : -12),
+      "--accent-fg": relLum(accent) > 0.35 ? "#0f1115" : "#ffffff",
+      "--accent-text": shade(base, light ? -30 : 35),
+      "--danger-bg": light ? "#fdecec" : "#3a1414",
+      "--danger-line": light ? "#e8b4b4" : "#6b2a2a",
+      "--danger-fg": light ? "#a01f1f" : "#ffb3b3",
+      "--stripe": light ? "rgba(15,17,21,0.04)" : "rgba(255,255,255,0.05)",
     };
   }
 
@@ -221,21 +228,16 @@
     VARS.forEach((k) => setVar(k, vars[k]));
     crossfade(imageUrl || "");
     const tint = $("tint");
-    if (tint) tint.style.opacity = imageUrl ? String(skin.tint || 0.55) : "1";
+    // 有自定义背景图时不再压暗：用户要的是图片本来的色彩
+    if (tint) tint.style.opacity = imageUrl ? "0" : "1";
     const logo = $("brandLogo");
     if (logo && skin.logo) logo.src = LOGO_DIR + skin.logo;
-    // 统一转成 hex 再交给外壳（见 hslToHex 的注释）
-    const hexOf = (v, fallback) => (/^#[0-9a-f]{6}$/i.test(v) ? v : fallback);
-    const c = hexToHsl(themeColor || "");
-    // 标题栏/菜单的底色要跟着亮暗走：浅色主题配浅标题栏，否则会出现「网页白、标题栏黑」
-    const captionHex = c ? hslToHex(c.h, c.s * 0.30, c.l > 58 ? 96 : 6) : "#0b0e14";
-    const textHex = c ? hudlText(c) : "#d8dfe9";
-    const borderHex = c ? hslToHex(c.h, c.s * 0.30, c.l > 58 ? 78 : 18) : "#1e2632";
+    // 调色板里这几个本来就是 hex，直接交给外壳（外壳只认 #rrggbb）
     postTheme({
-      caption: captionHex,
-      text: textHex,
-      border: borderHex,
-      accent: hexOf(vars["--accent"], "#4c8dff"),
+      caption: vars["--caption"],
+      text: vars["--text"],
+      border: vars["--border"],
+      accent: vars["--accent"],
     });
   }
 
@@ -267,7 +269,7 @@
     // 主题色：模型卡 > 设置里的默认主题色 > 默认主题（黑）
     const themeColor = custom.theme || cfg.accent || "";
     // 强调色：模型卡单独配的；没配就跟主题色一致
-    const accentColor = custom.accent || "";
+    const accentColor = custom.accent || cfg.accentColor || "";
     // sidecar 里的字段叫 background（不是 image）
     const imageUrl = custom.background || "";
     const brandName = $("brandName");
