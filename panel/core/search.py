@@ -1,24 +1,27 @@
-"""搜索结果融合：引擎池与熔断、结果清洗打分、摘要抓取、web_search()。
+"""搜索结果融合主流程：缓存、相关性打分、RRF 融合与 web_search()。
 
-依赖方向：search → net → webconf，search → htmltext。
-本模块内部用裸名互调；跨模块一律 net.xxx / htmltext.xxx，
-这样打补丁打在归属模块上才真正生效。
+结果解析/清洗在 core.search_parse，引擎池与健康度/熔断在 core.search_engines；
+本模块从两个子模块显式 import 需要复用的名字，保持原有对外接口不变。
 """
 from __future__ import annotations
 
 import concurrent.futures
-import html as html_mod
 import re
 import time
 import urllib.parse
 
-from core import htmltext, net, providers
+from core import net
+from core.search_engines import (
+    _ENGINE_STATE,          # 保留为 core.search 属性：测试与调用方直接访问
+    _fetch_pool,
+    engine_label_of,
+    engine_note,
+    engine_ready,
+    engine_status,          # 保留：tools.py 从这里导入
+    provider_chain,
+)
+from core.search_parse import _parse_html, _parse_rss, _pick_excerpts, _variants
 from core.webconf import WEB
-def _clean_snippet(text: str) -> str:
-    text = html_mod.unescape(text or "")
-    text = re.sub(r"<[^>]+>", "", text)
-    text = text.replace("\u2002", " ").replace("\u2003", " ")
-    return re.sub(r"\s+", " ", text).strip()
 
 
 _SEARCH_CACHE: dict[str, tuple[float, str]] = {}
@@ -84,108 +87,6 @@ def _relevance(query: str, rows: list[tuple[str, str, str]]) -> float:
     return hit / len(tokens)
 
 
-def _parse_rss(body: str, n: int) -> list[tuple[str, str, str]]:
-    rows = []
-    for it in re.findall(r"<item>(.*?)</item>", body, re.S):
-        t = re.search(r"<title>(.*?)</title>", it, re.S)
-        l = re.search(r"<link>(.*?)</link>", it, re.S)
-        d = re.search(r"<description>(.*?)</description>", it, re.S)
-        title = _clean_snippet(t.group(1)) if t else ""
-        link = (l.group(1) if l else "").strip()
-        desc = _clean_snippet(d.group(1)) if d else ""
-        if title and link.startswith("http"):
-            rows.append((title, link, desc))
-        if len(rows) >= n:
-            break
-    return rows
-
-
-def _parse_html(body: str, n: int) -> list[tuple[str, str, str]]:
-    rows = []
-    for b in re.findall(r'<li class="b_algo".*?</li>', body, re.S):
-        h2 = re.search(r"<h2[^>]*>(.*?)</h2>", b, re.S)
-        if not h2:
-            continue
-        a = re.search(r'<a[^>]+href="([^"]+)"', h2.group(1), re.S)
-        title = _clean_snippet(h2.group(1))
-        link = a.group(1) if a else ""
-        p = re.search(r"<p[^>]*>(.*?)</p>", b, re.S)
-        desc = _clean_snippet(p.group(1)) if p else ""
-        if title and link.startswith("http"):
-            rows.append((title, link, desc))
-        if len(rows) >= n:
-            break
-    return rows
-
-
-CN_STOP = ("请问", "帮我", "查一下", "搜一下", "搜索", "一下", "怎么样", "怎么办",
-           "为什么", "什么", "如何", "是否", "最新", "相关", "消息", "新闻")
-
-
-YEAR_RE = re.compile(r"(?:19|20)\d{2}\s*年?|\d{2,4}\s*年")
-
-
-def _variants(q: str) -> list[str]:
-    """把长查询拆成更容易命中的短关键词组合。"""
-    out: list[str] = []
-
-    # 1) 去年份（含「2026年」这种紧跟中文的写法）
-    v = YEAR_RE.sub(" ", q)
-    v = re.sub(r"\s+", " ", v).strip(" ，,。.!?、")
-    if v and v != q:
-        out.append(v)
-
-    # 2) 去掉疑问词/口语词
-    v2 = v or q
-    for w in CN_STOP:
-        v2 = v2.replace(w, " ")
-    v2 = re.sub(r"\s+", " ", v2).strip()
-    if v2 and v2 not in out:
-        out.append(v2)
-
-    # 3) 长中文串：取「头 3 字 + 尾 3 字」，例如 黄仁勋离职英伟达 -> 黄仁勋 英伟达
-    src = v2 or q
-    made = []
-    for run in re.findall(r"[\u4e00-\u9fff]{5,}", src):
-        made.append(run[:3] + " " + run[-3:])
-    if made:
-        v3 = src
-        for run in re.findall(r"[\u4e00-\u9fff]{5,}", src):
-            v3 = v3.replace(run, run[:3] + " " + run[-3:])
-        v3 = re.sub(r"\s+", " ", v3).strip()
-        if v3 and v3 not in out:
-            out.append(v3)
-    parts = src.split()
-    if len(parts) > 3:
-        v3 = " ".join(parts[:3])
-        if v3 not in out:
-            out.append(v3)
-    if len(parts) > 2:
-        v4 = " ".join(parts[:2])
-        if v4 not in out:
-            out.append(v4)
-
-    return [x for x in out if x and x != q][:4]
-
-
-def _parse_360(body: str, n: int) -> list[tuple[str, str, str]]:
-    rows = []
-    for b in re.findall(r'<li class="res-list.*?</li>', body, re.S):
-        t = re.search(r"<h3[^>]*>(.*?)</h3>", b, re.S)
-        u = re.search(r'data-mdurl="([^"]+)"', b)
-        if not (t and u):
-            continue
-        title = _clean_snippet(t.group(1))
-        link = u.group(1).strip()
-        d = re.search(r'class="res-desc"[^>]*>(.*?)</(?:p|div|span)>', b, re.S)
-        desc = _clean_snippet(d.group(1)) if d else ""
-        if title and link.startswith("http"):
-            rows.append((title, link, desc))
-        if len(rows) >= n:
-            break
-    return rows
-
-
 def _rrf_merge(rankings: list[list[tuple[str, str, str]]], k: int = 60) -> list[tuple[str, str, str]]:
     """Reciprocal Rank Fusion：score = Σ 1/(k + 排名)。
 
@@ -201,213 +102,6 @@ def _rrf_merge(rankings: list[list[tuple[str, str, str]]], k: int = 60) -> list[
             scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank)
     order = sorted(scores, key=lambda u: scores[u], reverse=True)
     return [keep[u] for u in order]
-
-
-def _fetch_360_pool(query: str, pages: int) -> tuple[list[tuple[str, str, str]], str]:
-    q = urllib.parse.quote(query)
-    seen: set[str] = set()
-    pool: list[tuple[str, str, str]] = []
-    final = ""
-    errors: list[str] = []
-    got = False
-    for idx in range(max(1, int(pages))):
-        url = f"https://www.so.com/s?q={q}&pn={idx + 1}"
-        try:
-            final_url, _ctype, body = net._http_get(url)
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"{type(exc).__name__}: {exc}"[:160])
-            continue
-        got = True
-        if not final:
-            final = final_url
-        for row in _parse_360(body, 10):
-            key = row[1].split("#")[0].split("?")[0]
-            if key in seen:
-                continue
-            seen.add(key)
-            pool.append(row)
-    if not got and not pool:
-        # 全部分页都请求失败：必须抛出原因，调用方才能区分「网络故障」和「没有结果」
-        detail = "；".join(errors[-2:]) or "无响应"
-        raise RuntimeError(f"360 请求失败：{detail}")
-    return pool, final
-
-
-_ENGINE_STATE: dict = {}   # 引擎健康度：fails / until(冷却到什么时候) / ok
-
-
-def engine_pool() -> list[str]:
-    """主引擎 + 兜底，去重后组成引擎池。"""
-    main = str(WEB.get("engine") or "bing").strip().lower()
-    fb = str(WEB.get("fallback") or "").strip().lower()
-    pool = [main] if main else []
-    if fb and fb not in ("none", "off", "") and fb not in pool:
-        pool.append(fb)
-    return pool
-
-
-PROVIDER_LABELS = {
-    "bing": "Bing",
-    "360": "360",
-    **providers.LABELS,
-}
-
-
-def engine_label_of(name: str) -> str:
-    """引擎 / provider 的展示名。"""
-    key = str(name or "").strip().lower()
-    return PROVIDER_LABELS.get(key, str(name or "未知"))
-
-
-def provider_chain(query: str = "") -> list[str]:
-    """按优先级排出一条搜索链：
-
-    自建 SearXNG → 自定义 JSON API → 垂类定向（百科/GitHub/arXiv/HN）→ 网页引擎主/兜底。
-    用户没配前两级时，行为与旧版完全一致（只有 bing / 360）。
-    """
-    chain: list[str] = []
-    chain += providers.configured()
-    chain += providers.vertical_hits(query or "")
-    chain += engine_pool()
-    seen: set[str] = set()
-    out: list[str] = []
-    for name in chain:
-        if name and name not in seen:
-            seen.add(name)
-            out.append(name)
-    return out
-
-
-def engine_ready(name: str) -> bool:
-    st = _ENGINE_STATE.get(name) or {}
-    return float(st.get("until", 0)) <= time.time()
-
-
-def engine_note(name: str, ok: bool, error: str = "") -> None:
-    """记录一次成败；连续失败达到阈值就冷却一段时间（熔断）。
-
-    error：这次失败的简短原因（给控制台看，比如「SearXNG 403：settings.yml 未开 json」）。
-    成功时清掉，避免界面一直挂着旧错误。
-    """
-    st = _ENGINE_STATE.setdefault(name, {"fails": 0, "until": 0.0, "ok": 0})
-    st["lastAt"] = time.time()
-    if ok:
-        st["fails"] = 0
-        st["until"] = 0.0          # 恢复正常就解除熔断
-        st["ok"] = int(st.get("ok", 0)) + 1
-        st.pop("lastError", None)
-        return
-    st["lastError"] = str(error or "")[:160]
-    st["fails"] = int(st.get("fails", 0)) + 1
-    limit = max(1, int(WEB.get("engine_fail_limit", 2)))
-    if st["fails"] >= limit:
-        st["until"] = time.time() + float(WEB.get("engine_cooldown", 300))
-        st["fails"] = 0
-
-
-def engine_status() -> dict:
-    """引擎健康度：成功数 / 连续失败 / 是否熔断 / 最后一次失败的原因。
-
-    SearXNG 即使**没配置**也会带一条 ``configured: False`` 的记录，
-    否则控制台上「搜不到」和「根本没配」看起来一样。
-    """
-    now = time.time()
-    out = {}
-    chain = set(provider_chain(""))
-    # 也要带上「有过健康记录但当前查询链里没有」的引擎（wiki/arxiv/hn 只在命中意图时才进链），
-    # 否则它们的失败原因在界面上永远看不到。
-    for name in sorted(chain | set(_ENGINE_STATE) | {"searxng"}):
-        st = _ENGINE_STATE.get(name) or {}
-        left = float(st.get("until", 0)) - now
-        entry = {"ok": int(st.get("ok", 0)), "fails": int(st.get("fails", 0)),
-                 "cooling": left > 0, "left": int(left) if left > 0 else 0,
-                 # searxng 需要用户填地址，其它引擎是内置的
-                 "configured": (name != "searxng") or (name in chain)}
-        if st.get("lastError"):
-            entry["lastError"] = st["lastError"]
-        out[name] = entry
-    return out
-
-
-def _fetch_pool(query: str, pages: int, engine: str | None = None,
-                note: bool = True, with_engine: bool = False):
-    """按引擎翻多页抓候选（每页 10 条），按 URL 去重。
-
-    默认返回 ``(rows, final_url)``；``with_engine=True`` 时多返回一个真实引擎名
-    （调用方需要显示来源时用，别再拿 final_url 当引擎名）。
-    """
-    def _ret(rows, final, name):
-        if with_engine:
-            return rows, final, name
-        return rows, final
-
-    def _one(eng: str) -> tuple[list[tuple[str, str, str]], str]:
-        if eng == "360":
-            return _fetch_360_pool(query, pages)
-        if eng in providers.PROVIDERS:
-            # provider 只返回结果行、没有可展示的落地页；引擎名由上层补
-            return providers.fetch(eng, query, max(10, int(pages) * 10)), ""
-        q = urllib.parse.quote(query)
-        seen: set[str] = set()
-        rows: list[tuple[str, str, str]] = []
-        final = ""
-        got = False
-        last_error = ""
-        for idx in range(max(1, int(pages))):
-            url = f"https://cn.bing.com/search?format=rss&q={q}&first={1 + idx * 10}"
-            try:
-                final_url, _ctype, body = net._http_get(url)
-            except Exception as exc:  # noqa: BLE001
-                # 以前这里引用的是 web_search.scan() 里的局部 last_error，直接 NameError
-                last_error = f"{type(exc).__name__}: {exc}"[:160]
-                continue
-            got = True
-            if not final:
-                final = final_url
-            for row in _parse_rss(body, 10):
-                key = row[1].split("#")[0]
-                if key in seen:
-                    continue
-                seen.add(key)
-                rows.append(row)
-        if not got and not rows:
-            raise RuntimeError(f"{eng} 请求失败：{last_error or '无响应'}")
-        return rows, final
-
-    if engine:
-        # 显式指定引擎：按池里的一员看待，同样记健康
-        name = str(engine).lower()
-        try:
-            rows, final = _one(name)
-        except Exception as exc:  # noqa: BLE001
-            if note:
-                engine_note(name, False, str(exc))
-            raise
-        if note:
-            engine_note(name, bool(rows))
-        return _ret(rows, final, name)
-
-    names = engine_pool() or ["bing"]
-    last_exc = None
-    for name in names:
-        if not engine_ready(name):
-            continue                      # 熔断中，直接跳过
-        try:
-            rows, final = _one(name)
-        except Exception as exc:  # noqa: BLE001
-            if note:
-                engine_note(name, False, str(exc))
-            last_exc = exc
-            continue
-        if rows:
-            if note:
-                engine_note(name, True)
-            return _ret(rows, final, name)
-        if note:
-            engine_note(name, False, "有响应但没有结果")   # 有响应但没结果，也算不健康
-    if last_exc is not None:
-        raise last_exc
-    return _ret([], "", "")
 
 
 def _fetch_rows(query: str, n: int) -> tuple[list[tuple[str, str, str]], str]:
@@ -430,41 +124,6 @@ def _fetch_rows(query: str, n: int) -> tuple[list[tuple[str, str, str]], str]:
         if rows and _relevance(query, rows) >= RELEVANCE_FLOOR:
             return rows, final
     return best
-
-
-def _excerpt(url: str, limit: int) -> str:
-    """抓一页正文并截断，失败返回空串。"""
-    try:
-        final, ctype, body = net._http_get(url)
-    except Exception as exc:  # noqa: BLE001
-        return f"（抓取失败：{type(exc).__name__}）"
-    is_html = "html" in (ctype or "").lower() or "<html" in body[:2000].lower()
-    text = htmltext.extract_main_text(body) if is_html else body
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    if len(text) > limit:
-        text = text[:limit] + "…"
-    return text
-
-
-def _pick_excerpts(picked, want: int, limit: int) -> list[str]:
-    """正文摘录：优先不同域名，避免全是同一篇文章的转载。"""
-    out: list[str] = []
-    used: dict[str, int] = {}
-    for title, link, _desc in picked:
-        if len(out) >= want:
-            break
-        try:
-            host = urllib.parse.urlsplit(link).netloc.split(":")[0].lower()
-        except Exception:  # noqa: BLE001
-            host = ""
-        if used.get(host, 0) >= 1:      # 同一域名只抓一篇
-            continue
-        body = _excerpt(link, limit)
-        if not body or body.startswith("（抓取失败"):
-            continue
-        used[host] = used.get(host, 0) + 1
-        out.append(f"— {title}\n  {link}\n{body}")
-    return out
 
 
 def web_search(query: str, count: int = 5) -> str:
