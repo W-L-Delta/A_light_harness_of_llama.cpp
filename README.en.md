@@ -41,7 +41,7 @@ Skins (Default / Qwen / DeepSeek):
 - **One parameter set per model card**: GPU layers, context, KV quantization, Flash Attn, vision, web access, tool limit, concurrency
 - **One-click recommendation**: reads the GGUF header + current VRAM and does the math for a single small-VRAM GPU / multiple GPUs / MoE against the real budget; a short questionnaire produces a suggested parameter set, and after a preview it writes to this card only
 - **UI language**: switch between Simplified Chinese and English in Settings; the chat and console follow and keep it after restart
-- The English UI covers navigation, settings, the console and common dialogs; technical logs, backend error details and model output currently remain in their source language (full coverage is planned)
+- The English UI covers navigation, settings, the console, common dialogs and backend API errors; raw logs, model output and some dynamic technical text remain in their source language
 - **Three layers of tool control**: card permission limit → session permission → trust level (whether to ask / how many steps can run in a row)
 - **Fully local**: both the panel and llama-server listen on `127.0.0.1` only; web access is an optional tool, on by default but switchable off entirely
 

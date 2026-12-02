@@ -97,7 +97,7 @@
   function tick() {
     const sel = $("model");
     const stat = $("stat");
-    const connected = stat ? stat.textContent === "已连接" : true;
+    const connected = stat ? stat.textContent === I18N.t("已连接") : true;
     const model = connected && sel && sel.value ? sel.value : "";
     const cfg = window.__skinCfg || {};
     const forced = new URLSearchParams(location.search).get("family");
