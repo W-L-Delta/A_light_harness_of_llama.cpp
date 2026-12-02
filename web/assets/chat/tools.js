@@ -221,6 +221,10 @@
   }
 
   // 一次流式请求；返回这一轮的文本/思考/tool_calls
+  // 记住这一轮的气泡和所属会话：中途切会话后，catch 里不能再按
+  // `$("thread").lastElementChild` 去找，否则「已停止」/报错会贴到别的会话上
+  let streamBub = null, streamConv = "";
+
   async function streamRound(messages, bub, tools) {
     const r0 = performance.now();     // 只统计这一轮请求，工具往返不摊进来
     const payload = {
@@ -482,7 +486,8 @@
         const msgs = sysParts
           .concat(convRef.messages.map((m) => toApiMessage(m, null)))
           .concat(turnMsgs);
-        const bub = addRow("assistant", "", null, null, null, modelId);
+        const bub = (streamBub = addRow("assistant", "", null, null, null, modelId));
+        streamConv = convRef.id;
         const rowEl = bub.closest(".row");
         const res = await streamRound(msgs, bub, roundTools);
 
@@ -588,16 +593,13 @@
 
       refreshCtx();
     } catch (e) {
+      // 只认「这一轮的气泡」：会话切走了 / 气泡被重绘掉了，就什么都不写
+      const bub = (conv() && conv().id === streamConv && streamBub && streamBub.isConnected)
+        ? streamBub : null;
       if (e.name === "AbortError") {
         aborted = true;
-        // 用户中止时会话可能刚好被删掉/切走（renderChat 已重建空线程），
-        // 线程末尾就不一定是带 .bub 的消息行，这里要判空，否则会抛未捕获异常
-        const last = $("thread").lastElementChild;
-        const bub = last && last.querySelector(".bub");
         if (bub) bub.innerHTML += '<div style="color:var(--amber);font-size:11.5px;margin-top:6px">已停止</div>';
       } else {
-        const last = $("thread").lastElementChild;
-        const bub = last && last.querySelector(".bub");
         if (bub) {
           const em = String(e.message || e);
           const truncated = /parse tool call|parse_error|missing closing quote|truncat/i.test(em);

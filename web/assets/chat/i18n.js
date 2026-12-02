@@ -97,6 +97,7 @@ I18N.register({
   "强调色": "Accent",
   "跟随皮肤": "Follow skin",
   "默认主题色": "Default theme colour",
+  "{n} 行返回": "{n} lines returned",
   "默认强调色": "Default accent colour",
   "只影响有色的胶囊和按钮；未设置时跟随主题色。": "Affects coloured pills and buttons only; follows the theme colour when unset.",
   "跟随主题色": "Follow the theme colour",

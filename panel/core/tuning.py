@@ -15,6 +15,7 @@ from pathlib import Path
 
 from config import (ROOT, parse_conf, cfg_get, backup_conf, update_conf,
                      resolve_path)
+from core import atomicfile
 from core.gguf import gguf_meta
 from core.panelhwinfo import gpu_info, memory_info
 from core.panelpaths import BENCH_FILE, log
@@ -105,11 +106,10 @@ def load_bench() -> dict:
 
 
 def save_bench(role: str, entry: dict) -> None:
-    data = load_bench()
-    data[role] = entry
+    # 读-改-写要在一把锁里完成：两个标签页同时测速会互相覆盖；
+    # 就地 write_text 被中断还会把整个 bench.json 写空（历史实测速度全丢）。
     try:
-        BENCH_FILE.parent.mkdir(parents=True, exist_ok=True)
-        BENCH_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        atomicfile.update_json(BENCH_FILE, lambda data: data.__setitem__(role, entry))
     except OSError:
         pass
 

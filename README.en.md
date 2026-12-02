@@ -16,6 +16,7 @@ On Windows it runs as a native window (WinForms + WebView2); **on Linux the defa
 
 Console (top: model cards / parameters / one-click recommendation / trust level / service status / speed test; bottom: history / display name / avatar / prompt / sampling / logs):
 
+The console also has a **Model appearance** card (display name / avatar / chat background / theme & accent colour, per model card) and a **Command audit** card (shell runs and refusals).
 ![Console · top](docs/img/console-1.png)
 ![Console · bottom](docs/img/console-2.png)
 
@@ -366,7 +367,7 @@ The README screenshots use demo data (`?privacy=1` + a separate data directory) 
 
 ## Skin assets and licensing
 
-Three skins are built in: Default pure black / DeepSeek navy / Qwen sky blue. They match automatically by model family, or you can pick one in settings.
+One default theme (pure black) plus per-model-card theme colour / accent / chat background: They match automatically by model family, or you can pick one in settings.
 
 | Asset | Source |
 |---|---|

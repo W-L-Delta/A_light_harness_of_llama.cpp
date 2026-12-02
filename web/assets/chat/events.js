@@ -92,6 +92,8 @@
         },
       });
       if (!box) return;
+      // 生成中还切工作区：新工作区的输入框会被全局 busy 锁死，先把这一轮停掉
+      stopStream();
       try {
         await createWorkspace(box.name);
       } catch (e) {
@@ -106,6 +108,8 @@
 
   $("convNew").addEventListener("click", () => {
     saveDraft();
+    // 流式期间新建会话：不中止的话新会话的输入框/发送会被 busy 锁住
+    stopStream();
     const c = newConv();
     ws().convs.unshift(c);
     state.activeConv = c.id;

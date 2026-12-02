@@ -323,10 +323,14 @@ def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None =
             entries = sorted(target.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))
             lines = []
             for entry in entries[:400]:
-                if entry.is_dir():
-                    lines.append(f"[dir]  {entry.name}/")
-                else:
-                    lines.append(f"[file] {entry.name}  ({entry.stat().st_size} B)")
+                # 坏软链/无权限条目会让 stat() 抛 OSError：跳过它，不要让整次列举失败
+                try:
+                    if entry.is_dir():
+                        lines.append(f"[dir]  {entry.name}/")
+                    else:
+                        lines.append(f"[file] {entry.name}  ({entry.stat().st_size} B)")
+                except OSError:
+                    lines.append(f"[file] {entry.name}  (?)")
             if len(entries) > 400:
                 lines.insert(0, f"共 {len(entries)} 项（只显示前 400）")
             out = "\n".join(lines) or "（空目录）"

@@ -30,6 +30,9 @@ def fs_attach(path_value: str) -> dict:
     raw = str(path_value or "").strip()
     if raw.startswith("file://"):
         raw = raw[len("file://"):]
+        # file:///C:/x 去掉前缀后是 /C:/x —— Windows 上这不是绝对路径，得把开头的 / 去掉
+        if re.match(r"^/[A-Za-z]:[\\/]", raw):
+            raw = raw[1:]
     raw = urllib.parse.unquote(raw)
     try:
         p = Path(raw).expanduser()

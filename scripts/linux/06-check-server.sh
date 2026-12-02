@@ -8,7 +8,10 @@
 # ============================================================
 set -u
 PORT=8080
-LOG="$HOME/llama-server.log"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." 2>/dev/null && pwd || echo "$HOME/llama-local")"
+LOG="$ROOT/logs/llama-server.log"
+ERR_LOG="$ROOT/logs/llama-server.err.log"
 say() { printf "\n\033[36m== %s ==\033[0m\n" "$*"; }
 
 say "1. 进程"
@@ -120,7 +123,8 @@ PY
 fi
 
 say "7. 没通过，看日志尾部"
-tail -25 "$LOG" 2>/dev/null || echo "  没有日志文件"
+tail -25 "$LOG" 2>/dev/null || tail -25 "$ERR_LOG" 2>/dev/null \
+  || echo "  没有日志文件（找过 $LOG 和 $ERR_LOG）"
 
 say "8. 处理建议"
 cat <<EOT

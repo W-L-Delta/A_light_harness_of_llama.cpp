@@ -784,7 +784,17 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
 
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            raw_len = (self.headers.get("Content-Length") or "0").strip()
+            length = int(raw_len)
+        except (TypeError, ValueError):
+            # 非法长度：body 边界不可信，直接 400 并关连接（不能留着让下个请求错位）
+            self.close_connection = True
+            return self._error("invalid Content-Length", 400)
+        if length < 0:
+            # 负数会让 rfile.read(-1) 一直等 EOF，把 handler 线程挂住
+            self.close_connection = True
+            return self._error("invalid Content-Length", 400)
+        try:
             limit = MAX_BODY_SESSIONS if path == "/api/sessions" else MAX_BODY
             if length > limit:
                 # 必须把 body 读完，否则同一条 keep-alive 连接上的后续请求会错位
@@ -794,6 +804,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not chunk:
                         break
                     remaining -= len(chunk)
+                self.close_connection = True
                 return self._error(f"body too large（上限 {limit // 1024} KB）", 413)
             payload = json.loads(self.rfile.read(length) or b"{}") if length else {}
         except Exception:  # noqa: BLE001

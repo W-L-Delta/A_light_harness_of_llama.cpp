@@ -335,13 +335,14 @@ if (Test-Path $conf) {
             '^\s*cache_type_k\s*=' { if ($section -eq 'gpu') { "cache_type_k = $kv" } else { $line } }
             '^\s*cache_type_v\s*=' { if ($section -eq 'gpu') { "cache_type_v = $kv" } else { $line } }
             '^\s*workspace\s*='    { if ($section -eq 'tools') { "workspace  = $ws" } else { $line } }
+            '^\s*backend\s*='      { if ($section -eq 'gpu') { "backend      = $Backend" } else { $line } }
             default                { $line }
         }
         $out.Add($repl)
     }
     $text = ($out -join "`r`n") + "`r`n"
     if ($DryRun) {
-        Say ("    （dry-run：将写入 ngl={0}, ctx={1}, KV={2}, model={3}）" -f $ngl, $ctx, $kv, $modelRel)
+        Say ("    （dry-run：将写入 ngl={0}, ctx={1}, KV={2}, model={3}, backend={4}）" -f $ngl, $ctx, $kv, $modelRel, $Backend)
     } else {
         [System.IO.File]::WriteAllText($conf, $text, (New-Object System.Text.UTF8Encoding($false)))
         New-Item -ItemType Directory -Force -Path $ws | Out-Null

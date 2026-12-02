@@ -425,11 +425,27 @@ namespace LlamaChat
                     "llama.cpp 对话", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (r != DialogResult.Yes) return;
                 confirmed = true;
-                PostJson(Program.ConsoleUrl + "/api/exit", "{\"restore_keepalive\":true}", 3000);
+                // 面板可能已经退出、或者配了 token（旧版面板还没重启）——失败就自己禁用保活任务，
+                // 否则用户以为停了，3 分钟后保活又把 llama-server 拉起来。
+                bool ok = PostJson(Program.ConsoleUrl + "/api/exit", "{\"restore_keepalive\":true}", 3000);
+                if (!ok)
+                {
+                    try
+                    {
+                        var psi = new ProcessStartInfo("schtasks",
+                            "/Change /TN llama-keepalive /DISABLE")
+                        {
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                        };
+                        using (var p = Process.Start(psi)) p.WaitForExit(5000);
+                    }
+                    catch { }
+                }
             };
         }
 
-        internal static void PostJson(string url, string json, int timeoutMs)
+        internal static bool PostJson(string url, string json, int timeoutMs)
         {
             try
             {
@@ -443,9 +459,12 @@ namespace LlamaChat
                 byte[] body = Encoding.UTF8.GetBytes(json);
                 req.ContentLength = body.Length;
                 using (var stream = req.GetRequestStream()) stream.Write(body, 0, body.Length);
-                using (var resp = (HttpWebResponse)req.GetResponse()) { }
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    return (int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300;
+                }
             }
-            catch { }
+            catch { return false; }
         }
 
         // 关闭时保存；拖动/缩放停手 0.7 秒后也存一次（防止异常退出丢尺寸）

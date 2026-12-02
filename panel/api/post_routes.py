@@ -399,11 +399,28 @@ def post_10_web_config(h, path, payload, A):
     A.local_tools.clear_search_cache()
     return h._json(A.web_cfg(A.parse_conf()))
 
+DEBUG_LOG_MAX = 2 << 20          # 2MB 轮转（和 panel.log 一致）
+_debug_last = {"at": 0.0}
+
+
 def post_11_debug_log(h, path, payload, A):
     msg = str(payload.get("msg") or "")[:2000]
     try:
         dbg = A.DATA_DIR / "ui-debug.log"
         A.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        # 前端报错循环/重试会疯狂刷这个接口：同一秒只记一条，且超过 2MB 就轮转
+        now = A.time.time()
+        if now - _debug_last["at"] < 1.0:
+            return h._json({"ok": True, "throttled": True})
+        _debug_last["at"] = now
+        try:
+            if dbg.exists() and dbg.stat().st_size > DEBUG_LOG_MAX:
+                backup = dbg.with_suffix(".log.1")
+                if backup.exists():
+                    backup.unlink()
+                dbg.rename(backup)
+        except OSError:
+            pass
         with dbg.open("a", encoding="utf-8") as fh:
             fh.write(A.time.strftime("%H:%M:%S ") + msg + "\n")
     except OSError:
@@ -600,7 +617,7 @@ def post_model_theme(h, path, payload, A):
     except ValueError as exc:
         return h._error(str(exc), 400)
     A.log(f"model theme saved for {role}")
-    return h._json({"ok": True, "look": data.get(role, {})})
+    return h._json({"ok": True, "look": A.model_public_entry(role)})
 
 
 def post_model_background(h, path, payload, A):
@@ -614,7 +631,7 @@ def post_model_background(h, path, payload, A):
     except ValueError as exc:
         return h._error(str(exc), 400)
     A.log(f"model background updated for {role}")
-    return h._json({"ok": True, "look": data.get(role, {})})
+    return h._json({"ok": True, "look": A.model_public_entry(role)})
 
 
 def post_model_avatar(h, path, payload, A):
