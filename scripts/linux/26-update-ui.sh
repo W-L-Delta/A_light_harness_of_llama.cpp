@@ -39,7 +39,7 @@ say "0. 检查源目录"
    这条脚本默认从 <仓库上层>/llama-local 读代码（$SHARE/llama-local）。
    如果你把仓库放别处，用 SRC_REPO=/path/to/llama-local 覆盖。"
 ok "源：$SRC_REPO"
-[ -d "$DEST" ] || die "找不到安装目录 $DEST（先跑过 setup / 08-install-ui.sh）"
+[ -d "$DEST" ] || die "找不到安装目录 $DEST（先跑过 setup-linux.sh / install-linux.sh）"
 ok "目标：$DEST"
 
 say "1. 备份将被覆盖的文件"
@@ -145,7 +145,7 @@ pkill -f "$DEST/shell/llama_chat.py" 2>/dev/null && ok "已关闭旧的 GTK 窗�
 rm -f "$DEST/shell/shell.lock" 2>/dev/null || true
 
 panel_restarted=0
-# 09-systemd.sh 装的是系统级单元 /etc/systemd/system/llama-panel.service，
+# 旧版 09-systemd.sh（现在在 legacy/）装的是系统级单元 /etc/systemd/system/llama-panel.service，
 # 所以先看系统单元；--user 只适用于手工装成用户单元的机器。
 if systemctl list-unit-files llama-panel.service 2>/dev/null | grep -q '^llama-panel\.service'; then
   if sudo -n systemctl restart llama-panel 2>/dev/null; then
