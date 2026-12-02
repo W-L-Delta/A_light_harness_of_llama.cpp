@@ -265,11 +265,20 @@
     </div>
 
     <div class="field">
-      <label><b data-i18n="主题色">主题色</b><span class="k" data-i18n="只对这个模型生效">只对这个模型生效</span></label>
+      <label><b data-i18n="主题色">主题色</b><span class="k" data-i18n="全局主色">全局主色</span></label>
+      <div class="ctl">
+        <input id="sModelTheme" type="color" style="width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
+        <button class="btn" id="btnThemeReset" type="button" data-i18n="用默认主题色">用默认主题色</button>
+        <span class="hint" id="themeHint" data-i18n="背景/面板/文字整套按它推导；未设置时用设置里的默认主题色">背景/面板/文字整套按它推导；未设置时用设置里的默认主题色</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label><b data-i18n="强调色">强调色</b><span class="k" data-i18n="胶囊和按钮">胶囊和按钮</span></label>
       <div class="ctl">
         <input id="sModelAccent" type="color" style="width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
-        <button class="btn" id="btnAccentReset" type="button" data-i18n="用默认主题色">用默认主题色</button>
-        <span class="hint" id="accentHint2" data-i18n="整套配色按它推导；未设置时用设置里的默认主题色">整套配色按它推导；未设置时用设置里的默认主题色</span>
+        <button class="btn" id="btnAccentReset" type="button" data-i18n="用默认强调色">用默认强调色</button>
+        <span class="hint" id="accentHint2" data-i18n="只影响胶囊/按钮；未设置时跟随主题色">只影响胶囊/按钮；未设置时跟随主题色</span>
       </div>
     </div>
   </section>

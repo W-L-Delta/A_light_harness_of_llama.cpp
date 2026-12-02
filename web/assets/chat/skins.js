@@ -118,9 +118,9 @@
       : "#000000";
     if (light) {
       return {
-        "--bg": hsl(c.h, c.s * 0.30, 97),
-        "--bg0": hsl(c.h, c.s * 0.28, 96),
-        "--bg1": hsl(c.h, c.s * 0.32, 90),
+        "--bg": hsl(c.h, c.s * 0.38, 97),
+        "--bg0": hsl(c.h, c.s * 0.38, 96),
+        "--bg1": hsl(c.h, c.s * 0.45, 89),
         "--panel": hsla(c.h, c.s * 0.20, 100, 0.86),
         "--panel2": hsla(c.h, c.s * 0.20, 99, 0.72),
         "--line": hsla(c.h, c.s * 0.30, 25, 0.14),
@@ -146,11 +146,11 @@
       };
     }
     return {
-      "--bg": hsl(c.h, c.s * 0.45, 5),
-      "--bg0": hsl(c.h, c.s * 0.45, 5),
-      "--bg1": hsl(c.h, c.s * 0.42, 11),
-      "--panel": hsla(c.h, c.s * 0.35, 8, 0.80),
-      "--panel2": hsla(c.h, c.s * 0.30, 7, 0.72),
+      "--bg": hsl(c.h, c.s * 0.85, 10),
+      "--bg0": hsl(c.h, c.s * 0.85, 10),
+      "--bg1": hsl(c.h, c.s * 0.90, 19),
+      "--panel": hsla(c.h, c.s * 0.80, 9, 0.82),
+      "--panel2": hsla(c.h, c.s * 0.75, 8, 0.74),
       "--line": hsla(c.h, c.s * 0.45, 60, 0.14),
       "--line2": hsla(c.h, c.s * 0.45, 65, 0.22),
       "--text": hsl(c.h, c.s * 0.18, 94),
@@ -160,11 +160,11 @@
       "--accent-soft": hsla(c.h, c.s, 45, 0.22),
       "--user-bg": hsla(c.h, c.s * 0.50, 20, 0.62),
       "--user-line": hsla(c.h, c.s * 0.55, 45, 0.55),
-      "--border": hsl(c.h, c.s * 0.35, 16),
-      "--caption": hsl(c.h, c.s * 0.45, 5),
-      "--field": hsl(c.h, c.s * 0.38, 7),
-      "--hover": hsl(c.h, c.s * 0.40, 12),
-      "--sunken": hsl(c.h, c.s * 0.42, 4),
+      "--border": hsl(c.h, c.s * 0.45, 18),
+      "--caption": hsl(c.h, c.s * 0.45, 10),
+      "--field": hsl(c.h, c.s * 0.80, 12),
+      "--hover": hsl(c.h, c.s * 0.80, 18),
+      "--sunken": hsl(c.h, c.s * 0.85, 6),
       "--accent-fg": c.l > 72 ? hsl(c.h, c.s * 0.40, 10) : "#ffffff",
       "--accent-text": hsl(c.h, c.s * 0.65, 78),
       "--danger-bg": hsl(0, 45, 14),
@@ -205,10 +205,19 @@
     };
   }
 
-  function applySkin(skin, accent, imageUrl) {
+  // 强调色只覆盖「有色的胶囊/按钮」，不动背景与文字
+  function applyAccent(vars, hex) {
+    const c = hexToHsl(hex);
+    if (!c) return;
+    vars["--accent"] = hex;
+    vars["--accent-soft"] = hsla(c.h, c.s, 45, 0.24);
+  }
+
+  function applySkin(skin, themeColor, imageUrl, accentColor) {
     if (!skin) return;
-    // 主题色是「整套配色」的种子：背景、面板、边框、文字一起按它推导
-    const vars = (accent && derivePalette(accent)) || defaultVars(skin);
+    // 主题色 = 整套配色（背景/面板/边框/文字）；强调色 = 胶囊/按钮
+    const vars = (themeColor && derivePalette(themeColor)) || defaultVars(skin);
+    if (accentColor) applyAccent(vars, accentColor);
     VARS.forEach((k) => setVar(k, vars[k]));
     crossfade(imageUrl || "");
     const tint = $("tint");
@@ -217,7 +226,7 @@
     if (logo && skin.logo) logo.src = LOGO_DIR + skin.logo;
     // 统一转成 hex 再交给外壳（见 hslToHex 的注释）
     const hexOf = (v, fallback) => (/^#[0-9a-f]{6}$/i.test(v) ? v : fallback);
-    const c = hexToHsl(accent || "");
+    const c = hexToHsl(themeColor || "");
     // 标题栏/菜单的底色要跟着亮暗走：浅色主题配浅标题栏，否则会出现「网页白、标题栏黑」
     const captionHex = c ? hslToHex(c.h, c.s * 0.30, c.l > 58 ? 96 : 6) : "#0b0e14";
     const textHex = c ? hudlText(c) : "#d8dfe9";
@@ -255,8 +264,10 @@
     const cfg = window.__skinCfg || {};
     const model = currentModel();
     const custom = themeFor(model);
-    // 优先级：模型卡主题色 > 设置里的默认主题色 > 默认主题自带色
-    const accent = custom.accent || cfg.accent || "";
+    // 主题色：模型卡 > 设置里的默认主题色 > 默认主题（黑）
+    const themeColor = custom.theme || cfg.accent || "";
+    // 强调色：模型卡单独配的；没配就跟主题色一致
+    const accentColor = custom.accent || "";
     // sidecar 里的字段叫 background（不是 image）
     const imageUrl = custom.background || "";
     const brandName = $("brandName");
@@ -265,10 +276,10 @@
       brandName.textContent = label;
       brandName.title = model ? (label + " · " + model) : label;
     }
-    const key = accent + "|" + imageUrl + "|" + (skin.caption || "");
+    const key = themeColor + "|" + accentColor + "|" + imageUrl + "|" + (skin.caption || "");
     if (key === curKey) return;
     curKey = key;
-    applySkin(skin, accent, imageUrl);
+    applySkin(skin, themeColor, imageUrl, accentColor);
   }
 
   async function boot() {

@@ -533,8 +533,14 @@ def post_24_quit(h, path, payload, A):
 def post_model_theme(h, path, payload, A):
     """设置某个模型卡的主题色（accent 为空 = 用默认主题色）。"""
     role = str(payload.get("role") or "").strip().lower()
+    # theme（全局主色）与 accent（强调色）是两件事，只更新传了的那个
+    kw = {}
+    if "theme" in payload:
+        kw["theme"] = payload.get("theme")
+    if "accent" in payload:
+        kw["accent"] = payload.get("accent")
     try:
-        data = A.save_model_theme(role, payload.get("accent"))
+        data = A.save_model_theme(role, **kw)
     except ValueError as exc:
         return h._error(str(exc), 400)
     A.log(f"model theme saved for {role}")

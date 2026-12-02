@@ -261,7 +261,7 @@ def exec_tool(payload: dict) -> dict:
 
 # 模型外观（主题色 / 聊天背景）—— 路由通过 A.xxx 调用，所以在这里挂成模块级别名
 model_look = modellook.state_look
-save_model_theme = modellook.save_accent
+save_model_theme = modellook.save_color
 save_model_background = modellook.save_background
 clear_model_background = modellook.clear_background
 

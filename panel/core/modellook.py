@@ -75,7 +75,8 @@ def load_look() -> dict:
 
 def look_for(role: str) -> dict:
     entry = _read().get(str(role or "").strip().lower()) or {}
-    return {"accent": entry.get("accent", ""), "background": entry.get("background", "")}
+    return {"theme": entry.get("theme", ""), "accent": entry.get("accent", ""),
+            "background": entry.get("background", "")}
 
 
 def normalize_accent(accent) -> str:
@@ -89,20 +90,53 @@ def normalize_accent(accent) -> str:
     return text.lower()
 
 
-def save_accent(role: str, accent) -> dict:
+def _read_migrated() -> dict:
+    """读一次并把旧数据里的 accent 迁成 theme（语义从「强调色」改成「主题色」）。
+
+    迁移前那一个颜色被当成整套配色的种子，也就是现在的 theme；搬过去最接近用户意图。
+    """
+    data = _read()
+    changed = False
+    for entry in data.values():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("accent") and not entry.get("theme") and not entry.get("migrated"):
+            entry["theme"] = entry.pop("accent")
+            entry["migrated"] = 1
+            changed = True
+    if changed:
+        _write(data)
+    return data
+
+
+def save_color(role: str, *, theme=None, accent=None) -> dict:
+    """theme / accent 各自独立；传空串表示清除该项。None 表示这次不动它。"""
     key = _norm_role(role)
-    value = normalize_accent(accent)
+    theme_v = normalize_accent(theme) if theme is not None else None
+    accent_v = normalize_accent(accent) if accent is not None else None
 
     def mutate(data: dict) -> None:
         entry = data.setdefault(key, {})
-        if value:
-            entry["accent"] = value
-        else:
-            entry.pop("accent", None)
-        if not entry:
+        if theme_v is not None:
+            if theme_v:
+                entry["theme"] = theme_v
+            else:
+                entry.pop("theme", None)
+        if accent_v is not None:
+            if accent_v:
+                entry["accent"] = accent_v
+            else:
+                entry.pop("accent", None)
+        if not {k: v for k, v in entry.items() if k != "migrated"}:
             data.pop(key, None)
+        elif entry:
+            entry["migrated"] = 1
 
     return _update(mutate)
+
+
+def save_accent(role: str, accent) -> dict:      # 兼容旧调用
+    return save_color(role, accent=accent)
 
 
 def save_background(role: str, data_url: str) -> dict:
@@ -145,10 +179,12 @@ def clear_background(role: str) -> dict:
 def state_look() -> dict:
     """给 /api/state 用：只回有内容的条目，键是模型卡标识。"""
     out = {}
-    for role, entry in _read().items():
+    for role, entry in _read_migrated().items():
         if not isinstance(entry, dict):
             continue
         clean = {}
+        if entry.get("theme"):
+            clean["theme"] = entry["theme"]
         if entry.get("accent"):
             clean["accent"] = entry["accent"]
         if entry.get("background"):

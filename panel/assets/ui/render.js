@@ -268,11 +268,15 @@
     }
     const bh = $("#bgHint");
     if (bh) bh.textContent = look.background ? T("已设置自定义背景") : T("不传则只显示默认渐变");
+    // 主题色（全局主色）与强调色（胶囊/按钮）分开显示
+    const th = $("#sModelTheme");
+    if (th) th.value = look.theme || "#000000";
+    const thh = $("#themeHint");
+    if (thh) thh.textContent = look.theme ? T("自定义主题色") : T("未设置（用默认主题色）");
     const ac = $("#sModelAccent");
-    // 未设置时显示黑（默认主题），避免拾色器和实际效果对不上
-    if (ac) ac.value = look.accent || "#000000";
+    if (ac) ac.value = look.accent || look.theme || "#000000";
     const ah = $("#accentHint2");
-    if (ah) ah.textContent = look.accent ? T("自定义主题色") : T("未设置（用默认主题色）");
+    if (ah) ah.textContent = look.accent ? T("自定义强调色") : T("跟随主题色");
   }
   async function postLook(url, body) {
     const r = await fetch(url, {
@@ -386,6 +390,27 @@
   };
 
   // ---- 模型主题色 ----
+  const themeEl = $("#sModelTheme");
+  if (themeEl) themeEl.addEventListener("change", async () => {
+    if (!promptModel) return;
+    try {
+      const look = await postLook("/api/model-theme", { role: promptModel.role, theme: themeEl.value });
+      rememberLook(promptModel.role, look);
+    } catch (e) {
+      $("#themeHint").textContent = T("保存失败：{msg}", { msg: e.message });
+    }
+  });
+  const themeReset = $("#btnThemeReset");
+  if (themeReset) themeReset.onclick = async () => {
+    if (!promptModel) return;
+    try {
+      const look = await postLook("/api/model-theme", { role: promptModel.role, theme: "" });
+      rememberLook(promptModel.role, look);
+    } catch (e) {
+      $("#themeHint").textContent = T("保存失败：{msg}", { msg: e.message });
+    }
+  };
+
   const accentEl = $("#sModelAccent");
   if (accentEl) accentEl.addEventListener("change", async () => {
     if (!promptModel) return;
