@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel"))
 import models  # noqa: E402
+import modelsidecar  # noqa: E402
 
 PNG = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
        "AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
@@ -18,14 +19,15 @@ class AvatarStoreTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="panel-avatar-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, ignore_errors=True))
-        self.old_file = models.AVATARS_FILE
-        self.old_parse = models.parse_conf
-        models.AVATARS_FILE = self.dir / "model-avatars.json"
-        models.parse_conf = lambda: {"model": {"model": "base.gguf"}}
+        # 拆分后 sidecar 状态住在 modelsidecar，patch 目标要指过去
+        self.old_file = modelsidecar.AVATARS_FILE
+        self.old_parse = modelsidecar.parse_conf
+        modelsidecar.AVATARS_FILE = self.dir / "model-avatars.json"
+        modelsidecar.parse_conf = lambda: {"model": {"model": "base.gguf"}}
 
     def tearDown(self):
-        models.AVATARS_FILE = self.old_file
-        models.parse_conf = self.old_parse
+        modelsidecar.AVATARS_FILE = self.old_file
+        modelsidecar.parse_conf = self.old_parse
 
     def test_save_and_clear(self):
         data = models.save_avatar("base", PNG)
@@ -50,8 +52,8 @@ class AvatarStoreTest(unittest.TestCase):
     def test_concurrent_avatars_keep_all_roles(self):
         """8 并发写头像：固定 .tmp 文件名会互相覆盖/写坏 JSON，这里要求全保留。"""
         roles = [f"c{i}" for i in range(8)]
-        models.parse_conf = lambda: {"model": {"model": "base.gguf",
-                                               **{role: "m.gguf" for role in roles}}}
+        modelsidecar.parse_conf = lambda: {"model": {"model": "base.gguf",
+                                                    **{role: "m.gguf" for role in roles}}}
         errors = []
 
         def worker(role):
@@ -78,20 +80,20 @@ class SidecarConcurrencyTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="panel-sidecar-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, ignore_errors=True))
-        self._saved = {name: getattr(models, name) for name in
+        self._saved = {name: getattr(modelsidecar, name) for name in
                        ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE")}
-        self._saved_parse = models.parse_conf
+        self._saved_parse = modelsidecar.parse_conf
         for name in self._saved:
-            setattr(models, name, self.dir / f"{name.lower()}.json")
+            setattr(modelsidecar, name, self.dir / f"{name.lower()}.json")
         self.roles = [f"c{i}" for i in range(8)]
-        models.parse_conf = lambda: {"model": {"model": "base.gguf",
-                                               **{role: "m.gguf" for role in self.roles}}}
+        modelsidecar.parse_conf = lambda: {"model": {"model": "base.gguf",
+                                                    **{role: "m.gguf" for role in self.roles}}}
         self.addCleanup(self._restore)
 
     def _restore(self):
         for name, value in self._saved.items():
-            setattr(models, name, value)
-        models.parse_conf = self._saved_parse
+            setattr(modelsidecar, name, value)
+        modelsidecar.parse_conf = self._saved_parse
 
     def test_mixed_sidecar_writes_are_atomic(self):
         models.save_avatar(self.roles[0], PNG)   # 先建出目录
@@ -119,7 +121,7 @@ class SidecarConcurrencyTest(unittest.TestCase):
         self.assertEqual(errors, [])
         # 每个文件都必须是合法 JSON（并发写坏时这里会 ValueError）
         for name in self._saved:
-            path = getattr(models, name)
+            path = getattr(modelsidecar, name)
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertIsInstance(data, dict, name)
         self.assertTrue(models.load_prompts())

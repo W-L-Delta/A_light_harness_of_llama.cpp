@@ -1,12 +1,12 @@
 """调参参考与一键推荐（从 app.py 抽出）。
 
 依赖：panelproc（池/端口）、panelhwinfo（显存/内存）、core.recommend（预算与估算）、
-models（模型卡与参数）、panelsess（web_cfg）、panelpaths（BENCH_FILE / log）。
+models（模型卡与参数）、panelsess（web_cfg）、panelpaths（log）。
+bench.json 的读写拆到 core/bench.py，这里 re-export load_bench / save_bench 保持对外名字不变。
 本模块只做计算与建议，不改进程状态。
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -15,10 +15,10 @@ from pathlib import Path
 
 from config import (ROOT, parse_conf, cfg_get, backup_conf, update_conf,
                      resolve_path)
-from core import atomicfile
+from core.bench import load_bench, save_bench  # noqa: F401  re-export：app/ops 仍从 core.tuning 导入
 from core.gguf import gguf_meta
 from core.panelhwinfo import gpu_info, memory_info
-from core.panelpaths import BENCH_FILE, log
+from core.panelpaths import log
 from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
 from core.panelsess import web_cfg
 from core.recommend import (
@@ -95,23 +95,6 @@ PURPOSE_PROFILES = {
     },
 }
 PURPOSE_ORDER = ("code", "translate", "longtext", "rp", "chat")
-
-
-def load_bench() -> dict:
-    try:
-        data = json.loads(BENCH_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def save_bench(role: str, entry: dict) -> None:
-    # 读-改-写要在一把锁里完成：两个标签页同时测速会互相覆盖；
-    # 就地 write_text 被中断还会把整个 bench.json 写空（历史实测速度全丢）。
-    try:
-        atomicfile.update_json(BENCH_FILE, lambda data: data.__setitem__(role, entry))
-    except OSError:
-        pass
 
 
 def _extra_without_nmoe(text: str) -> str:
