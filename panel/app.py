@@ -1670,6 +1670,121 @@ def _extra_without_nmoe(text: str) -> str:
                     if not t.startswith("--n-cpu-moe") and not t.startswith("--cpu-moe"))
 
 
+def tuning_reference(role: str = "") -> dict:
+    """按本机硬件 + 当前模型/配置生成“调参参考”，不写配置、不依赖问卷。"""
+    values = parse_conf()
+    roles = all_roles(values)
+    role = str(role or "").strip().lower() or cfg_get(values, "models", "active", "base")
+    if role not in roles:
+        raise ValueError(f"未知模型：{role}")
+    info = build_models(values).get(role) or {}
+    meta = gguf_meta(info.get("path") or "")
+    cur = card_settings(values, role)
+    hw = hardware_snapshot(exclude_role=role)
+    layers = int(meta.get("layers") or 0)
+    experts = int(meta.get("experts") or 0)
+    ctx_train = int(meta.get("ctx_train") or 0)
+    ngl = as_int(info.get("ngl"), 0)
+    ctx = as_int(info.get("ctx"), 0)
+    parallel = as_int(cur.get("parallel"), 1)
+    ctk = str(info.get("ctk") or "q8_0")
+    ctv = str(info.get("ctv") or "q8_0")
+    size_mb = (info.get("size") or 0) / (1024 * 1024)
+    share = min(1.0, (ngl / layers) if layers and ngl > 0 else 0.0)
+    try:
+        kv_mb = kv_cache_mb(meta, ctx, ctk, ctv) if ctx > 0 else 0.0
+    except Exception:
+        kv_mb = 0.0
+    buffer_mb = compute_buffer_mb(ctx) if ctx > 0 else 0.0
+    mmproj_mb = 0.0
+    if info.get("vision_ok") and info.get("mmproj") and cur.get("vision"):
+        mp = resolve_path(info["mmproj"])
+        mmproj_mb = image_size(mp) / (1024 * 1024) if mp.exists() else 0.0
+    peak_mb = size_mb * share + kv_mb * share + buffer_mb + mmproj_mb
+    total = int(hw.get("vram_total_mb") or 0)
+    used = int(hw.get("vram_used_mb") or 0)
+    used_pct = (used / total * 100.0) if total > 0 else 0.0
+    extra = str(cur.get("extra_args") or "")
+    has_cpu_moe = bool(re.search(r"(?:^|\s)--(?:n-cpu-moe|cpu-moe)(?:\s|=|$)", extra))
+
+    items = []
+    def item(code, level, values=None):
+        items.append({"code": code, "level": level, "values": values or {}})
+
+    if not info:
+        item("no_model", "warn")
+    elif total <= 0:
+        item("no_gpu", "warn")
+    else:
+        if layers <= 0:
+            item("ngl_unknown", "info", {"ngl": ngl})
+        elif ngl >= layers:
+            item("ngl_all", "ok", {"ngl": ngl, "layers": layers})
+        else:
+            item("ngl_partial", "info", {"ngl": ngl, "layers": layers})
+        if used_pct >= 85:
+            item("vram_high", "warn", {"used": used, "total": total, "pct": round(used_pct)})
+        elif used_pct and used_pct < 70:
+            item("vram_headroom", "ok", {"free": max(0, total - used), "total": total})
+        if ctx_train and ctx > ctx_train:
+            item("ctx_over_train", "warn", {"ctx": ctx, "train": ctx_train})
+        elif ctx >= 32768:
+            item("ctx_large", "info", {"ctx": ctx, "kv": round(kv_mb)})
+        q8 = ctk.startswith("q8") if ctk else False
+        q4 = ctk.startswith("q4") if ctk else False
+        if q8 and ctv.startswith("q8") and (used_pct >= 75 or ctx >= 32768):
+            item("kv_quant", "info", {"kv": round(kv_mb), "ctk": ctk, "ctv": ctv})
+        elif q4 and ctv.startswith("q4"):
+            item("kv_low", "ok", {"ctk": ctk, "ctv": ctv})
+        if not cur.get("flash_attn"):
+            item("flash_off", "info")
+        if experts > 1:
+            if has_cpu_moe:
+                item("moe_active", "ok", {"experts": experts})
+            else:
+                item("moe_hint", "info", {"experts": experts})
+        if parallel > 1:
+            item("parallel", "info", {"parallel": parallel, "ctx": ctx})
+        bench = load_bench().get(role) or {}
+        if bench.get("tps"):
+            item("bench", "info", {"tps": round(float(bench["tps"]), 1), "ctx": bench.get("ctx") or "—"})
+    item("recommend_hint", "info")
+
+    # 只保留最有信息量的前 8 条；warn 优先
+    order = {"warn": 0, "ok": 1, "info": 2}
+    items = sorted(items, key=lambda x: order.get(x["level"], 3))[:8]
+    return {
+        "role": role,
+        "label": info.get("label") or role,
+        "facts": {
+            "gpu": hw.get("gpu_name") or "",
+            "vram_total": total,
+            "vram_used": used,
+            "vram_free": int(hw.get("vram_free_mb") or 0),
+            "ram_total": round(float(hw.get("ram_total_gb") or 0), 1),
+            "cpu_threads": int(hw.get("cpu_threads") or 0),
+            "model": info.get("label") or role,
+            "file": Path(info.get("path") or "").name if info.get("path") else "",
+            "quant": info.get("quant") or "",
+            "size_mb": round(size_mb),
+            "layers": layers,
+            "experts": experts,
+            "ngl": ngl,
+            "ctx": ctx,
+            "ctx_train": ctx_train,
+            "parallel": parallel,
+            "ctk": ctk,
+            "ctv": ctv,
+            "flash_attn": bool(cur.get("flash_attn")),
+            "kv_mb": round(kv_mb),
+            "weights_mb": round(size_mb),
+            "peak_mb": round(peak_mb),
+            "vram_pct": round(used_pct),
+        },
+        "items": items,
+    }
+
+
 def recommend_card(payload: dict) -> dict:
     """根据硬件 + 问卷，给这张卡一套建议值（只算不写）。"""
     values = parse_conf()

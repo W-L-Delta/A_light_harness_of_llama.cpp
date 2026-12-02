@@ -433,6 +433,7 @@
       if (nameEl && savedName !== null) nameEl.value = savedName;
       if (typeof window.renderStatus === "function") window.renderStatus();
       if (typeof window.renderTrust === "function") window.renderTrust();
+      if (typeof window.refreshTips === "function") window.refreshTips();
       if (typeof window.rerenderScanIfOpen === "function") window.rerenderScanIfOpen();
       if (typeof window.rerenderRecommendIfOpen === "function") window.rerenderRecommendIfOpen();
       if (typeof window.renderLogs === "function") window.renderLogs();
@@ -458,4 +459,45 @@ I18N.register({
   "让专家留在内存，显著降低显存占用。": "to keep experts in RAM and cut VRAM use significantly.",
   "改完点「应用并重启」，再用上面的对话测速对比速度。":
     "Click Apply & restart, then compare speed with the chat benchmark above.",
+});
+
+I18N.register({
+  "未检测到": "Not detected",
+  "读取本机参考失败：{msg}": "Failed to load local reference: {msg}",
+  "未选择模型。": "No model selected.",
+  "未检测到可用 NVIDIA 显卡；以下建议只适用于 CPU 推理。":
+    "No NVIDIA GPU detected; the advice below applies only to CPU inference.",
+  "-ngl 已是全部 {layers} 层上 GPU；再往上加没有收益，往下调通常省不了多少显存、却会明显掉速度。":
+    "-ngl already puts all {layers} layers on the GPU; raising it gains nothing, while lowering it usually saves little VRAM and costs noticeable speed.",
+  "-ngl 当前只 {ngl}/{layers} 层上 GPU；显存有余量时优先提高它，接近上限时再考虑降低（速度会掉）。":
+    "-ngl currently has only {ngl}/{layers} layers on the GPU; raise it while VRAM is available, and only lower it near the limit (speed will drop).",
+  "模型层数未知；先按当前值和实测显存调整。":
+    "Model layer count is unknown; start from the current values and measured VRAM.",
+  "显存已用 {used}/{total} MiB（{pct}%）；优先降 ctx 或 KV 量化，再考虑降 ngl / 换量化。":
+    "VRAM is at {used}/{total} MiB ({pct}%); reduce ctx or KV precision first, then consider lowering ngl or using a smaller quant.",
+  "显存还有余量（约 {free}/{total} MiB）；可以尝试提高 ngl 或上下文，再用测速验证。":
+    "VRAM has headroom (about {free}/{total} MiB); try raising ngl or context, then verify with the benchmark.",
+  "上下文 {ctx} 超过模型训练上下文 {train}；建议降到 {train} 以内。":
+    "Context {ctx} exceeds the model training context {train}; reduce it to {train} or less.",
+  "当前上下文 {ctx} tokens，KV 约占 {kv} MiB；长上下文先看 KV 占用。":
+    "Context is {ctx} tokens and KV cache is about {kv} MiB; for long contexts, check KV usage first.",
+  "当前 KV 缓存约 {kv} MiB（{ctk}/{ctv}）；显存紧张可试 q8_0→q4_0，质量略降。":
+    "KV cache is about {kv} MiB ({ctk}/{ctv}); under VRAM pressure try q8_0→q4_0 with a small quality trade-off.",
+  "KV 已经是 {ctk}/{ctv}，继续压缩空间有限；优先降 ctx。":
+    "KV is already {ctk}/{ctv}; further compression is limited, so reduce ctx first.",
+  "Flash Attn 关闭；llama.cpp 支持时开启通常更省显存、更快。":
+    "Flash Attn is off; when supported by llama.cpp, enabling it usually saves VRAM and improves speed.",
+  "检测到 MoE（{experts} experts）；可试 --n-cpu-moe 把专家放内存，显存降、速度也会降。":
+    "MoE detected ({experts} experts); try --n-cpu-moe to keep experts in RAM — lower VRAM, lower speed.",
+  "已使用 --n-cpu-moe：专家在 CPU，优先保证注意力层在 GPU。":
+    "--n-cpu-moe is active: experts are on CPU; keep the attention layers on the GPU.",
+  "并发 {parallel} × 每会话 ctx = 总上下文 {ctx}；并发越高总 KV 越大。":
+    "Parallel {parallel} × per-session ctx = total context {ctx}; more slots means a larger total KV cache.",
+  "最近一次测速：{tps} tok/s（记录于 ctx {ctx}）。":
+    "Latest benchmark: {tps} tok/s (recorded at ctx {ctx}).",
+  "需要按用途 / 质量 / 并发重算一套具体数值：点右上角「一键推荐」。":
+    "To recalculate values for purpose / quality / concurrency, use “Recommend” at the top right.",
+  "本机 {gpu} · 显存已用 {used}/{total} MiB · {model} · ngl {ngl}/{layers} · ctx {ctx}":
+    "Local {gpu} · VRAM {used}/{total} MiB · {model} · ngl {ngl}/{layers} · ctx {ctx}",
+  "暂无额外建议；先选一个模型。": "No extra advice yet; select a model first.",
 });
