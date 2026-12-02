@@ -1,3 +1,4 @@
+(function () {
 // events.js —— 对话页的事件绑定（工具提示、上下文环、控制台入口、新建工作区）
 // 说明：输入框相关、模型切换、设置弹窗已拆到 events-input / events-model / events-settings。
 //       共享全局作用域（classic script），加载顺序见 HTML。
@@ -160,3 +161,12 @@
     if (c) { c.draft = $("input").value; save(); }
   });
 
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.updateToolHint = updateToolHint;
+  window.openConsole = openConsole;
+  window.trySend = trySend;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "wsNewBusy", {
+    get: () => wsNewBusy, set: (v) => { wsNewBusy = v; }, configurable: true,
+  });
+})();

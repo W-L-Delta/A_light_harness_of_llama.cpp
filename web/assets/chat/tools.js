@@ -1,3 +1,4 @@
+(function () {
 // tools.js —— 对话页模块
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -625,3 +626,22 @@
     t.style.height = Math.min(180, t.scrollHeight) + "px";
   }
 
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.apiPost = apiPost;
+  window.shortJson = shortJson;
+  window.approveTool = approveTool;
+  window.autoApproved = autoApproved;
+  window.parseSearchResults = parseSearchResults;
+  window.hostOf = hostOf;
+  window.trimWrittenArgs = trimWrittenArgs;
+  window.createdPath = createdPath;
+  window.traceLabel = traceLabel;
+  window.revealFile = revealFile;
+  window.renderFilePill = renderFilePill;
+  window.renderTrace = renderTrace;
+  window.streamRound = streamRound;
+  window.releaseBusy = releaseBusy;
+  window.send = send;
+  window.autoGrow = autoGrow;
+  window.TRIM_KEEP = TRIM_KEEP;
+})();

@@ -1,3 +1,4 @@
+(function () {
 // events-settings.js —— 设置弹窗（构造、Esc 关闭、旧路径迁移、保存与重置）
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -216,3 +217,16 @@
     state.activeConv = state.workspaces[0].convs[0].id;
     save(); renderAll(); setClose();
   };
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.otherDialogOpen = otherDialogOpen;
+  window.setMask = setMask;
+  window.setClose = setClose;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "migrateLegacyBusy", {
+    get: () => migrateLegacyBusy, set: (v) => { migrateLegacyBusy = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "sSaving", {
+    get: () => sSaving, set: (v) => { sSaving = v; }, configurable: true,
+  });
+})();

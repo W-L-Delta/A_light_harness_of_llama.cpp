@@ -1,3 +1,4 @@
+(function () {
 // workspaces.js —— 总工作区 / 工作区目录 / 首次选择与迁移
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 //
@@ -347,3 +348,27 @@
     renderAll();
     return w;
   }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.rootWorkspace = rootWorkspace;
+  window.wsFolderName = wsFolderName;
+  window.isFilesystemRoot = isFilesystemRoot;
+  window.cleanRootPath = cleanRootPath;
+  window.joinPath = joinPath;
+  window.isUnderRoot = isUnderRoot;
+  window.postJSON = postJSON;
+  window.fsEntries = fsEntries;
+  window.fsProbe = fsProbe;
+  window.legacyWorkspaces = legacyWorkspaces;
+  window.shortMsg = shortMsg;
+  window.migrationSummary = migrationSummary;
+  window.uniqueSubdir = uniqueSubdir;
+  window.ensureDir = ensureDir;
+  window.askRoot = askRoot;
+  window.migrateDialog = migrateDialog;
+  window.migrateLegacyEntry = migrateLegacyEntry;
+  window.createDefaultWorkspace = createDefaultWorkspace;
+  window.applyRoot = applyRoot;
+  window.ensureRootAndMigrate = ensureRootAndMigrate;
+  window.createWorkspace = createWorkspace;
+})();

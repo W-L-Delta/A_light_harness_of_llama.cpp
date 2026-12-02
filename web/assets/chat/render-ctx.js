@@ -1,3 +1,4 @@
+(function () {
 // render-ctx.js —— 上下文占用环（圆环、明细浮层、估算）
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -103,3 +104,19 @@
     openCtxPop();
   }
 
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.setCtx = setCtx;
+  window.estimateTokens = estimateTokens;
+  window.refreshCtx = refreshCtx;
+  window.ctxSyncSystemTokens = ctxSyncSystemTokens;
+  window.paintCtxPop = paintCtxPop;
+  window.placeCtxPop = placeCtxPop;
+  window.closeCtxPop = closeCtxPop;
+  window.openCtxPop = openCtxPop;
+  window.toggleCtxPop = toggleCtxPop;
+  window.CTX_C = CTX_C;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "ctxLimit", {
+    get: () => ctxLimit, set: (v) => { ctxLimit = v; }, configurable: true,
+  });
+})();

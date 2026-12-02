@@ -1,3 +1,4 @@
+(function () {
 // core.js —— 对话页模块
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -368,3 +369,61 @@ function resizeImageToDataUrl(file, size) {
     fr.readAsDataURL(file);
   });
 }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.currentAccent = currentAccent;
+  window.syncSkinCfg = syncSkinCfg;
+  window.loadModelLook = loadModelLook;
+  window.toast = toast;
+  window.esc = esc;
+  window.unescMath = unescMath;
+  window.renderMath = renderMath;
+  window.stashMath = stashMath;
+  window.buildThink = buildThink;
+  window.looksLikePath = looksLikePath;
+  window.autoWrapBareMath = autoWrapBareMath;
+  window.md = md;
+  window.apiGet = apiGet;
+  window.dialog = dialog;
+  window.fieldHTML = fieldHTML;
+  window.confirmDlg = confirmDlg;
+  window.pickFolder = pickFolder;
+  window.resizeImageToDataUrl = resizeImageToDataUrl;
+  window.$ = $;
+  window.CACHE_KEY = CACHE_KEY;
+  window.DEF_SETTINGS = DEF_SETTINGS;
+  window.uid = uid;
+  window.MATH_ENTITIES = MATH_ENTITIES;
+  window.LATEX_CMD = LATEX_CMD;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "state", {
+    get: () => state, set: (v) => { state = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "modelId", {
+    get: () => modelId, set: (v) => { modelId = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "busy", {
+    get: () => busy, set: (v) => { busy = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "ctrl", {
+    get: () => ctrl, set: (v) => { ctrl = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "panelBase", {
+    get: () => panelBase, set: (v) => { panelBase = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "accentCustom", {
+    get: () => accentCustom, set: (v) => { accentCustom = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "accentColorCustom", {
+    get: () => accentColorCustom, set: (v) => { accentColorCustom = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "streamingConv", {
+    get: () => streamingConv, set: (v) => { streamingConv = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "saveTimer", {
+    get: () => saveTimer, set: (v) => { saveTimer = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "dirty", {
+    get: () => dirty, set: (v) => { dirty = v; }, configurable: true,
+  });
+})();

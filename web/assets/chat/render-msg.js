@@ -1,3 +1,4 @@
+(function () {
 // render-msg.js —— 消息渲染（气泡、思考过程、用量条、代码复制、重新生成/删除本轮）
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -271,3 +272,30 @@
     });
   }
   function scrollBottom() { const c = $("chatScroll"); if (c) c.scrollTop = c.scrollHeight; }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.modelAvatar = modelAvatar;
+  window.userAvatar = userAvatar;
+  window.nameFor = nameFor;
+  window.sanitizeAnswer = sanitizeAnswer;
+  window.shortModel = shortModel;
+  window.addRow = addRow;
+  window.capReasoning = capReasoning;
+  window.fmtTok = fmtTok;
+  window.fmtClock = fmtClock;
+  window.copyText = copyText;
+  window.appendMsgMeta = appendMsgMeta;
+  window.enhanceCode = enhanceCode;
+  window.clipToolOutput = clipToolOutput;
+  window.lastUserIndex = lastUserIndex;
+  window.regenerateAnswer = regenerateAnswer;
+  window.deleteRound = deleteRound;
+  window.toApiMessage = toApiMessage;
+  window.renderChat = renderChat;
+  window.scrollBottom = scrollBottom;
+  window.MAX_REASONING = MAX_REASONING;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "toolBudgetLeft", {
+    get: () => toolBudgetLeft, set: (v) => { toolBudgetLeft = v; }, configurable: true,
+  });
+})();

@@ -1,3 +1,4 @@
+(function () {
 // tools-policy.js —— 工具策略与权限（分级 / 风险 / 信任等级 / 会话权限菜单）
 // 说明：与同目录模块共享全局作用域（classic script）。
 //       必须在 tools.js 之前加载（chat.html 的顺序 + 26-update-ui.sh 的清单同步）。
@@ -246,3 +247,45 @@
     closePermMenu();
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePermMenu(); });
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.loadTools = loadTools;
+  window.toolMeta = toolMeta;
+  window.normPath = normPath;
+  window.sandboxRoot = sandboxRoot;
+  window.outsideWorkspace = outsideWorkspace;
+  window.trustPolicy = trustPolicy;
+  window.toolKind = toolKind;
+  window.riskOf = riskOf;
+  window.askedKinds = askedKinds;
+  window.markAsked = markAsked;
+  window.shouldAsk = shouldAsk;
+  window.askKeyFor = askKeyFor;
+  window.permText = permText;
+  window.permDesc = permDesc;
+  window.convPerm = convPerm;
+  window.cardOf = cardOf;
+  window.cardCeiling = cardCeiling;
+  window.effectivePerm = effectivePerm;
+  window.permTools = permTools;
+  window.updatePermChip = updatePermChip;
+  window.closePermMenu = closePermMenu;
+  window.openPermMenu = openPermMenu;
+  window.IS_WINDOWS = IS_WINDOWS;
+  window.TOOL_KIND = TOOL_KIND;
+  window.KIND_LABEL = KIND_LABEL;
+  window.KIND_RISK = KIND_RISK;
+  window.RISK_LABEL = RISK_LABEL;
+  window.TRUST_LABEL = TRUST_LABEL;
+  window.ASK_LABEL = ASK_LABEL;
+  window.PERM_RANK = PERM_RANK;
+  window.PERM_LABEL = PERM_LABEL;
+  window.PERM_DESC = PERM_DESC;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "toolCfg", {
+    get: () => toolCfg, set: (v) => { toolCfg = v; }, configurable: true,
+  });
+  Object.defineProperty(window, "connecting", {
+    get: () => connecting, set: (v) => { connecting = v; }, configurable: true,
+  });
+})();

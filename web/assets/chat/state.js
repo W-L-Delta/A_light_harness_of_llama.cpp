@@ -1,3 +1,4 @@
+(function () {
 // state.js —— 对话页模块
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
@@ -148,3 +149,22 @@
     delete copy.settings.base;
     return copy;
   }
+
+  // ---- 显式导出：classic script 之间只通过这份清单通信 ----
+  window.newConv = newConv;
+  window.newWs = newWs;
+  window.normalize = normalize;
+  window.loadState = loadState;
+  window.setSync = setSync;
+  window.save = save;
+  window.flush = flush;
+  window.baseForModel = baseForModel;
+  window.currentBase = currentBase;
+  window.stateSnapshot = stateSnapshot;
+  window.ws = ws;
+  window.conv = conv;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "retryTimer", {
+    get: () => retryTimer, set: (v) => { retryTimer = v; }, configurable: true,
+  });
+})();
