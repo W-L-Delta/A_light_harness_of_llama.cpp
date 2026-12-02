@@ -98,11 +98,6 @@
     const p = await pickFolder($("sRootFolder").value.trim());
     if (p) $("sRootFolder").value = p;
   };
-  document.addEventListener("click", (e) => {
-    const fly = $("modelsFlyout");
-    if (fly && fly.open && !fly.contains(e.target)) fly.open = false;
-  });
-
   $("btnUserAvatar").onclick = () => $("userAvatarFile").click();
   $("userAvatarFile").addEventListener("change", async () => {
     const f = $("userAvatarFile").files && $("userAvatarFile").files[0];

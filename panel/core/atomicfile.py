@@ -1,7 +1,7 @@
 """原子写 + 每文件锁：JSON sidecar 的统一写法。
 
 写：同目录唯一临时名 → os.replace；读-改-写：同一把锁里完成，避免并发丢更新。
-models.py / modellook.py / panelsess.py 早就是这套写法，这里抽出来给 tuning / hwinfo 复用。
+modelsidecar.py / modellook.py / panelsess.py 早就是这套写法，这里抽出来给 tuning / hwinfo 复用。
 """
 from __future__ import annotations
 
