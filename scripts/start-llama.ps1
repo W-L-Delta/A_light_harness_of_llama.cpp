@@ -25,7 +25,9 @@ param(
     [switch]$Stop,
     [switch]$Status,
     [switch]$Foreground,
-    [switch]$EnsureRunning
+    [switch]$EnsureRunning,
+    [switch]$PrintArgs,
+    [string]$ConfOverride = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +36,7 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } 
 
 $ScriptDir    = $PSScriptRoot
 $Root         = Split-Path -Parent $ScriptDir
-$ConfPath     = Join-Path $ScriptDir 'llama.conf.ini'
+$ConfPath     = if ($ConfOverride) { $ConfOverride } else { Join-Path $ScriptDir 'llama.conf.ini' }
 $Logs         = Join-Path $Root 'logs'
 $PidFile      = Join-Path $Logs 'llama-server.pid'
 $Exe = @('cuda', 'vulkan', 'rocm', 'cpu') |
@@ -52,6 +54,8 @@ $ReadyTimeout = 240
 #  小工具
 # --------------------------------------------------------------------------
 function Say([string]$Message) {
+    # PrintArgs（两端一致性测试）时人类可读输出走 stderr，stdout 只留 argv
+    if ($PrintArgs) { [Console]::Error.WriteLine($Message); return }
     Write-Host $Message
 }
 
@@ -317,7 +321,7 @@ try {
     }
 
     $exePath = $Exe
-    if (-not (Test-Path $exePath)) {
+    if (-not $PrintArgs -and -not (Test-Path $exePath)) {
         throw "找不到 llama-server.exe: $exePath"
     }
 
@@ -351,7 +355,7 @@ try {
 
     # 只在模型文件确实存在时才改写 [models] active：否则一次失败的切换
     # 会把配置指向不存在的模型，保活随后也跟着起不来。
-    if ($switchRole) {
+    if ($switchRole -and -not $PrintArgs) {
         Set-ActiveModel $role
         Write-Guard ("switch to " + $role)
     }
@@ -412,6 +416,12 @@ try {
         foreach ($token in ($blob -split '\s+')) {
             if ($token) { $argList.Add($token) }
         }
+    }
+
+    # 只输出参数、不产生任何副作用：给两端一致性测试用
+    if ($PrintArgs) {
+        $argList | ForEach-Object { $_ }
+        exit 0
     }
 
     # ---- 日志轮转（超过 8MB 挪一份，避免重启即清空）----
