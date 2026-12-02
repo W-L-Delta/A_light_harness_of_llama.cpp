@@ -272,7 +272,7 @@
       modelId = next;
       c.model = next;
       save(); renderHeader();
-      toast("已切到常驻实例：" + nameFor(next) + "（端口 " + inst.port + "）");
+      toast(I18N.t("已切到常驻实例：{name}（端口 {port}）", { name: nameFor(next), port: inst.port }));
       connect();          // 立刻连到新实例，不用等 8 秒轮询
       return true;
     }
@@ -280,14 +280,15 @@
     if (!loadable) {
       const go = await dialog({
         title: I18N.t("这个模型还没载入"),
-        body: `<div class="dlg-tip">「${esc(nameFor(next))}」目前不在显存里，只有已载入的模型能直接切换。</div>
-               <div class="hintx">` +
+        body: `<div class="dlg-tip">` +
+               I18N.t("「{name}」目前不在显存里，只有已载入的模型能直接切换。", { name: esc(nameFor(next)) }) +
+               `</div><div class="hintx">` +
                (poolCfg.enabled
-                 ? "想让它随时可用：去控制台「加载的模型」里给它勾上「常驻」。否则需要把当前模型切成它并重启服务（20~40 秒）。"
-                 : "需要打开控制台把当前模型切到它并重启服务（大约 20–40 秒，视模型大小而定）。") +
+                 ? I18N.t("想让它随时可用：去控制台「加载的模型」里给它勾上「常驻」。否则需要把当前模型切成它并重启服务（20~40 秒）。")
+                 : I18N.t("需要打开控制台把当前模型切到它并重启服务（大约 20–40 秒，视模型大小而定）。")) +
                `</div>`,
         ok: I18N.t("打开控制台"),
-        cancel: "取消",
+        cancel: I18N.t("取消"),
         danger: false,
       });
       if (go) openConsole();
@@ -297,7 +298,7 @@
     modelId = next;
     c.model = next;
     save(); renderHeader();
-    toast("本会话模型：" + nameFor(next));
+    toast(I18N.t("本会话模型：{name}", { name: nameFor(next) }));
     return true;
   }
 
@@ -347,12 +348,12 @@
       if (!root) { await ensureRootAndMigrate(); }
       const box = await dialog({
         title: I18N.t("新建工作区"),
-        body: fieldHTML({ id: "nwName", label: "名称", value: "工作区 " + (state.workspaces.length + 1) }) +
-              '<div class="hintx">会在总工作区下创建同名子目录。</div>',
+        body: fieldHTML({ id: "nwName", label: I18N.t("名称"), value: I18N.t("工作区 {n}", { n: state.workspaces.length + 1 }) }) +
+              '<div class="hintx">' + I18N.t("会在总工作区下创建同名子目录。") + '</div>',
         ok: I18N.t("创建"),
         onOpen(b, close) {
           b.querySelector("[data-yes]").onclick = () => {
-            const name = b.querySelector("#nwName").value.trim() || "工作区";
+            const name = b.querySelector("#nwName").value.trim() || I18N.t("工作区");
             close({ name });
           };
         },
@@ -361,7 +362,7 @@
       try {
         await createWorkspace(box.name);
       } catch (e) {
-        toast("创建工作区失败：" + e.message);
+        toast(I18N.t("创建工作区失败：{msg}", { msg: e.message }));
       }
       $("input").focus();
     } finally {
@@ -425,8 +426,8 @@
       </div>
             <div class="fld"><label data-i18n="语言">语言</label>
         <select id="sLang">
-          <option value="zh">简体中文</option>
-          <option value="en">English</option>
+          <option value="zh" data-i18n="简体中文">简体中文</option>
+          <option value="en" data-i18n="English">English</option>
         </select>
         <div class="hintx" data-i18n="界面语言。技术日志、后端错误和模型输出暂不翻译。">界面语言。技术日志、后端错误和模型输出暂不翻译。</div>
       </div>

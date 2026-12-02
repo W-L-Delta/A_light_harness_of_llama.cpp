@@ -445,3 +445,17 @@
   document.addEventListener("llama-langchange", rerenderDynamic);
   syncRuntimeDefaults();
 })();
+
+I18N.register({
+  "对话程序的默认上限": "Default cap for the chat app.",
+  "已是全部 32 层上 GPU，再往上加没有收益；往下调显存省得很少、速度掉很多。":
+    "already puts all 32 layers on the GPU; raising it gains nothing, while lowering it saves little VRAM and costs a lot of speed.",
+  "显存吃紧时优先压": "When VRAM is tight, lower",
+  "（q8_0 → q4_0），而不是降 ngl。": "(q8_0 → q4_0) instead of ngl.",
+  "长上下文很吃显存：先看 KV 缓存涨了多少，再决定要不要降。":
+    "Long contexts eat VRAM: check how much KV cache grew before lowering anything.",
+  "MoE 模型可以用": "For MoE models, use",
+  "让专家留在内存，显著降低显存占用。": "to keep experts in RAM and cut VRAM use significantly.",
+  "改完点「应用并重启」，再用上面的对话测速对比速度。":
+    "Click Apply & restart, then compare speed with the chat benchmark above.",
+});

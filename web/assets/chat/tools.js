@@ -168,7 +168,8 @@
       ? I18N.t("（这张卡上限 {perm}，已按上限收着）", { perm: permText(cardCeiling()) }) : "";
     btn.title = I18N.t("本会话的工具权限：{perm}", { perm: permText(perm) }) + clamp +
       I18N.t(" · 信任等级：{trust}（{ask}，最多 {steps} 步）",
-             { trust: TRUST_LABEL[pol.level] || pol.level, ask: ASK_LABEL[pol.ask] || pol.ask, steps: pol.steps }) +
+             { trust: I18N.t(TRUST_LABEL[pol.level] || pol.level),
+               ask: I18N.t(ASK_LABEL[pol.ask] || pol.ask), steps: pol.steps }) +
       (auto.length ? I18N.t(" · 自动批准：{list}", { list: auto.join(" / ") }) : "") + I18N.t("（点击修改）");
   }
 
@@ -356,32 +357,32 @@
       items.forEach((it) => { const h = hostOf(it.url); if (h && hosts.indexOf(h) < 0) hosts.push(h); });
       return {
         icon: "🔍",
-        name: "搜索",
+        name: I18N.t("搜索"),
         text: "「" + (args.query || "") + "」",
-        meta: items.length + " 条 · " + hosts.slice(0, 3).join(" · ") + (hosts.length > 3 ? " …" : ""),
+        meta: I18N.t("{n} 条 · {hosts}", { n: items.length, hosts: hosts.slice(0, 3).join(" · ") }) + (hosts.length > 3 ? " …" : ""),
       };
     }
     if (name === "web_fetch") {
       const h = hostOf(args.url || "");
-      return { icon: "🌐", name: "打开网页", text: h || (args.url || ""), meta: "已提取正文" };
+      return { icon: "🌐", name: I18N.t("打开网页"), text: h || (args.url || ""), meta: I18N.t("已提取正文") };
     }
     if (name === "list" || name === "glob" || name === "grep" || name === "read") {
       const what = args.path || args.pattern || "";
-      return { icon: "📁", name: name, text: what, meta: (result || "").split("\n").length + " 行返回" };
+      return { icon: "📁", name: name, text: what, meta: I18N.t("{n} 行返回", { n: (result || "").split("\n").length }) };
     }
     if (name === "write" || name === "edit" || name === "delete") {
-      return { icon: "✏️", name: name, text: args.path || "", meta: "已执行" };
+      return { icon: "✏️", name: name, text: args.path || "", meta: I18N.t("已执行") };
     }
     if (name === "shell") {
-      return { icon: "⌘", name: "shell", text: (args.command || "").slice(0, 40), meta: "已执行" };
+      return { icon: "⌘", name: "shell", text: (args.command || "").slice(0, 40), meta: I18N.t("已执行") };
     }
     return { icon: "🔧", name: name, text: "", meta: "" };
   }
 
   function revealFile(path) {
     apiPost("/api/reveal", { path })
-      .then(() => toast("已在资源管理器打开"))
-      .catch((e) => toast("打开失败：" + e.message));
+      .then(() => toast(I18N.t("已在资源管理器打开")))
+      .catch((e) => toast(I18N.t("打开失败：{msg}", { msg: e.message })));
   }
 
   function renderFilePill(container, item) {
@@ -392,7 +393,7 @@
     pill.title = item.path;
     const ic = document.createElement("span"); ic.textContent = "📄";
     const nm = document.createElement("span"); nm.className = "fname"; nm.textContent = item.name;
-    const act = document.createElement("span"); act.className = "fact"; act.textContent = "打开所在文件夹";
+    const act = document.createElement("span"); act.className = "fact"; act.textContent = I18N.t("打开所在文件夹");
     pill.appendChild(ic); pill.appendChild(nm); pill.appendChild(act);
     pill.addEventListener("click", () => revealFile(item.path));
     row.appendChild(pill);
@@ -418,7 +419,7 @@
     if (tc.function.name === "web_search") {
       const more = document.createElement("span");
       more.className = "tmore";
-      more.textContent = "· 点击看详情";
+      more.textContent = I18N.t("· 点击看详情");
       summary.appendChild(more);
     }
     box.appendChild(summary);
@@ -441,10 +442,10 @@
           body.appendChild(line);
         });
       } else {
-        body.textContent = result || "（无返回）";
+        body.textContent = result || I18N.t("（无返回）");
       }
     } else {
-      body.textContent = result || "（无返回）";
+      body.textContent = result || I18N.t("（无返回）");
     }
     box.appendChild(body);
     row.appendChild(box);
@@ -580,7 +581,7 @@
     const myCtrl = new AbortController();
     ctrl = myCtrl;
     if (imgs.length && !visionOk()) {
-      toast("当前模型不支持图片：先在控制台打开「视觉投影」并重启该模型");
+      toast(I18N.t("当前模型不支持图片：先在控制台打开「视觉投影」并重启该模型"));
       releaseBusy(myCtrl);
       return;
     }
@@ -590,12 +591,14 @@
       if (prev && modelId && prev !== modelId) {
         const go = await dialog({
           title: I18N.t("这个会话换了模型"),
-          body: '<div class="dlg-tip">本会话之前使用的是 <b>' + esc(nameFor(prev)) +
-                "</b>，当前是 <b>" + esc(nameFor(modelId)) + "</b>。</div>" +
-                '<div class="hintx">换模型继续，上下文风格和能力会出现跳跃。' +
-                "建议先在控制台把模型换回「" + esc(nameFor(prev)) + "」，或新建一个会话再继续。</div>",
+          body: '<div class="dlg-tip">' +
+                I18N.t("本会话之前使用的是 <b>{prev}</b>，当前是 <b>{cur}</b>。",
+                       { prev: esc(nameFor(prev)), cur: esc(nameFor(modelId)) }) + "</div>" +
+                '<div class="hintx">' +
+                I18N.t("换模型继续，上下文风格和能力会出现跳跃。建议先在控制台把模型换回「{prev}」，或新建一个会话再继续。",
+                       { prev: esc(nameFor(prev)) }) + "</div>",
           ok: I18N.t("我已知晓，继续"),
-          cancel: "取消",
+          cancel: I18N.t("取消"),
           danger: false,
         });
         if (!go) {                // 取消：不发送、不清空输入
@@ -752,11 +755,11 @@
                     }
                   }
                   if (ans.remember || trust.ask !== "always") markAsked(askKeyFor(tc.function.name, args));
-                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot() }); }
+                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang() }); }
                   catch (e) { r = { ok: false, error: String(e.message || e) }; }
                 }
               } else {
-                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot() }); }
+                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang() }); }
                 catch (e) { r = { ok: false, error: String(e.message || e) }; }
               }
             }

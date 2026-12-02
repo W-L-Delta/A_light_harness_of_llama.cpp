@@ -181,7 +181,7 @@
         <label><b data-i18n="单次上限">单次上限</b><span class="k">max_tokens</span></label>
         <div class="ctl">
           <input type="number" id="sMaxTok" min="16" max="32768" step="512" style="width:120px">
-          <span class="hint" data-i18n="对话程序的默认上限；那边若单独改过会优先用自己的值">对话程序的默认上限；那边若单独改过会优先用自己的值</span>
+          <span class="hint" data-i18n="对话程序的默认上限">对话程序的默认上限</span>
         </div>
       </div>
 
@@ -336,11 +336,11 @@
       <span class="hint" data-i18n="本机 GPU">本机 GPU</span>
     </div>
     <ul class="tips">
-      <li><b>-ngl 35</b> 已是全部 32 层上 GPU，再往上加没有收益；往下调显存省得很少、速度掉很多。</li>
-      <li>显存吃紧时优先压 <b>KV 缓存</b>（q8_0 → q4_0），而不是降 ngl。</li>
-      <li>长上下文很吃显存：先看 KV 缓存涨了多少，再决定要不要降。</li>
-      <li>MoE 模型可以用 <b>--cpu-moe</b> 让专家留在内存，显著降低显存占用。</li>
-      <li>改完点「应用并重启」，再用上面的对话测速对比速度。</li>
+      <li><b>-ngl 35</b> <span data-i18n="已是全部 32 层上 GPU，再往上加没有收益；往下调显存省得很少、速度掉很多。">已是全部 32 层上 GPU，再往上加没有收益；往下调显存省得很少、速度掉很多。</span></li>
+      <li><span data-i18n="显存吃紧时优先压">显存吃紧时优先压</span> <b data-i18n="KV 缓存">KV 缓存</b> <span data-i18n="（q8_0 → q4_0），而不是降 ngl。">（q8_0 → q4_0），而不是降 ngl。</span></li>
+      <li><span data-i18n="长上下文很吃显存：先看 KV 缓存涨了多少，再决定要不要降。">长上下文很吃显存：先看 KV 缓存涨了多少，再决定要不要降。</span></li>
+      <li><span data-i18n="MoE 模型可以用">MoE 模型可以用</span> <b>--cpu-moe</b> <span data-i18n="让专家留在内存，显著降低显存占用。">让专家留在内存，显著降低显存占用。</span></li>
+      <li><span data-i18n="改完点「应用并重启」，再用上面的对话测速对比速度。">改完点「应用并重启」，再用上面的对话测速对比速度。</span></li>
     </ul>
   </section>
   </div>
