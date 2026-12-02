@@ -4,14 +4,15 @@
   const $ = (id) => document.getElementById(id);
   const CACHE_KEY = "llama-chat-cache-v3";
   const DEF_SETTINGS = { base: "http://127.0.0.1:8080",
-                         system: "", temp: 0.7, topp: 0.8, showSpaces: true, skin: "auto", accent: "", trustSig: "", userName: "", userAvatar: "", rootWorkspace: "", language: "zh" };
+                         system: "", temp: 0.7, topp: 0.8, showSpaces: true, skin: "auto", accent: "", accentColor: "", trustSig: "", userName: "", userAvatar: "", rootWorkspace: "", language: "zh" };
 
   const uid = () => Math.random().toString(36).slice(2, 10);
   let state = null, modelId = "", busy = false, ctrl = null;
   // 服务地址在运行期算：单实例＝面板报告的 server.base，常驻＝本会话模型所在实例的端口。
   // 以前把 base 存进 settings 并落盘，换个端口/关掉常驻后就成了死地址。
   let panelBase = DEF_SETTINGS.base;
-let accentCustom = false;   // 用户是否手选了强调色（否则跟随皮肤）
+let accentCustom = false;      // 默认主题色是否手选过
+let accentColorCustom = false; // 默认强调色是否手选过
 
 function currentAccent() {
   const v = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
@@ -22,7 +23,8 @@ function currentAccent() {
 function syncSkinCfg() {
   const st = state && state.settings ? state.settings : {};
   // skinCfg = 设置里的默认主题色；themeCfg = 每个模型卡自己的主题色/背景
-  window.__skinCfg = { accent: st.accent || "" };
+  // accent = 默认主题色；accentColor = 默认强调色
+  window.__skinCfg = { accent: st.accent || "", accentColor: st.accentColor || "" };
   // 聊天页的 state 是「会话文档」，不含模型外观；只有带 modelLook 时才覆盖
   if (state && state.modelLook) window.__themeCfg = state.modelLook;
   if (typeof window.__skinRefresh === "function") window.__skinRefresh();

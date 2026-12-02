@@ -74,6 +74,9 @@
     $("sLang").value = s.language || "zh";
     // 未设置时显示黑：默认主题就是黑，拾色器不该显示「强调色」那种跟界面对不上的颜色
     $("sAccent").value = s.accent || "#000000";
+    $("sAccentColor").value = s.accentColor || currentAccent();
+    accentColorCustom = !!s.accentColor;
+    $("accentColorHint").textContent = s.accentColor ? I18N.t("自定义颜色") : I18N.t("跟随主题色");
     $("accentHint").textContent = s.accent ? I18N.t("自定义颜色") : I18N.t("未设置（黑）");
     $("sSystem").value = s.system;
     $("sUserName").value = s.userName || "";

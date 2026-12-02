@@ -417,6 +417,14 @@
         </div>
         <div class="hintx" data-i18n="模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。">模型卡没单独特配色时用这个；单个模型的配色在控制台「模型外观」里改。</div>
       </div>
+      <div class="fld"><label data-i18n="默认强调色">默认强调色</label>
+        <div class="rowline">
+          <input id="sAccentColor" type="color" style="flex:0 0 60px;width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
+          <button id="sAccentColorAuto" data-i18n="跟随主题色">跟随主题色</button>
+          <span class="hintx" style="margin:0" id="accentColorHint">跟随主题色</span>
+        </div>
+        <div class="hintx" data-i18n="只影响有色的胶囊和按钮；未设置时跟随主题色。">只影响有色的胶囊和按钮；未设置时跟随主题色。</div>
+      </div>
             <div class="fld"><label data-i18n="语言">语言</label>
         <select id="sLang">
           <option value="zh" data-i18n="简体中文">简体中文</option>
@@ -516,6 +524,19 @@
     $("sAccent").value = currentAccent();
     syncSkinCfg();
   };
+  $("sAccentColor").addEventListener("input", () => {
+    accentColorCustom = true;
+    $("accentColorHint").textContent = "自定义";
+    state.settings.accentColor = $("sAccentColor").value;
+    syncSkinCfg();
+  });
+  $("sAccentColorAuto").onclick = () => {
+    accentColorCustom = false;
+    $("accentColorHint").textContent = "跟随主题色";
+    state.settings.accentColor = "";
+    $("sAccentColor").value = currentAccent();
+    syncSkinCfg();
+  };
 
   // 旧路径工作区迁入入口：复用 migrateDialog，正常保存流程不受影响
   let migrateLegacyBusy = false;
@@ -560,6 +581,7 @@
         userAvatar: userAvatarDraft || "",
         showSpaces: $("sShowSpaces").checked,
         accent: accentCustom ? ($("sAccent").value || "") : "",
+    accentColor: accentColorCustom ? ($("sAccentColor").value || "") : "",
         includeListing: $("sWsListing").checked,
         language: $("sLang").value === "en" ? "en" : "zh",
       };
@@ -580,6 +602,7 @@
       s.showSpaces = draft.showSpaces;
       s.skin = draft.skin;
       s.accent = draft.accent;
+    s.accentColor = draft.accentColor;
       s.language = draft.language;
       w.includeListing = draft.includeListing;
       I18N.setLang(draft.language, { persist: true });

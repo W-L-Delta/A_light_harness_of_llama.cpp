@@ -1,0 +1,123 @@
+/* 控制台主题：只跟随聊天设置里的「默认主题色」与「默认强调色」。
+ *
+ * 控制台是全局界面，不按模型卡变色（模型卡的颜色只作用于聊天页）。
+ * 调色板推导与 web/assets/chat/skins.js 保持一致：
+ * 主题色本身作为背景，文字按亮度自动深浅，强调色单独覆盖。
+ * 两份实现是刻意重复的 —— 两个页面静态资源根不同（/assets 与 /ui-assets），
+ * 共享一个文件反而要把其中一侧的发布路径改掉。
+ */
+(() => {
+  const root = document.documentElement;
+
+  function hexToHsl(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let h = 0, s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return { h, s: s * 100, l: l * 100 };
+  }
+  function hslToHex(h, s, l) {
+    const S = Math.max(0, Math.min(100, s)) / 100, L = Math.max(0, Math.min(100, l)) / 100;
+    const k = (n) => (n + h / 30) % 12;
+    const a = S * Math.min(L, 1 - L);
+    const f = (n) => L - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    const to = (x) => Math.round(255 * x).toString(16).padStart(2, "0");
+    return "#" + to(f(0)) + to(f(8)) + to(f(4));
+  }
+  function relLum(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return 0;
+    const n = parseInt(m[1], 16);
+    const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255], w = [0.2126, 0.7152, 0.0722];
+    let sum = 0;
+    for (let i = 0; i < 3; i++) {
+      const s = rgb[i] / 255;
+      sum += (s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)) * w[i];
+    }
+    return sum;
+  }
+  const norm = (hex) => {
+    const t = String(hex || "").trim();
+    if (/^#[0-9a-f]{6}$/i.test(t)) return t.toLowerCase();
+    if (/^[0-9a-f]{6}$/i.test(t)) return "#" + t.toLowerCase();
+    return "";
+  };
+  const shade = (hex, dl) => {
+    const c = hexToHsl(hex);
+    return c ? hslToHex(c.h, c.s, c.l + dl) : hex;
+  };
+  const fade = (hex, a) => {
+    const c = hexToHsl(hex);
+    return c ? "hsla(" + c.h.toFixed(0) + "," + c.s.toFixed(0) + "%," + c.l.toFixed(0) + "%," + a + ")" : hex;
+  };
+
+  const FIELDS = ["--bg", "--panel", "--panel-2", "--line", "--line-soft", "--text",
+    "--muted", "--dim", "--accent", "--accent-soft",
+    "--field", "--sunken", "--hover", "--line-strong", "--on-accent",
+    "--accent-strong", "--accent-border", "--accent-faint", "--stripe"];
+
+  function reset() { FIELDS.forEach((k) => root.style.removeProperty(k)); }
+
+  function apply(themeHex, accentHex) {
+    const base = norm(themeHex);
+    if (!base) { reset(); return; }
+    const light = relLum(base) > 0.35;
+    const ink = light ? "#0f1115" : "#f7f9fc";
+    const y = relLum(base);
+    const accent = norm(accentHex) || shade(base, y < 0.12 ? 45 : (y > 0.75 ? -55 : -28));
+    const vars = {
+      "--bg": base,
+      "--panel": fade(shade(base, light ? 4 : -6), 0.90),
+      "--panel-2": fade(shade(base, light ? 3 : -9), 0.82),
+      "--line": light ? "rgba(15,17,21,0.15)" : "rgba(247,249,252,0.15)",
+      "--line-soft": light ? "rgba(15,17,21,0.10)" : "rgba(247,249,252,0.10)",
+      "--text": ink,
+      "--muted": light ? "rgba(15,17,21,0.70)" : "rgba(247,249,252,0.70)",
+      "--dim": light ? "rgba(15,17,21,0.52)" : "rgba(247,249,252,0.52)",
+      "--accent": accent,
+      "--accent-soft": fade(accent, 0.18),
+      "--field": fade(shade(base, light ? 2 : -10), 0.94),
+      "--sunken": shade(base, light ? -9 : -12),
+      "--hover": fade(shade(base, light ? -5 : 9), 0.92),
+      "--line-strong": light ? "rgba(15,17,21,0.28)" : "rgba(247,249,252,0.28)",
+      "--on-accent": relLum(accent) > 0.35 ? "#0f1115" : "#ffffff",
+      "--accent-strong": shade(accent, -8),
+      "--accent-border": fade(accent, 0.45),
+      "--accent-faint": fade(accent, 0.06),
+      "--stripe": light ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)",
+    };
+    FIELDS.forEach((k) => root.style.setProperty(k, vars[k]));
+  }
+
+  let lastKey = "";
+  async function load() {
+    let settings = null;
+    try {
+      const r = await fetch("/api/sessions", { cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        settings = (j && j.data && j.data.settings) || null;
+      }
+    } catch (e) { /* 面板刚起时读不到，下一轮再试 */ }
+    if (!settings) return;
+    const key = String(settings.accent || "") + "|" + String(settings.accentColor || "");
+    if (key === lastKey) return;
+    lastKey = key;
+    apply(settings.accent, settings.accentColor);
+  }
+
+  load();
+  setInterval(load, 5000);   // 聊天设置里改完，控制台最迟 5 秒跟上
+  window.__consoleThemeRefresh = () => { lastKey = ""; load(); };
+})();
