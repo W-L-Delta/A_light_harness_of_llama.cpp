@@ -86,7 +86,12 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(shellguard.tail(1)[0]["command"], "echo 中文")
 
     def test_never_raises_even_when_unwritable(self):
-        p = mock.patch.object(shellguard, "AUDIT_FILE", Path("Z:/nope/x.log"))
+        # 用「父路径是一个普通文件」制造确定性的写入失败：
+        # 之前用 Z:/nope/x.log，Windows 上确实不可写（没有 Z: 盘），但 Linux 把 "Z:" 当普通目录，
+        # mkdir 会成功、审计真的写进去，tail() 就不是 [] 了（还会在仓库里留下 Z: 目录）。
+        blocker = self.tmp / "not-a-dir"
+        blocker.write_text("x", encoding="utf-8")
+        p = mock.patch.object(shellguard, "AUDIT_FILE", blocker / "x.log")
         p.start()
         self.addCleanup(p.stop)
         shellguard.audit({"event": "shell-run"})   # 不应抛异常
