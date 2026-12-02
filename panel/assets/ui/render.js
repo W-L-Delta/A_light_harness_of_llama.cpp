@@ -169,7 +169,7 @@
     $("#sModelPrompt").value = m.system_prompt || "";
     $("#sModelName").value = m.display_name || "";
     const av = $("#sModelAvatar"); if (av) av.src = currentAvatarUrl(m);
-    const ah = $("#avatarHint"); if (ah) ah.textContent = m.avatar ? T("自定义头像") : T("默认（按模型家族）");
+    const ah = $("#avatarHint"); if (ah) ah.textContent = m.avatar ? T("自定义头像") : T("默认图标");
     $("#nameHint").style.color = "";
     $("#nameHint").textContent = m.display_name
       ? T("对话里显示为「{name}」", { name: m.display_name })
@@ -244,8 +244,8 @@
   });
 
   function defaultAvatarFor(m) {
-    const fam = m && (m.family === "qwen" || m.family === "deepseek") ? m.family : "default";
-    return "/skins/icons/" + fam + ".png";
+    // 家族概念已移除：默认头像统一一张
+    return "/skins/icons/default.png";
   }
   function currentAvatarUrl(m) { return (m && m.avatar) || defaultAvatarFor(m); }
   function readAvatarFile(file) {
@@ -278,7 +278,7 @@
     if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
     promptModel.avatar = j.avatar || "";
     $("#sModelAvatar").src = currentAvatarUrl(promptModel);
-    $("#avatarHint").textContent = promptModel.avatar ? T("已保存自定义头像") : T("已恢复默认（按模型家族）");
+    $("#avatarHint").textContent = promptModel.avatar ? T("已保存自定义头像") : T("已恢复默认图标");
   }
   $("#btnAvatarUpload").onclick = () => $("#avatarFile").click();
   $("#avatarFile").addEventListener("change", async () => {

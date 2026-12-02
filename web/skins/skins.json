@@ -1,15 +1,15 @@
 {
-  "version": 2,
-  "fallback": "none",
+  "version": 3,
+  "fallback": "default",
   "families": {
-    "none": {
-      "name": "无模型 / 其他模型",
+    "default": {
+      "name": "默认（黑）",
       "image": "",
       "tint": 0.0,
       "logo": "icons/default.png",
       "caption": "#000000",
       "bg0": "#000000",
-      "bg1": "#000000",
+      "bg1": "#0a0e16",
       "panel": "rgba(0, 0, 0, 0.78)",
       "panel2": "rgba(0, 0, 0, 0.72)",
       "line": "rgba(255, 255, 255, 0.10)",
@@ -22,48 +22,6 @@
       "userLine": "rgba(140, 140, 140, 0.45)",
       "border": "#1c1c1c",
       "title": "llama.cpp"
-    },
-    "deepseek": {
-      "name": "DeepSeek（深蓝）",
-      "image": "",
-      "tint": 0.3,
-      "logo": "icons/deepseek.png",
-      "caption": "#050d1f",
-      "bg0": "#04070f",
-      "bg1": "#0a1a3d",
-      "panel": "rgba(6, 14, 32, 0.66)",
-      "panel2": "rgba(5, 11, 25, 0.58)",
-      "line": "rgba(120, 170, 255, 0.12)",
-      "line2": "rgba(120, 170, 255, 0.20)",
-      "text": "#dce7ff",
-      "dim": "#7f92b5",
-      "accent": "#2f6fe0",
-      "accentSoft": "rgba(47, 111, 224, 0.20)",
-      "userBg": "rgba(18, 44, 92, 0.62)",
-      "userLine": "rgba(47, 111, 224, 0.50)",
-      "border": "#12203d",
-      "title": "DeepSeek"
-    },
-    "qwen": {
-      "name": "Qwen（天蓝）",
-      "image": "",
-      "tint": 0.5,
-      "logo": "icons/qwen.png",
-      "caption": "#062033",
-      "bg0": "#04101c",
-      "bg1": "#0d3a5c",
-      "panel": "rgba(6, 26, 42, 0.60)",
-      "panel2": "rgba(5, 21, 35, 0.52)",
-      "line": "rgba(120, 205, 255, 0.12)",
-      "line2": "rgba(120, 205, 255, 0.20)",
-      "text": "#dcf1ff",
-      "dim": "#84a6bd",
-      "accent": "#38a8ff",
-      "accentSoft": "rgba(56, 168, 255, 0.20)",
-      "userBg": "rgba(16, 63, 104, 0.60)",
-      "userLine": "rgba(56, 168, 255, 0.50)",
-      "border": "#123c5c",
-      "title": "Qwen"
     }
   }
 }
