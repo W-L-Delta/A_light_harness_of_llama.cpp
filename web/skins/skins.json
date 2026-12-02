@@ -25,7 +25,7 @@
     },
     "deepseek": {
       "name": "DeepSeek（深蓝）",
-      "image": "deepseek/bg.jpg",
+      "image": "",
       "tint": 0.3,
       "logo": "icons/deepseek.png",
       "caption": "#050d1f",
@@ -46,7 +46,7 @@
     },
     "qwen": {
       "name": "Qwen（天蓝）",
-      "image": "qwen/bg.jpg",
+      "image": "",
       "tint": 0.5,
       "logo": "icons/qwen.png",
       "caption": "#062033",
