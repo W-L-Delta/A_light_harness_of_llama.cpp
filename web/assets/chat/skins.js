@@ -220,6 +220,11 @@
     if (!c) return;
     vars["--accent"] = hex;
     vars["--accent-soft"] = hsla(c.h, c.s, 45, 0.24);
+    // 强调色换了，压在它上面的文字色和淡底上的文字色也要跟着换，
+    // 否则选浅色强调色会变成「白字亮黄底」，主按钮文字几乎看不见。
+    const light = relLum(hex) > 0.35;
+    vars["--accent-fg"] = light ? "#0f1115" : "#ffffff";
+    vars["--accent-text"] = light ? shade(hex, -42) : shade(hex, 55);
   }
 
   function applySkin(skin, themeColor, imageUrl, accentColor) {

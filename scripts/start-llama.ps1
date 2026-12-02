@@ -39,11 +39,26 @@ $Root         = Split-Path -Parent $ScriptDir
 $ConfPath     = if ($ConfOverride) { $ConfOverride } else { Join-Path $ScriptDir 'llama.conf.ini' }
 $Logs         = Join-Path $Root 'logs'
 $PidFile      = Join-Path $Logs 'llama-server.pid'
-$Exe = @('cuda', 'vulkan', 'rocm', 'cpu') |
+# 优先用安装时选的 [gpu] backend（setup.ps1 写进去的）；目录不存在再按顺序探测。
+# 以前写死「cuda 优先」，用户按安装器建议改装 vulkan 后照样跑旧 cuda 二进制。
+$BackendPref = ''
+if (Test-Path $ConfPath) {
+    $sec = ''
+    foreach ($l in (Get-Content $ConfPath -Encoding UTF8)) {
+        if ($l -match '^\s*\[([^\]]+)\]') { $sec = $matches[1].ToLower(); continue }
+        if ($sec -eq 'gpu' -and $l -match '^\s*backend\s*=\s*([A-Za-z0-9]*)') {
+            $BackendPref = $matches[1].Trim().ToLower(); break
+        }
+    }
+}
+$BackendOrder = @()
+if ($BackendPref) { $BackendOrder += $BackendPref }
+$BackendOrder += @('cuda', 'vulkan', 'rocm', 'cpu')
+$Exe = $BackendOrder | Select-Object -Unique |
     ForEach-Object { Join-Path $Root "bin\$_\llama-server.exe" } |
     Where-Object { Test-Path $_ } |
     Select-Object -First 1
-if (-not $Exe) { $Exe = Join-Path $Root 'bin\cuda\llama-server.exe' }
+if (-not $Exe) { $Exe = Join-Path $Root "bin\$(if ($BackendPref) { $BackendPref } else { 'cuda' })\llama-server.exe" }
 $OutLog       = Join-Path $Logs 'llama-server.log'
 $ErrLog       = Join-Path $Logs 'llama-server.err.log'
 $GuardLog     = Join-Path $Logs 'guard.log'

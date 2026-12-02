@@ -6,11 +6,13 @@
     const d = state.data;
     if (!d) return;
     const box = $("#modelList");
+    // 签名里要带上常驻池状态：卡片上渲染了常驻勾选框/端口/显存，
+    // 只比 models 字段的话，开常驻、启动实例后卡片不会重建（看起来像没生效）
     const sig = Object.keys(d.models).map((k) => [
       d.models[k].role, d.models[k].exists, d.models[k].size, d.models[k].alias,
       d.models[k].ngl, d.models[k].ctx,
       d.loaded && d.loaded.id === d.models[k].alias,
-    ].join("|")).join(";");
+    ].join("|")).join(";") + "||" + JSON.stringify(d.pool || {});
     if (box.dataset.sig === sig) {
       box.querySelectorAll(".model").forEach((el) => {
         el.classList.toggle("selected", el.dataset.role === state.selected);

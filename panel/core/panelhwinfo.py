@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from config import PANEL_DIR, cfg_get
+from core import atomicfile
 from core.panelpaths import CREATE_NO_WINDOW, DATA_DIR, IS_WIN
 
 def decode_bytes(b: bytes) -> str:
@@ -93,8 +94,7 @@ def vram_cache_measured(port: int) -> dict:
 
 def save_vram_cache(data: dict) -> None:
     try:
-        VRAM_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        VRAM_CACHE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        atomicfile.write_json(VRAM_CACHE, data)
     except OSError:
         pass
 

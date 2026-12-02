@@ -282,7 +282,7 @@
   .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 14px 0 4px; }
   .fact { border-top: 1px solid var(--line-soft); padding-top: 7px; }
   .fact .lab { color: var(--dim); font-size: 10.5px; letter-spacing: .3px; }
-  .fact .val { font-family: var(--mono); font-size: 12.5px; color: #cbd8e8; margin-top: 1px; }
+  .fact .val { font-family: var(--mono); font-size: 12.5px; color: var(--text); margin-top: 1px; }
   .gpu { margin-top: 14px; }
   .gpu-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
   .bar { position: relative; height: 7px; border-radius: 999px; background: var(--line-strong); overflow: hidden; }
@@ -306,7 +306,7 @@
   .tips { margin: 2px 0 0; padding-left: 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
   .tips li { margin-bottom: 4px; }
   .tips li::marker { color: var(--accent); }
-  .tips b { color: #cad7e7; font-weight: 600; }
+  .tips b { color: var(--text); font-weight: 600; }
   .tips .tip-row { display: flex; gap: 7px; margin-bottom: 5px; }
   .tips .tip-dot { flex: 0 0 auto; color: var(--dim2); }
   .tips .tip-warn .tip-dot { color: var(--amber); }
@@ -321,7 +321,7 @@
   .metric { background: var(--field); border: 1px solid var(--line-soft); border-radius: 10px; padding: 9px 11px; }
   .metric .v { font-family: var(--mono); font-size: 18px; color: var(--accent); line-height: 1.2; }
   .metric .l { color: var(--dim); font-size: 10.5px; margin-top: 2px; }
-  #testText { max-height: 84px; color: #a9b8cc; }
+  #testText { max-height: 84px; color: var(--muted); }
 
   /* ---------- logs ---------- */
   .logs-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
@@ -336,12 +336,12 @@
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     margin-top: 18px; color: var(--dim); font-size: 11px; flex-wrap: wrap;
   }
-  footer code { color: #6d7d92; }
+  footer code { color: var(--dim); }
 
   /* toast */
   #toast {
     position: fixed; right: 22px; bottom: 22px; z-index: 50;
-    background: #1b2432; border: 1px solid var(--line); border-left: 3px solid var(--accent);
+    background: var(--sunken); border: 1px solid var(--line); border-left: 3px solid var(--accent);
     border-radius: 10px; padding: 10px 14px; max-width: 380px; font-size: 12.5px;
     box-shadow: 0 14px 40px rgba(0,0,0,.45); opacity: 0; transform: translateY(8px);
     transition: .2s; pointer-events: none;
@@ -353,7 +353,7 @@
   .scan-row .nm{font-family:ui-monospace,Consolas,monospace;flex:1;min-width:0;overflow:hidden;
     text-overflow:ellipsis;white-space:nowrap}
   .scan-row .sz{color:var(--dim);font-size:11px;flex:0 0 auto}
-  .scan-row select{background:#141b24;color:var(--text);border:1px solid var(--line);border-radius:6px;
+  .scan-row select{background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:6px;
     padding:2px 6px;font-size:11px}
   .scan-row button{padding:2px 9px;font-size:11px}
   .scan-tag{font-size:10.5px;border-radius:999px;padding:1px 7px;border:1px solid var(--line);color:var(--dim)}

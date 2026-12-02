@@ -175,6 +175,8 @@
     "跟随主题色": "Follows the theme colour",
     "（未配置）": " (not configured)",
     "命令审计": "Command audit",
+    "清除": "Clear",
+    "强调色": "Accent colour",
     "执行": "run",
     "拒绝": "refused",
     "风险：": "risks: ",
