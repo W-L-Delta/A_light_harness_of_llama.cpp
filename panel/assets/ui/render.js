@@ -251,6 +251,24 @@
   function currentAvatarUrl(m) { return (m && m.avatar) || defaultAvatarFor(m); }
 
   // ---- 模型外观（主题色 / 聊天背景）：存在面板 sidecar，/api/state 的 modelLook 里下发 ----
+  // 设置里的默认主题色/强调色：模型卡没配时，拾色器要显示这个值（不是假的黑色）
+  let defaultLook = { theme: "", accent: "" };
+  async function loadDefaultLook() {
+    try {
+      const r = await fetch("/api/sessions", { cache: "no-store" });
+      if (!r.ok) return;
+      const j = await r.json();
+      const s = (j && j.data && j.data.settings) || {};
+      const next = { theme: s.accent || "", accent: s.accentColor || "" };
+      if (next.theme !== defaultLook.theme || next.accent !== defaultLook.accent) {
+        defaultLook = next;
+        if (promptModel) refreshLook(promptModel);
+      }
+    } catch (e) { /* 面板刚起时读不到，下一轮再试 */ }
+  }
+  loadDefaultLook();
+  setInterval(loadDefaultLook, 5000);
+
   function lookOf(role) {
     const map = (state.data && state.data.modelLook) || {};
     return map[String(role || "").toLowerCase()] || {};
@@ -268,13 +286,17 @@
     }
     const bh = $("#bgHint");
     if (bh) bh.textContent = look.background ? T("已设置自定义背景") : T("不传则只显示默认渐变");
-    // 主题色（全局主色）与强调色（胶囊/按钮）分开显示
+    // 主题色（全局主色）与强调色（胶囊/按钮）分开显示；
+    // 未配置时显示「设置里的默认值」，这样看到的颜色就是实际生效的颜色
     const th = $("#sModelTheme");
-    if (th) th.value = look.theme || "#000000";
+    if (th) th.value = look.theme || defaultLook.theme || "#000000";
     const thh = $("#themeHint");
-    if (thh) thh.textContent = look.theme ? T("自定义主题色") : T("未设置（用默认主题色）");
+    if (thh) {
+      thh.textContent = look.theme ? T("自定义主题色")
+        : (defaultLook.theme ? T("跟随设置里的默认主题色") : T("未设置（默认黑）"));
+    }
     const ac = $("#sModelAccent");
-    if (ac) ac.value = look.accent || look.theme || "#000000";
+    if (ac) ac.value = look.accent || look.theme || defaultLook.accent || defaultLook.theme || "#000000";
     const ah = $("#accentHint2");
     if (ah) ah.textContent = look.accent ? T("自定义强调色") : T("跟随主题色");
   }
