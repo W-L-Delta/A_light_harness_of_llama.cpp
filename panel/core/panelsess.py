@@ -46,7 +46,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 # 会话元数据放索引，消息体放单独文件；两边用同一份键定义，避免漂移
 _META_KEYS = ("title", "createdAt", "perm", "autoApprove", "trustAsked",
-              "draft", "model", "userPick", "ctxUsed")
+              "draft", "model", "userPick", "ctxUsed", "queue")
 
 _SESS_LOCK = threading.Lock()
 """写锁：多标签页 / 外壳同时保存时串行化，避免索引与文件互相踩。"""

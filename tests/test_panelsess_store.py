@@ -91,6 +91,15 @@ class SessionStoreTest(unittest.TestCase):
         self.assertEqual(got["messages"], convs[0]["messages"])
         self.assertEqual(got["title"], convs[0]["title"])
 
+    def test_queue_metadata_survives_roundtrip(self):
+        conv = make_conv("c1")
+        conv["queue"] = [{"id": "q1", "text": "下一个任务", "at": 123}]
+        panelsess.save_sessions(make_payload([conv]))
+        index = json.loads(panelsess.SESS_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(index["workspaces"][0]["convs"][0]["queue"][0]["text"], "下一个任务")
+        loaded = panelsess.load_sessions()
+        self.assertEqual(loaded["workspaces"][0]["convs"][0]["queue"][0]["text"], "下一个任务")
+
     def test_load_index_has_no_messages(self):
         panelsess.save_sessions(make_payload([make_conv("c1")]))
         index = panelsess.load_index()

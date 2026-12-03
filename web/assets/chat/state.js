@@ -3,7 +3,7 @@
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
   // ---------------- 状态 ----------------
-  function newConv(title) { return { id: uid(), title: title || "新会话", createdAt: Date.now(), perm: null, autoApprove: [], trustAsked: [], ctxUsed: 0, messages: [], draft: "" }; }
+  function newConv(title) { return { id: uid(), title: title || "新会话", createdAt: Date.now(), perm: null, autoApprove: [], trustAsked: [], ctxUsed: 0, messages: [], draft: "", queue: [] }; }
   function newWs(name, folder) {
     return { id: uid(), name: name || "工作区", folder: folder || "", includeListing: false, convs: [newConv()] };
   }
@@ -29,6 +29,8 @@
   summary: c.summary || "",
   summaryUpTo: Number(c.summaryUpTo) || 0,
         messages: Array.isArray(c.messages) ? c.messages.filter((x) => x && x.role !== "system") : [],
+        queue: Array.isArray(c.queue) ? c.queue.filter((x) => x && typeof x.text === "string" && x.text.trim())
+          .slice(-50).map((x) => ({ id: x.id || uid(), text: String(x.text).slice(0, 20000), at: Number(x.at) || 0 })) : [],
       })),
     }));
     if (!workspaces.length) workspaces.push(newWs("默认工作区", ""));
