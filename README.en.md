@@ -320,6 +320,8 @@ to the left of the input box wraps the selected text in a code block.
 - No account, no cloud sync, no telemetry; session files live on your machine under `panel/data/`
 - By default, tool calls are confirmed one by one according to permissions + trust level; `shell` is only available at the "full access" tier
 - Web tools can be turned off entirely; fetching has SSRF protection
+- Pages ship a CSP (`script-src 'self'`): even if model output, fetched pages or tool output slip past escaping, injected scripts will not run;
+  plus `nosniff` / `no-referrer` / a tightened `Permissions-Policy`
 - **Sharing screenshots**: adding `?privacy=1` to the console URL (`http://127.0.0.1:8090/?privacy=1`) hides local paths,
   the GPU model, VRAM/RAM figures, process IDs, generation speed and the model prompt
 - The screenshots in this document were generated from a **separate demo data directory** (sample model cards + two demo sessions) and contain no real conversations

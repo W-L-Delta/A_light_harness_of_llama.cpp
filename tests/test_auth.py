@@ -206,6 +206,8 @@ class PanelAuthIntegrationTest(unittest.TestCase):
         text = body.decode("utf-8", "replace")
         self.assertIn("访问口令", text)
         self.assertIn("text/html", headers.get("Content-Type", ""))
+        # 登录页也要带安全头（它和正常页面走同一个 _send）
+        self.assertIn("script-src 'self'", headers.get("Content-Security-Policy", ""))
 
     def test_api_with_header_token(self):
         status, _body, _h = self._get("/api/state", {"X-Panel-Token": TOKEN})
