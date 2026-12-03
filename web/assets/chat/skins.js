@@ -68,6 +68,8 @@
     "--border", "--caption",
     // 语义变量：控件底色 / 悬停 / 深底 / 强调色上的文字 / 危险色 / 条纹
     "--field", "--hover", "--sunken", "--accent-fg", "--accent-text",
+    // 渐变（按钮 / 选中行 / 泡泡）用的强调色档位，取值和控制台一致
+    "--accent-strong", "--accent-border", "--accent-faint",
     "--danger-bg", "--danger-line", "--danger-fg", "--stripe"];
 
   function hexToHsl(hex) {
@@ -174,6 +176,10 @@
       "--dim2": light ? "rgba(15,17,21,0.52)" : "rgba(247,249,252,0.52)",
       "--accent": accent,
       "--accent-soft": fade(accent, 0.20),
+      // 和控制台同一套：实底按钮的深一档 / 渐变描边 / 渐变淡端
+      "--accent-strong": shade(accent, -8),
+      "--accent-border": fade(accent, 0.45),
+      "--accent-faint": fade(accent, 0.06),
       "--user-bg": fade(shade(base, light ? -5 : 12), 0.85),
       "--user-line": fade(accent, 0.55),
       "--border": shade(base, light ? -18 : 20),
@@ -207,6 +213,9 @@
       "--dim2": skin.dim2 || skin.dim,
       "--accent": skin.accent,
       "--accent-soft": skin.accentSoft,
+      "--accent-strong": shade(skin.accent, -8),
+      "--accent-border": fade(skin.accent, 0.45),
+      "--accent-faint": fade(skin.accent, 0.06),
       "--user-bg": skin.userBg,
       "--user-line": skin.userLine,
       "--border": skin.border || "#1e2632",
@@ -229,6 +238,9 @@
     if (!c) return;
     vars["--accent"] = hex;
     vars["--accent-soft"] = hsla(c.h, c.s, 45, themeIsLight ? 0.16 : 0.24);
+    vars["--accent-strong"] = shade(hex, -8);
+    vars["--accent-border"] = hsla(c.h, c.s, c.l, 0.45);
+    vars["--accent-faint"] = hsla(c.h, c.s, c.l, 0.06);
     // 两种文字色要分开算：
     //   --accent-fg   = 压在强调色实底（主按钮）上的文字 → 看强调色亮度
     //   --accent-text = 压在 accent-soft 淡底（胶囊/选中行）上的文字 → 看主题深浅

@@ -36,16 +36,25 @@ namespace LlamaChat
             {
                 BackColor = Color.FromArgb(17, 21, 28),
                 ForeColor = Color.FromArgb(216, 223, 233),
-                Renderer = new DarkMenuRenderer(Color.FromArgb(17, 21, 28), Color.FromArgb(216, 223, 233)),
+                Padding = new Padding(10, 4, 10, 4),
+                Renderer = new DarkMenuRenderer(Color.FromArgb(17, 21, 28),
+                                                Color.FromArgb(216, 223, 233)),
             };
             miChat = new ToolStripMenuItem("聊天", null, delegate { ShowChatTab(); });
             miConsole = new ToolStripMenuItem("控制台", null, delegate { Program.ShowConsole(); });
             floatItem = new ToolStripMenuItem("浮出控制台", null, delegate { ToggleFloat(); });
             miRefresh = new ToolStripMenuItem("刷新", null, delegate { ReloadCurrent(); });
+            // 每个菜单项都是独立的渐变泡泡：靠 Margin 拉开、Padding 撑出胶囊
+            ToolStripMenuItem[] items = new ToolStripMenuItem[] { miChat, miConsole, floatItem, miRefresh };
+            foreach (ToolStripMenuItem item in items)
+            {
+                item.Margin = new Padding(2, 3, 2, 3);
+                item.Padding = new Padding(12, 4, 12, 4);
+            }
             menu.Items.Add(miChat);
             menu.Items.Add(miConsole);
             menu.Items.Add(floatItem);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripSeparator { Margin = new Padding(7, 6, 7, 6) });
             menu.Items.Add(miRefresh);
 
             chatView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
@@ -106,7 +115,7 @@ namespace LlamaChat
                     string cap = HexValue(raw, "caption");
                     string txt = HexValue(raw, "text");
                     Dwm.ApplyColors(Handle, cap, txt, HexValue(raw, "border"));
-                    ApplyMenuTheme(cap, txt);
+                    ApplyMenuTheme(cap, txt, HexValue(raw, "accent"));
                 };
 
                 // 控制台页：open-chat = 切回聊天面板
@@ -123,7 +132,10 @@ namespace LlamaChat
                         {
                             Dwm.ApplyColors(Handle, cap, Program.StrField(raw, "text"),
                                             Program.StrField(raw, "border"));
-                            ApplyMenuTheme(cap, Program.StrField(raw, "text"));
+                            // 控制台页的 theme 消息没有 accent 字段；它的 border 位置传的就是强调色
+                            string acc = Program.StrField(raw, "accent");
+                            if (acc.Length == 0) acc = Program.StrField(raw, "border");
+                            ApplyMenuTheme(cap, Program.StrField(raw, "text"), acc);
                         }
                     }
                 };
@@ -273,13 +285,14 @@ namespace LlamaChat
                 Text = console ? "llama.cpp 对话 · 控制台" : "llama.cpp 对话";
         }
 
-        private void ApplyMenuTheme(string captionHex, string textHex)
+        private void ApplyMenuTheme(string captionHex, string textHex, string accentHex)
         {
             Color bg = ColorFromHex(captionHex, Color.FromArgb(17, 21, 28));
             Color fg = ColorFromHex(textHex, Color.FromArgb(216, 223, 233));
+            Color accent = ColorFromHex(accentHex, Color.FromArgb(76, 141, 255));
             menu.BackColor = bg;
             menu.ForeColor = fg;
-            menu.Renderer = new DarkMenuRenderer(bg, fg);
+            menu.Renderer = new DarkMenuRenderer(bg, fg, accent);
             BackColor = bg;
             menu.Invalidate();
         }
