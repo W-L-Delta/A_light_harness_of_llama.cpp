@@ -1,16 +1,20 @@
   :root{
-    --bg:#0b0e14; --panel:#11151c; --panel2:#0e1218; --line:#1e2632; --line2:#2a3444;
-    --text:#d8dfe9; --dim:#8592a3; --dim2:#5d6a7a;
-      --accent:#4c8dff; --accent-soft:#1b2b47; --green:#3fb950; --red:#f85149; --amber:#d29922;
-      --user-bg:#1d3a63; --user-line:#2a4f83;
+    /* 首屏兜底配色 = 新用户默认外观（白 + 蓝，v0.2.4 起）。
+       刷新时 theme-boot.js 会先用 localStorage 里的上一套调色板覆盖这里，
+       所以正常情况下这里只在「第一次打开 / 缓存被清」时被看到。 */
+    --bg:#ffffff; --panel:rgba(255,255,255,.88); --panel2:rgba(255,255,255,.80);
+    --line:rgba(15,17,21,.15); --line2:rgba(15,17,21,.24);
+    --text:#0f1115; --dim:rgba(15,17,21,.70); --dim2:rgba(15,17,21,.52);
+      --accent:#4d6aff; --accent-soft:hsla(230,100%,65%,.16); --green:#3fb950; --red:#f85149; --amber:#d29922;
+      --user-bg:hsla(0,0%,95%,.85); --user-line:hsla(230,100%,65%,.55);
     /* 主题引擎注入的语义变量的默认值：/api/skins 拉不到时也不能让界面失效 */
-    --bg0:#0b0e14; --bg1:#0a0e16;
-    --field:#0f141b; --hover:#161d27; --sunken:#080b10;
-    --accent-fg:#ffffff; --accent-text:#a9c8ff;
+    --bg0:#ffffff; --bg1:#f2f2f2;
+    --field:hsla(0,0%,100%,.94); --hover:hsla(0,0%,95%,.92); --sunken:#e8e8e8;
+    --accent-fg:#ffffff; --accent-text:#1f3bbd;
     /* 渐变档位（skins.js 会按主题/强调色重算；这里是拿不到皮肤时的兜底） */
-    --accent-strong:#3b74d6; --accent-border:rgba(76,141,255,.45); --accent-faint:rgba(76,141,255,.06);
-    --danger-bg:#3a1a1a; --danger-line:#5c2a2a; --danger-fg:#ff9d95;
-    --stripe:rgba(255,255,255,.02); --border:#1e2632; --caption:#000000;
+    --accent-strong:#2448ff; --accent-border:hsla(230,100%,65%,.45); --accent-faint:hsla(230,100%,65%,.06);
+    --danger-bg:#fdecec; --danger-line:#e8b4b4; --danger-fg:#a01f1f;
+    --stripe:rgba(15,17,21,.04); --border:#d1d1d1; --caption:#ffffff;
   }
   *{box-sizing:border-box}
   html,body{height:100%}
