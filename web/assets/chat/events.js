@@ -125,8 +125,6 @@
     toast(w.includeListing ? "已开启：目录清单会进入上下文" : "已关闭目录清单");
   });
 
-  // 顶栏「控制台」：外壳内切面板，浏览器里开新标签（当前页不动）
-  $("btnConsole").addEventListener("click", openConsole);
   $("sAccent").addEventListener("input", () => {
     accentCustom = true;
     $("accentHint").textContent = I18N.t("自定义颜色");
