@@ -164,10 +164,18 @@
   }
   function setBusy(on) {
     busy = on;
-    $("btnSend").disabled = on; $("btnStop").disabled = !on; $("input").disabled = on;
+    // 输入框不跟着禁用：回答还在流式输出时也能接着写下一句，结束后不用再点一下才能输入
+    $("btnSend").disabled = on; $("btnStop").disabled = !on;
     // 流式输出期间禁止切换模型：中途改 modelId 会让这一轮后续请求串模型
     const sel = $("model");
     if (sel) sel.disabled = on;
+    if (!on) {
+      // 收尾时焦点可能落在刚被禁用的发送/停止按钮上：交还输入框
+      const a = document.activeElement;
+      if (!a || a === document.body || a.id === "btnSend" || a.id === "btnStop") {
+        $("input").focus();
+      }
+    }
   }
   function stopStream() { if (ctrl) ctrl.abort(); }
 

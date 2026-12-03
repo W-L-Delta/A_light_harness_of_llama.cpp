@@ -171,8 +171,15 @@
       }
     }
     if (!regen) {
-      $("input").value = ""; autoGrow(); pendingAtts = []; renderAttach();
-      const c0 = conv(); if (c0) c0.draft = "";
+      // 等待期间用户可能已经开始打下一句：只有输入框还是刚才那句时才清空
+      const untouched = $("input").value.trim() === text;
+      if (untouched) {
+        $("input").value = ""; autoGrow();
+        const c0 = conv(); if (c0) c0.draft = "";
+      }
+      pendingAtts = []; renderAttach();
+      // 焦点还给输入框：连续打字不用再点一次
+      $("input").focus();
     }
 
     let content = text;
