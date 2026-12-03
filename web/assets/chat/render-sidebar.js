@@ -172,7 +172,7 @@
     ws().convs.forEach((c) => {
       const el = document.createElement("div");
       el.className = "conv" + (c.id === state.activeConv ? " active" : "");
-      el.innerHTML = '<span>💬</span><span class="t"></span>' +
+      el.innerHTML = '<span class="t"></span>' +
         '<span class="ren" title="' + I18N.t("会话操作（重命名 / 复制 / 移动）") + '">✎</span><span class="del" title="' + I18N.t("删除会话") + '">×</span>';
       el.querySelector(".t").textContent = c.title || "新会话";
       el.addEventListener("click", (e) => {
