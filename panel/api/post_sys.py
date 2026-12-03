@@ -312,6 +312,38 @@ def post_fs_move(h, path, payload, A):
         return h._error(str(exc), 400)
 
 
+def post_15_tools_check(h, path, payload, A):
+    return h._json(A.approval.check(
+        str(payload.get("conv") or ""), str(payload.get("name") or ""),
+        payload.get("args") if isinstance(payload.get("args"), dict) else {},
+        str(payload.get("level") or ""), str(payload.get("role") or ""),
+        str(payload.get("workspace") or "")))
+
+
+def post_15b_tools_confirm_request(h, path, payload, A):
+    return h._json(A.approval.request(
+        str(payload.get("conv") or ""), str(payload.get("name") or ""),
+        payload.get("args") if isinstance(payload.get("args"), dict) else {},
+        str(payload.get("level") or ""), str(payload.get("role") or ""),
+        str(payload.get("workspace") or "")))
+
+
+def post_15c_tools_confirm_decide(h, path, payload, A):
+    return h._json(A.approval.decide(str(payload.get("ticket") or ""),
+                                     bool(payload.get("allow")),
+                                     bool(payload.get("remember"))))
+
+
+def post_15d_tools_confirm_grant(h, path, payload, A):
+    out = A.approval.grant(str(payload.get("conv") or ""), str(payload.get("name") or ""))
+    return h._json(out, 200 if out.get("ok") else 400)
+
+
+def post_15e_tools_confirm_revoke(h, path, payload, A):
+    out = A.approval.revoke(str(payload.get("conv") or ""), str(payload.get("name") or ""))
+    return h._json(out, 200 if out.get("ok") else 400)
+
+
 ROUTES = {
     "/api/fs/mkdir": post_fs_mkdir,
     "/api/fs/move": post_fs_move,
@@ -323,6 +355,11 @@ ROUTES = {
     "/api/debug/log": post_11_debug_log,
     "/api/tools/config": post_14_tools_config,
     "/api/tools/exec": post_15_tools_exec,
+    "/api/tools/check": post_15_tools_check,
+    "/api/tools/confirm/request": post_15b_tools_confirm_request,
+    "/api/tools/confirm/decide": post_15c_tools_confirm_decide,
+    "/api/tools/confirm/grant": post_15d_tools_confirm_grant,
+    "/api/tools/confirm/revoke": post_15e_tools_confirm_revoke,
     "/api/recommend": post_16_recommend,
     "/api/trust": post_17_trust,
     "/api/recommend/apply": post_18_recommend_apply,

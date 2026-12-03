@@ -304,28 +304,46 @@
                     hint: "直接用已经拿到的信息回答，不要再调用工具" };
             } else {
               stepsLeft -= 1;
-              if (shouldAsk(tc.function.name, args)) {
-                const ans = await approveTool(tc.function.name, args);
-                if (!ans || !ans.ok) {
-                  r = { ok: false, error: "用户拒绝执行", hint: "换一种不需要批准的做法，或请用户在弹窗里点允许" };
-                } else {
-                  // 「同类问一次」「只问高危」的语义：批准过一次就记住这一类
-                  if (ans.remember) {
-                    const c0 = conv();
-                    if (c0) {
-                      const list = (c0.autoApprove || []).slice();
-                      if (!list.includes(tc.function.name)) list.push(tc.function.name);
-                      c0.autoApprove = list;
+              // 审批走服务端（v0.2.5）：要不要问人由 /api/tools/check 判定，
+              // 需要问时拿一张一次性票据，执行时由后端核销；票据缺失一律拒绝。
+              const convId = convRef.id;
+              const req = {
+                name: tc.function.name, args, level: effectivePerm(),
+                role: roleOfAlias(modelId), workspace: sandboxRoot(), conv: convId,
+              };
+              let r2 = null;
+              try {
+                const chk = await apiPost("/api/tools/check", req);
+                let ticket = "";
+                if (chk && chk.needs_confirm) {
+                  const t = await apiPost("/api/tools/confirm/request", req);
+                  if (!t || !t.ticket) {
+                    r2 = { ok: false, error: (t && t.error) || "无法申请审批票据",
+                           hint: "重试一次；一直失败就看控制台日志 panel/data/approval.log" };
+                  } else {
+                    const ans = await approveTool(tc.function.name, args, chk);
+                    const allow = !!(ans && ans.ok);
+                    try {
+                      await apiPost("/api/tools/confirm/decide",
+                        { ticket: t.ticket, allow, remember: !!(ans && ans.remember) });
+                    } catch (e) { /* 决定没送到后端时下面的 exec 也会被拒（fail closed） */ }
+                    if (!allow) {
+                      r2 = { ok: false, error: "用户拒绝执行",
+                             hint: "换一种不需要批准的做法，或请用户在弹窗里点允许" };
+                    } else {
+                      ticket = t.ticket;
                     }
                   }
-                  if (ans.remember || trust.ask !== "always") markAsked(askKeyFor(tc.function.name, args));
-                  try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang(), confirm: true }); }
-                  catch (e) { r = { ok: false, error: String(e.message || e) }; }
                 }
-              } else {
-                try { r = await apiPost("/api/tools/exec", { name: tc.function.name, args, level: effectivePerm(), role: roleOfAlias(modelId), workspace: sandboxRoot(), lang: I18N.getLang(), confirm: autoApproved(tc.function.name) }); }
-                catch (e) { r = { ok: false, error: String(e.message || e) }; }
+                if (!r2) {
+                  r2 = await apiPost("/api/tools/exec",
+                    { ...req, ticket, lang: I18N.getLang() });
+                }
+              } catch (e) {
+                r2 = { ok: false, error: String(e.message || e) };
               }
+              r = r2;
+              await loadApproval(convId).catch(() => {});
             }
             // 失败统一成「❌ 工具 失败：原因 + 提示」，成功保持原样（read/grep 自带行号与路径）
             let out = r && r.ok ? String(r.output || "")

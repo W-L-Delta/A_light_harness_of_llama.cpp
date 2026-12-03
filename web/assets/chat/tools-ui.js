@@ -10,12 +10,13 @@
     return t.length > max ? t.slice(0, max) + "…" : t;
   }
 
-  function approveTool(name, args) {
+  function approveTool(name, args, verdict) {
     const pol = trustPolicy();
-    const kind = toolKind(name);
-    const risk = riskOf(name, args);
-    const kindText = I18N.t(KIND_LABEL[kind] || "工具");
-    const riskText = I18N.t(RISK_LABEL[risk] || risk);
+    // 种类 / 风险以后端判定为准（v0.2.5）；后端没给时才回落到本地映射
+    const kind = (verdict && verdict.kind) || toolKind(name);
+    const risk = (verdict && verdict.risk) || riskOf(name, args);
+    const kindText = I18N.t((verdict && verdict.kind_label) || KIND_LABEL[kind] || "工具");
+    const riskText = I18N.t((verdict && verdict.risk_label) || RISK_LABEL[risk] || risk);
     const outside = risk === "high" && kind === "write";
     const detail = outside
       ? I18N.t("模型想用 <b>{name}</b> 动<b>工作区之外</b>的内容", { name: esc(name) })
@@ -49,11 +50,6 @@
         },
       }).then((v) => resolve(v));
     });
-  }
-
-  function autoApproved(name) {
-    const c = conv();
-    return ((c && c.autoApprove) || []).includes(name);
   }
 
   function parseSearchResults(text) {
@@ -216,7 +212,6 @@
   // ---- 显式导出：classic script 之间只通过这份清单通信 ----
   window.shortJson = shortJson;
   window.approveTool = approveTool;
-  window.autoApproved = autoApproved;
   window.parseSearchResults = parseSearchResults;
   window.hostOf = hostOf;
   window.trimWrittenArgs = trimWrittenArgs;

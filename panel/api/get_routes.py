@@ -143,6 +143,10 @@ def get_11_fs(h, path, query, A):
     except Exception as exc:  # noqa: BLE001
         return h._json({"path": target, "entries": [], "roots": [], "error": str(exc)}, 400)
 
+def get_10b_tools_approval(h, path, query, A):
+    conv = (query.get("conv") or [""])[0]
+    return h._json(A.approval.snapshot(str(conv)))
+
 ROUTES = {
     "/api/state": get_0_state,
     "/api/job": get_1_job,
@@ -156,6 +160,7 @@ ROUTES = {
     "/api/model-background": get_model_background,
     "/api/shell-audit": get_shell_audit,
     "/api/tools": get_10_tools,
+    "/api/tools/approval": get_10b_tools_approval,
     "/api/tuning-reference": get_12_tuning_reference,
     "/api/fs": get_11_fs,
 }

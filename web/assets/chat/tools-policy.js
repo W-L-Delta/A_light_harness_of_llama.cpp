@@ -70,42 +70,39 @@
     return KIND_RISK[kind] || "mid";
   }
 
-  function askedKinds() { return (conv() && conv().trustAsked) || []; }
+  // ---------------- 审批状态（v0.2.5：判定在后端） ----------------
+  // 前端只显示「本会话始终允许了哪些工具」，要不要问人、票据怎么签都由
+  // /api/tools/check、/api/tools/confirm/* 决定（见 panel/core/approval.py）。
+  let approvalState = { grants: [], asked: [] };
 
-  function markAsked(kind) {
+  async function loadApproval(convId) {
+    const id = String(convId || (conv() && conv().id) || "");
+    if (!id) {
+      approvalState = { grants: [], asked: [] };
+      return approvalState;
+    }
+    try {
+      approvalState = await apiGet("/api/tools/approval?conv=" + encodeURIComponent(id));
+    } catch (e) {
+      return approvalState;   // 网络抖动就沿用上一次，不打断对话
+    }
+    // 老版本把「本会话不再询问」存在会话快照里：一次性搬到后端，然后清掉本地字段
     const c = conv();
-    if (!c) return;
-    const list = (c.trustAsked || []).slice();
-    if (!list.includes(kind)) list.push(kind);
-    c.trustAsked = list;
-    save();
+    const legacy = (c && c.autoApprove) || [];
+    if (c && c.id === id && !(approvalState.grants || []).length && legacy.length) {
+      for (const name of legacy) {
+        try { await apiPost("/api/tools/confirm/grant", { conv: id, name }); } catch (e) {}
+      }
+      c.autoApprove = [];
+      save();
+      try { approvalState = await apiGet("/api/tools/approval?conv=" + encodeURIComponent(id)); } catch (e) {}
+    }
+    return approvalState;
   }
 
-  function shouldAsk(name, args) {
-    const pol = trustPolicy();
-    if (autoApproved(name)) return false;          // 手动永久批准优先
-    const kind = toolKind(name);
-    // 读取 / 联网不改变本机状态，任何信任等级都不弹窗（信任只决定"写/删/执行"烦不烦）
-    if (kind === "read" || kind === "web") return false;
-    // 「完全权限 + 从不询问」是最容易被 prompt injection 打穿的一条路：
-    // shell 必须至少确认一次，不能让"开了 full 又选了 never"变成静默任意命令执行。
-    // 服务端还会再校验一次 confirm，两层都不放过。
-    if (name === "shell" && pol.ask === "never" && effectivePerm() === "full") return true;
-    if (pol.ask === "never") return false;
-    if (pol.ask === "always") return true;          // 每次写/删/执行都问
-    const key = askKeyFor(name, args);
-    if (askedKinds().includes(key)) return false;
-    if (pol.ask === "kind") return true;            // 每类第一次（高危单独一类）
-    if (pol.ask === "risk") return riskOf(name, args) === "high";
-    return false;
-  }
+  function approvalGrants() { return (approvalState.grants || []).slice(); }
 
-  // 高危操作单独记一个 key：工作区外的写、删除、执行命令各自只问一次，
-  // 不会因为之前批准过"工作区内写"就把越权写也一起放行
-  function askKeyFor(name, args) {
-    const kind = toolKind(name);
-    return riskOf(name, args) === "high" ? kind + "!" : kind;
-  }
+  function autoApproved(name) { return (approvalState.grants || []).includes(name); }
 
   const PERM_RANK = { off: 0, read: 1, write: 2, full: 3 };
   const PERM_LABEL = { off: "关闭", read: "只读", write: "可写", full: "完全" };
@@ -168,7 +165,7 @@
     btn.textContent = "🔒 " + permText(perm);
     btn.classList.toggle("on", perm !== "off");
     btn.classList.toggle("warn", perm === "full");
-    const auto = (conv().autoApprove || []);
+    const auto = approvalGrants();
     const pol = trustPolicy();
     const clamp = PERM_RANK[raw] > PERM_RANK[perm]
       ? I18N.t("（这张卡上限 {perm}，已按上限收着）", { perm: permText(cardCeiling()) }) : "";
@@ -208,14 +205,17 @@
           if (!ok) return;
         }
         conv().perm = id;
+        // 换权限档位就作废本会话的「始终允许」——旧档位批过的工具不能顺延到更高权限
+        try { await apiPost("/api/tools/confirm/revoke", { conv: conv().id }); } catch (e) {}
         conv().autoApprove = [];
         save();
+        await loadApproval(conv().id);
         updatePermChip();
         toast(I18N.t("本会话权限：{perm}", { perm: permText(id) }));
       });
       menu.appendChild(it);
     });
-    const auto = (conv().autoApprove || []);
+    const auto = approvalGrants();
     if (auto.length) {
       const sep = document.createElement("div");
       sep.style.cssText = "border-top:1px solid var(--line2);margin:6px 2px";
@@ -224,9 +224,12 @@
       clr.className = "it";
       clr.innerHTML = "<div>" + I18N.t("清除自动批准") + "</div><small></small>";
       clr.querySelector("small").textContent = I18N.t("当前：{list}", { list: auto.join(" / ") });
-      clr.addEventListener("click", () => {
+      clr.addEventListener("click", async () => {
+        try { await apiPost("/api/tools/confirm/revoke", { conv: conv().id }); } catch (e) {}
         conv().autoApprove = [];
         save();
+        await loadApproval(conv().id);
+        updatePermChip();
         closePermMenu();
         toast(I18N.t("已清除本会话的自动批准"));
       });
@@ -257,10 +260,9 @@
   window.trustPolicy = trustPolicy;
   window.toolKind = toolKind;
   window.riskOf = riskOf;
-  window.askedKinds = askedKinds;
-  window.markAsked = markAsked;
-  window.shouldAsk = shouldAsk;
-  window.askKeyFor = askKeyFor;
+  window.approvalGrants = approvalGrants;
+  window.loadApproval = loadApproval;
+  window.autoApproved = autoApproved;
   window.permText = permText;
   window.permDesc = permDesc;
   window.convPerm = convPerm;

@@ -210,6 +210,39 @@ class PanelApiSmokeTest(unittest.TestCase):
         self.assertTrue(j.get("ok"), j)
         self.assertIn("output", j)
 
+    def test_tools_approval_flow(self):
+        """审批判定/票据走 API：写工具第一次要问人，拒绝后 exec 必须被拦。"""
+        conv = "conv-smoke"
+        status, chk = self._json("/api/tools/check", "POST",
+                                 {"conv": conv, "name": "write", "args": {"path": "a.txt"},
+                                  "level": "write", "role": "", "workspace": str(self.workspace)})
+        self.assertEqual(status, 200)
+        self.assertTrue(chk.get("needs_confirm"), chk)
+        self.assertEqual(chk.get("kind"), "write")
+
+        status, req = self._json("/api/tools/confirm/request", "POST",
+                                 {"conv": conv, "name": "write", "args": {"path": "a.txt"},
+                                  "level": "write", "role": "", "workspace": str(self.workspace)})
+        self.assertEqual(status, 200)
+        self.assertTrue(req.get("ticket"), req)
+
+        status, dec = self._json("/api/tools/confirm/decide", "POST",
+                                 {"ticket": req["ticket"], "allow": False})
+        self.assertEqual(status, 200)
+        self.assertTrue(dec.get("ok"), dec)
+
+        # 没有票据的 shell 一定不执行
+        status, out = self._json("/api/tools/exec", "POST",
+                                 {"conv": conv, "name": "shell", "args": {"command": "echo hi"},
+                                  "level": "full", "role": "", "workspace": str(self.workspace)})
+        self.assertEqual(status, 200)
+        self.assertFalse(out.get("ok"), out)
+        self.assertTrue(out.get("needs_confirm"), out)
+
+        status, info = self._json(f"/api/tools/approval?conv={conv}")
+        self.assertEqual(status, 200)
+        self.assertIn("grants", info)
+
     def test_unknown_route(self):
         status, _ = self._request("/api/nope")
         self.assertEqual(status, 404)
