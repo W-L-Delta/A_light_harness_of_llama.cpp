@@ -82,7 +82,7 @@ namespace LlamaChat
                 using (GraphicsPath path = RoundRect(rect, rect.Height / 2))
                 {
                     using (var brush = new LinearGradientBrush(
-                        new Rectangle(rect.X, rect.Y, rect.Width, rect.Height + 1), start, end, 150f))
+                        new Rectangle(rect.X, rect.Y, rect.Width, rect.Height + 1), start, end, 0f))
                     {
                         g.FillPath(brush, path);
                     }

@@ -51,11 +51,11 @@
         <div class="hintx" data-i18n="所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。">所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。</div>
       </div>
       <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 14px">
-        <input type="checkbox" id="sWsListing" style="width:auto"> <span data-i18n="把目录清单放进上下文">把目录清单放进上下文</span>
+        <input type="checkbox" id="sWsListing"> <span data-i18n="把目录清单放进上下文">把目录清单放进上下文</span>
       </label>
       <div class="fld"><label data-i18n="系统提示词">系统提示词</label><textarea id="sSystem" rows="3" style="width:100%"></textarea></div>
       <label class="dlg-tip" style="display:flex;align-items:center;gap:7px;margin:-4px 0 10px">
-        <input type="checkbox" id="sShowSpaces" style="width:auto"> <span data-i18n="代码块里用「·」显示空格">代码块里用「·」显示空格</span>
+        <input type="checkbox" id="sShowSpaces"> <span data-i18n="代码块里用「·」显示空格">代码块里用「·」显示空格</span>
       </label>
       <div class="hintx" id="sumHint">—</div>
       <div class="fld"><label data-i18n="新会话默认工具权限">新会话默认工具权限</label>
@@ -68,7 +68,6 @@
       </div>
       <div class="hintx" id="toolHint">—</div>
       <div class="hintx" id="modelPromptHint">—</div>
-      <div class="hintx" data-i18n="temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。">temperature / top_p / 重复惩罚等采样参数，以及单轮回答 token 上限，都按模型存在控制台里。</div>
     </div>
     <div class="dlg-f">
       <button class="danger" id="sDelete" data-i18n="删除当前工作区">删除当前工作区</button><span class="spacer"></span>
