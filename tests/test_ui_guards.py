@@ -7,7 +7,6 @@
 3. 浮出的控制台标题栏不跟主题：控制台页必须把 theme 消息发给外壳。
 4. 切英文后原生菜单仍旧中文：语言切换必须通知外壳。
 """
-import re
 import unittest
 from pathlib import Path
 

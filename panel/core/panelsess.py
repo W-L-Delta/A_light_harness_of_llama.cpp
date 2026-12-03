@@ -6,10 +6,9 @@ import os
 import shutil
 import threading
 import time
-from pathlib import Path
 
 import tools as local_tools
-from config import CONF, ROOT, parse_conf, cfg_get, resolve_path
+from config import ROOT, parse_conf, cfg_get
 from core.panelpaths import DATA_DIR, SESS_FILE, log, IS_WIN
 from core.workspace import normalize_workspace
 from models import as_int

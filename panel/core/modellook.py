@@ -19,7 +19,6 @@ import os
 import re
 import tempfile
 import threading
-from pathlib import Path
 
 from core.panelpaths import DATA_DIR
 

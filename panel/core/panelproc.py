@@ -32,11 +32,7 @@ from core.proc_server import (
     KA_TTL,
     KEEPALIVE_TASK,
     ROLE_ARG_MAP,
-    _KA_CACHE,
-    _OPENER,
-    _SYSTEMD_SCOPE,
-    _keepalive_query,
-    _keepalive_refresh_async,
+    _keepalive_refresh_async,  # noqa: F401  app.py 从这里取（保活状态定时刷新）
     conf_set_active,
     control_cmd,
     ensure_ps1_bom,

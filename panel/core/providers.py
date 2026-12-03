@@ -24,7 +24,6 @@ from __future__ import annotations
 import html as html_mod
 import json
 import re
-import time
 import urllib.parse
 
 from core import net

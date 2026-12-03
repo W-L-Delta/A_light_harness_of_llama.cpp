@@ -11,9 +11,9 @@ from pathlib import Path
 from config import cfg_get, parse_conf, update_conf
 from core.panelhwinfo import decode_bytes
 from core.panelpaths import CREATE_NO_WINDOW, IS_WIN, LAUNCHER, LOGS, log
-# _OPENER / _SYSTEMD_SCOPE 的唯一使用者是 proc_panel 里的 http_json / systemd_scope，
-# 真实定义也在那边；这里 import 回来只为保证 core.proc_server 上仍有这两个名字。
-from core.proc_panel import _OPENER, _SYSTEMD_SCOPE, http_json, systemd_scope
+# http_json / systemd_scope 的实现在 proc_panel；这里 import 回来是给 core.proc_server
+# 的调用方用的（v0.2.5 顺手删掉了没人用的 _OPENER / _SYSTEMD_SCOPE 再导出）。
+from core.proc_panel import http_json, systemd_scope
 from models import all_roles, as_int
 
 CACHE_TYPES = {"f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"}

@@ -11,7 +11,6 @@
 只做静态分析，不需要浏览器。
 """
 import re
-import sys
 import subprocess
 import os
 import shutil
