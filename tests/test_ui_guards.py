@@ -203,5 +203,28 @@ class QueueTest(unittest.TestCase):
         self.assertIn("window.renderQueue = renderQueue;", js)
 
 
+class InterruptedTurnTest(unittest.TestCase):
+    """半路停止：落一条 interrupted 占位（含半截回答和思考）、提问上可整轮删除、提问有时间+复制。"""
+
+    def test_stop_saves_partial_and_marks_user(self):
+        tools = (ROOT / "web/assets/chat/tools.js").read_text(encoding="utf-8")
+        self.assertIn("finalizeInterrupted", tools)
+        self.assertIn("interrupted: true", tools)
+        self.assertIn("userMsgRef.interrupted = true", tools)
+        self.assertIn("at: Date.now()", tools)
+        self.assertIn("appendUserMeta", tools)
+
+    def test_render_has_user_meta_and_delete(self):
+        js = (ROOT / "web/assets/chat/render-msg.js").read_text(encoding="utf-8")
+        self.assertIn("function appendUserMeta(", js)
+        self.assertIn("function deleteInterruptedTurn(", js)
+        self.assertIn(".interrupted-mark", CHAT_CSS)
+        self.assertIn(".umsg-meta", CHAT_CSS)
+
+    def test_api_marks_interrupted_answer(self):
+        js = (ROOT / "web/assets/chat/render-msg.js").read_text(encoding="utf-8")
+        self.assertIn("用户中断了这一轮，上面的回答没有写完", js)
+
+
 if __name__ == "__main__":
     unittest.main()

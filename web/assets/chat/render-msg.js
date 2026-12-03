@@ -94,6 +94,74 @@
       return !!ok;
     } catch (e) { return false; }
   }
+  // 一轮被中断（用户点停止 / 模型半路断开）：气泡里补一句，历史里也留了 assistant 占位
+  function interruptedNote(msg) {
+    if (msg && msg.failure) return I18N.t("（生成中断，回答不完整）");
+    return I18N.t("（用户中断了这一轮）");
+  }
+  function appendInterruptedMark(bub, msg) {
+    if (!bub || bub.querySelector(".interrupted-mark")) return;
+    const d = document.createElement("div");
+    d.className = "interrupted-mark";
+    d.textContent = interruptedNote(msg);
+    bub.appendChild(d);
+  }
+
+  // 用户消息底栏：发出时间 + 复制；只有被中断的那一轮才多一个「删除这条提问」
+  function appendUserMeta(bub, msg) {
+    if (!bub || !msg) return;
+    const box = document.createElement("div");
+    box.className = "umsg-meta";
+    const at = Number(msg.at) || 0;
+    box.innerHTML =
+      (at ? '<span class="atime" title="' + esc(I18N.t("发出时间")) + '">' + fmtClock(at) + "</span>" : "")
+      + '<button class="copy" type="button" title="' + esc(I18N.t("复制这条提问的原文")) + '">⧉ ' + esc(I18N.t("复制")) + "</button>"
+      + (msg.interrupted
+        ? '<button class="act delq" type="button" title="' + esc(I18N.t("删除这条提问和未完成的回答")) + '">✕ '
+          + esc(I18N.t("删除这条提问")) + "</button>"
+        : "");
+    const copy = box.querySelector(".copy");
+    if (copy) {
+      copy.addEventListener("click", async () => {
+        const ok = await copyText(msg.content);
+        copy.classList.toggle("ok", ok);
+        copy.textContent = ok ? "✓ " + I18N.t("已复制") : "× " + I18N.t("复制失败");
+        clearTimeout(copy._t);
+        copy._t = setTimeout(() => {
+          copy.textContent = "⧉ " + I18N.t("复制");
+          copy.classList.remove("ok");
+        }, 1500);
+      });
+    }
+    const del = box.querySelector(".delq");
+    if (del) del.addEventListener("click", () => deleteInterruptedTurn(msg));
+    bub.appendChild(box);
+  }
+
+  // 删除「半路停止」的那一轮：提问 + 未完成的回答 + 思考 + 中间的工具结果一起删
+  async function deleteInterruptedTurn(userMsg) {
+    if (busy || !userMsg || !userMsg.interrupted) return;
+    const c = conv();
+    const idx = c.messages.indexOf(userMsg);
+    if (idx < 0) return;
+    const ok = await confirmDlg(I18N.t("删除这条提问"),
+      I18N.t("删掉这条提问、未完成的回答和思考？此操作不可撤销。"));
+    if (!ok) return;
+    let end = idx + 1;
+    let found = false;
+    while (end < c.messages.length) {
+      const m = c.messages[end];
+      if (m.role === "assistant" && m.interrupted) { end += 1; found = true; break; }
+      end += 1;
+    }
+    if (!found) end = idx + 1;   // 没找到占位就只删提问，别把后面的正常轮次也带走
+    c.messages.splice(idx, end - idx);
+    save();
+    renderChat();
+    if (typeof refreshCtx === "function") refreshCtx();
+    toast(I18N.t("已删除这条提问"));
+  }
+
   function appendMsgMeta(bub, meta, text, isLast) {
     if (!bub || !meta) return;
     const tok = Math.max(0, Number(meta.t) || 0);
@@ -200,7 +268,12 @@
       return msg;
     };
     if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
-    if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
+    if (m.role === "assistant" && m.interrupted) {
+      // 让模型知道这一轮没说完：半截回答后面补一句说明，空回答就只留占位
+      const base = String(m.content || "").trim();
+      const note = "（用户中断了这一轮，上面的回答没有写完）";
+      return { role: "assistant", content: base ? base + "\n\n" + note : note };
+    }
     if (m.role === "assistant" && m.tool_calls) {
       return { role: "assistant", content: m.content || "", tool_calls: m.tool_calls };
     }
@@ -228,10 +301,13 @@
       const hasText = !!(m.content && m.content.trim());
       const bub = (m.tool_calls && !hasText && !m.reasoning)
         ? null : addRow(m.role, m.content, m.images, m.files, m.reasoning, m.model || c.model || "");
-      // 历史回答：用量条跟思考过程一样从消息里恢复（只有最后一条显示重新生成/删除）
+      // 历史回答：用量条跟思考过程一样从消息里恢复（只有最后一条显示重新生成/删除）；
+      // 被中断的那条不提供重新生成，删除入口放在对应的提问上
       if (bub && m.role === "assistant" && m.meta) {
-        appendMsgMeta(bub, m.meta, m.content, i === c.messages.length - 1);
+        appendMsgMeta(bub, m.meta, m.content, i === c.messages.length - 1 && !m.interrupted);
       }
+      if (bub && m.role === "user") appendUserMeta(bub, m);
+      if (bub && m.interrupted) appendInterruptedMark(bub, m);
       if (m.role === "assistant" && Array.isArray(m.created)) m.created.forEach((f) => renderFilePill($("thread"), f));
       if (m.tool_calls) {
         m.tool_calls.forEach((tc) => {
@@ -251,6 +327,9 @@
   window.addRow = addRow;
   window.copyText = copyText;
   window.appendMsgMeta = appendMsgMeta;
+  window.appendUserMeta = appendUserMeta;
+  window.appendInterruptedMark = appendInterruptedMark;
+  window.deleteInterruptedTurn = deleteInterruptedTurn;
   window.enhanceCode = enhanceCode;
   window.clipToolOutput = clipToolOutput;
   window.lastUserIndex = lastUserIndex;
