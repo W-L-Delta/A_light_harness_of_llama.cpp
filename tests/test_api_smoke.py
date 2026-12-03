@@ -142,6 +142,16 @@ class PanelApiSmokeTest(unittest.TestCase):
             self.assertEqual(status, 200, path)
             self.assertTrue(raw, path)
 
+    def test_security_headers(self):
+        for path in ("/", "/chat"):
+            with urllib.request.urlopen(self.base + path, timeout=10) as resp:
+                headers = dict(resp.headers)
+            csp = headers.get("Content-Security-Policy", "")
+            self.assertIn("script-src 'self'", csp, path)
+            self.assertIn("frame-ancestors 'none'", csp, path)
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff", path)
+            self.assertEqual(headers.get("Referrer-Policy"), "no-referrer", path)
+
     def test_state_and_tools(self):
         status, st = self._json("/api/state")
         self.assertEqual(status, 200)

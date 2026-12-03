@@ -92,6 +92,29 @@ extra_args = --cpu-moe
 - 索引损坏或丢失时，从会话文件重建一份（消息不会丢）
 - 会话 id 必须匹配 `^[A-Za-z0-9_-]{1,64}$`（防止借会话 id 写到数据目录外）
 
+### 浏览器安全头
+
+所有响应统一带（[httpbase.py](../panel/httpbase.py) 的 `_send()`）：
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data:; font-src 'self' data:;
+  connect-src 'self' http://127.0.0.1:* http://localhost:*;
+  media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Permissions-Policy: camera=(), microphone=(), geolocation=()
+```
+
+- `script-src 'self'`：两个页面都没有内联 `<script>`、没有 `on*="…"` 处理器，脚本全走外部文件。
+  模型输出 / 网页抓取内容 / 工具回显都是拼 HTML 后塞进 DOM，漏转义时这层能兜住「不执行」。
+- `connect-src` 放行整个回环网段：聊天页是**浏览器直连 llama-server** 拉 `/v1/models` 和流式对话，
+  端口可配、常驻实例还会用 8081+，写死端口会坏；外网来源仍然一律不放。
+- `style-src` 必须留 `'unsafe-inline'`：`chat.html` 4 处 + `ui.html` 27 处内联样式，登录页还有一段 `<style>`；
+  要收紧得先把它们改成 class，暂时不做。
+- 守卫：`tests/test_security_headers.py` 禁止内联脚本/事件处理器出现，并校验策略本身；
+  `tests/test_api_smoke.py` / `tests/test_auth.py` 校验 `/`、`/chat`、401 登录页都真的带上了头。
+
 ### 无窗口启动
 
 任务计划程序启动控制台程序时会先分配一个控制台窗口（即使 `-WindowStyle Hidden` 也会闪一下）。

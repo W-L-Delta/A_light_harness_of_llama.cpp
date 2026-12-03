@@ -12,6 +12,41 @@ from core import authguard
 from core.helpers import is_loopback_host
 from core.panelfs import _sanitize_json
 
+# ---------------------------------------------------------------------------
+# 浏览器安全响应头（v0.2.5）
+#
+# CSP 挡的是「页面被注入」的后果：聊天页把模型输出 / 网页抓取内容 / 工具回显
+# 拼成 HTML 再塞进 DOM，只要有地方漏转义，注入的脚本就会拿到整个面板 API。
+# 这里把脚本收紧到同源：两个页面都没有内联 <script> 和 on* 处理器（见
+# tests/test_security_headers.py），注入的 <script>/onerror=/javascript: 一律不执行。
+#
+# style-src 必须放 'unsafe-inline'：chat.html 4 处 + ui.html 27 处内联 style 属性，
+# 登录页还有一段 <style>，否则 #modelWarn / #permMenu 这类靠 display:none 藏着的元素
+# 会直接露出来。收紧它需要把内联样式改成 class，收益不值，先留着。
+# ---------------------------------------------------------------------------
+CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self' data:; "
+    # 聊天页会浏览器直连 llama-server（8080 / 常驻实例端口）拉 /v1/models 和流式对话，
+    # 端口可配，所以放行整个回环网段；外网仍然一律不放（Host/Origin 校验另有把关）。
+    "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+    "media-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
+    ("Content-Security-Policy", CSP),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+)
+
 
 class PanelHTTPBase(BaseHTTPRequestHandler):
     server_version = "llama-panel/1.0"
@@ -31,6 +66,8 @@ class PanelHTTPBase(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in SECURITY_HEADERS:
+            self.send_header(name, value)
         for name, value in (extra or []):
             self.send_header(name, value)
         self.end_headers()
