@@ -125,8 +125,9 @@
 
   async function send(opts) {
     const regen = !!(opts && opts.regen);   // 重新生成：提问已经在会话里了，只重跑这一轮
-    const text = regen ? "" : $("input").value.trim();
-    const atts = regen ? [] : pendingAtts.slice();
+    const fromQueue = !!(opts && opts.fromQueue);   // 队列任务：正文来自队列，不动输入框
+    const text = regen ? "" : (fromQueue ? String(opts.text || "") : $("input").value.trim());
+    const atts = (regen || fromQueue) ? [] : pendingAtts.slice();
     const imgs = atts.filter((a) => a.kind === "image");
     const txts = atts.filter((a) => a.kind === "text");
     if (busy) return;
@@ -170,7 +171,7 @@
         }
       }
     }
-    if (!regen) {
+    if (!regen && !fromQueue) {
       // 等待期间用户可能已经开始打下一句：只有输入框还是刚才那句时才清空
       const untouched = $("input").value.trim() === text;
       if (untouched) {
@@ -436,6 +437,8 @@
         ctrl = null;
       }
       if (!aborted) renderConvs();
+      // 队列：被停止 → 暂停；正常结束 → 自动发下一条（提前布置的任务）
+      if (window.queueAfterTurn) queueAfterTurn(aborted);
     }
   }
 

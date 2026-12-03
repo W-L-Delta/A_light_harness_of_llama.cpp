@@ -176,5 +176,32 @@ class ComposerFocusTest(unittest.TestCase):
         self.assertIn('$("input").focus();', tools)
 
 
+class QueueTest(unittest.TestCase):
+    """提前布置任务：忙碌时排队、本轮结束自动发下一条、停止暂停。"""
+
+    def test_dock_and_script_present(self):
+        self.assertIn('id="queueDock"', CHAT_HTML)
+        self.assertIn("/assets/chat/queue.js", CHAT_HTML)
+
+    def test_busy_send_enqueues(self):
+        events = (ROOT / "web/assets/chat/events.js").read_text(encoding="utf-8")
+        self.assertIn("queueEnqueue(text)", events)
+        self.assertIn("排队暂不支持附件", events)
+
+    def test_send_accepts_queue_payload(self):
+        tools = (ROOT / "web/assets/chat/tools.js").read_text(encoding="utf-8")
+        self.assertIn("fromQueue", tools)
+        self.assertIn("queueAfterTurn(aborted)", tools)
+
+    def test_backend_persists_queue(self):
+        sess = (ROOT / "panel/core/panelsess.py").read_text(encoding="utf-8")
+        self.assertIn('"queue")', sess)
+
+    def test_queue_module_conventions(self):
+        js = (ROOT / "web/assets/chat/queue.js").read_text(encoding="utf-8")
+        self.assertIn("window.queueEnqueue = queueEnqueue;", js)
+        self.assertIn("window.renderQueue = renderQueue;", js)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -210,6 +210,7 @@
       box.appendChild(el);
     });
     fitConvTitles();
+    try { if (window.renderQueue) renderQueue(); } catch (e) {}
   }
 
   // 会话标题：放不下就标成 .long（左对齐 + 右侧淡出），悬停时来回滚动看完。

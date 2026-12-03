@@ -62,7 +62,22 @@
 
 
   async function trySend() {
-    if (busy) return;
+    if (busy) {
+      // 正在回答：不发新请求，先排到队列里，本轮结束后自动按顺序发送
+      const text = $("input").value.trim();
+      if (pendingAtts.length) {
+        toast(I18N.t("排队暂不支持附件：请等这一轮结束再发"));
+        return;
+      }
+      if (!text) return;
+      if (!queueEnqueue(text)) return;
+      $("input").value = ""; autoGrow();
+      const c = conv();
+      if (c) c.draft = "";
+      save();
+      toast(I18N.t("已加入队列：本轮结束后自动发送"));
+      return;
+    }
     const text = $("input").value.trim();
     const hasAtt = pendingAtts.length > 0;
     if (!text && !hasAtt) return;
