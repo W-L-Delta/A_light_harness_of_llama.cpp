@@ -162,5 +162,19 @@ class ConvTitleTest(unittest.TestCase):
         self.assertIn("@keyframes conv-marquee", CHAT_CSS)
 
 
+class ComposerFocusTest(unittest.TestCase):
+    """发送后输入框要能继续打字：不能再被 disabled，收尾时焦点交还输入框。"""
+
+    def test_input_not_disabled_while_busy(self):
+        send = (ROOT / "web/assets/chat/send.js").read_text(encoding="utf-8")
+        self.assertNotIn('$("input").disabled = on', send)
+        self.assertIn('$("input").focus();', send)
+
+    def test_typed_text_during_wait_is_kept(self):
+        tools = (ROOT / "web/assets/chat/tools.js").read_text(encoding="utf-8")
+        self.assertIn('const untouched = $("input").value.trim() === text;', tools)
+        self.assertIn('$("input").focus();', tools)
+
+
 if __name__ == "__main__":
     unittest.main()
