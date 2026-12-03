@@ -39,7 +39,7 @@
   .ws,.conv{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:6px;cursor:pointer;
             color:var(--dim);font-size:13px}
   .ws:hover,.conv:hover{background:var(--hover);color:var(--text)}
-  .ws.active{background:linear-gradient(90deg, var(--accent-soft), var(--accent-faint));
+  .ws.active{background:linear-gradient(180deg, var(--accent-soft), var(--accent-faint));
              box-shadow:inset 0 0 0 1px var(--accent-border);border-radius:10px;color:var(--text)}
   .conv.active{background:var(--hover);color:var(--text)}
   .ws .nm,.conv .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -81,7 +81,7 @@
   select:focus,input:focus,textarea:focus{border-color:var(--accent)}
   button{cursor:pointer}
   button:hover{border-color:var(--line2)}
-  button.primary{background:linear-gradient(90deg, var(--accent-soft), var(--accent-faint));
+  button.primary{background:linear-gradient(180deg, var(--accent-soft), var(--accent-faint));
                  border-color:var(--accent-border); color:var(--accent-text); font-weight:600}
   button.primary:hover{filter:brightness(1.08);border-color:var(--accent)}
   button.primary:disabled{opacity:.45;cursor:not-allowed;filter:none}
@@ -99,7 +99,7 @@
     width:16px;height:16px;padding:0;margin:0;border-radius:4px;position:relative;cursor:pointer;
     border:1px solid var(--accent-border);background:var(--field)}
   input[type="checkbox"]:hover{border-color:var(--accent)}
-  input[type="checkbox"]:checked{background:linear-gradient(90deg, var(--accent-soft), var(--accent-faint));
+  input[type="checkbox"]:checked{background:linear-gradient(180deg, var(--accent-soft), var(--accent-faint));
     border-color:var(--accent)}
   input[type="checkbox"]:checked::after{content:"";position:absolute;left:4px;top:1px;width:5px;height:9px;
     border:solid var(--accent-text);border-width:0 2px 2px 0;transform:rotate(45deg)}

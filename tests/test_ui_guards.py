@@ -127,5 +127,22 @@ class ThemeBootTest(unittest.TestCase):
         self.assertIn("theme.txt", PROGRAM)
 
 
+class GradientDirectionTest(unittest.TestCase):
+    """渐变统一为「从上到下逐渐变浅」：左右/上下混用过好几次，钉住方向免得再漂。"""
+
+    def test_chat_bubbles_are_vertical(self):
+        self.assertIn("linear-gradient(180deg, var(--accent-soft), var(--accent-faint))", CHAT_CSS)
+        self.assertNotIn("linear-gradient(90deg, var(--accent-soft)", CHAT_CSS)
+
+    def test_console_bubbles_are_vertical(self):
+        css = (ROOT / "panel/assets/ui.css").read_text(encoding="utf-8")
+        self.assertIn("linear-gradient(180deg, var(--accent-soft), var(--accent-faint))", css)
+        self.assertNotIn("linear-gradient(90deg, var(--accent-soft)", css)
+
+    def test_shell_menu_is_vertical(self):
+        renderer = (SHELL_SRC / "DarkMenuRenderer.cs").read_text(encoding="utf-8")
+        self.assertIn("start, end, 90f", renderer)
+
+
 if __name__ == "__main__":
     unittest.main()
