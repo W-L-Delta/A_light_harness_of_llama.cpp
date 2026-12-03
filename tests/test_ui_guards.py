@@ -225,6 +225,10 @@ class InterruptedTurnTest(unittest.TestCase):
         js = (ROOT / "web/assets/chat/render-msg.js").read_text(encoding="utf-8")
         self.assertIn("用户中断了这一轮，上面的回答没有写完", js)
 
+    def test_delete_tooltip_explains_context(self):
+        js = (ROOT / "web/assets/chat/render-msg.js").read_text(encoding="utf-8")
+        self.assertIn("删除这条提问和未完成的回答，避免污染上下文", js)
+
 
 if __name__ == "__main__":
     unittest.main()
