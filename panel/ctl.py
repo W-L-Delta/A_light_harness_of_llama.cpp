@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """控制面（不碰 HTTP 的纯业务）：
 
-* 工具配置与执行（含 shell 白名单/确认闸门）
+* 工具配置与执行（含 shell 白名单 / 审批票据）
 * 模型信任等级（问不问 / 问多细 / 能连用几步）
 * /api/state 的状态汇总
 """
@@ -16,7 +16,7 @@ import i18n as local_i18n
 import tools as local_tools
 from config import (CONF, ROOT, backup_conf, cfg_get, parse_conf, resolve_path,
                     update_conf)
-from core import authguard, modellook, shellguard
+from core import approval, authguard, modellook, shellguard
 from core.gguf import gguf_meta
 from core.jobrunner import JOB
 from core.panelhwinfo import gpu_info, memory_info
@@ -118,20 +118,30 @@ def exec_tool(payload: dict) -> dict:
             return {"ok": False, "tool": name, "error": f"工作区目录不存在：{p}",
                     "hint": "点聊天顶栏的文件夹重新选一个存在的目录"}
         workspace = str(p)
-    # shell 是唯一能在本机产生副作用的工具：没有显式 confirm 一律不执行。
-    # 「完全权限 + 从不询问」这条最容易打穿的路，前端也会强制确认一次。
+    # 审批：服务端判定「这次要不要问人」（工具种类 + 权限 + 这张卡的信任策略），
+    # 需要问的时候只认一次性票据（绑定会话 + 工具 + 参数 + 级别）。
+    # 票据缺失 / 过期 / 被拒 / 参数改过 → 一律拒绝执行（fail closed）。
+    conv = str(payload.get("conv") or "").strip()
+    ticket = str(payload.get("ticket") or "").strip()
     shell_command = ""
     shell_risks: list[str] = []
     if name == "shell":
         shell_command = str(args.get("command") or "") if isinstance(args, dict) else ""
         shell_risks = shellguard.risk_reasons(shell_command)
-        if not bool(payload.get("confirm")):
-            shellguard.audit({"event": "shell-refused", "reason": "no-confirm",
-                              "command": shell_command[:2000], "level": level, "role": role,
-                              "workspace": workspace, "risks": shell_risks})
-            return {"ok": False, "tool": name, "needs_confirm": True, "risks": shell_risks,
-                    "error": "shell 需要用户显式确认后才执行",
-                    "hint": "在聊天弹窗里点「允许」；「完全权限 + 从不询问」下也会强制确认一次"}
+    verdict = approval.check(conv, name, args, level, role, workspace)
+    if ticket:
+        # 带了票据就一定核销（即使策略此刻已不需要问）：保证「一次批准只对应一次执行」
+        rejected = approval.consume(ticket, conv, name, args)
+    elif verdict["needs_confirm"]:
+        rejected = "没有有效的审批票据（未请求、已过期或已使用），已拒绝执行"
+    else:
+        rejected = ""
+    if rejected:
+        approval.refuse(conv, name, rejected)
+        return {"ok": False, "tool": name, "needs_confirm": True, "risks": shell_risks,
+                "error": rejected,
+                "hint": "在聊天弹窗里点「允许」后重试；参数被改过要重新批准"}
+    if name == "shell":
         # 可选白名单：留空不限制；配了就必须全部命中（逐段检查命令，见 shellguard）
         blocked = shellguard.check_policy(
             shell_command, workspace,

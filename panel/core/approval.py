@@ -1,0 +1,404 @@
+# -*- coding: utf-8 -*-
+"""工具审批：服务端策略、一次性确认票据、会话授权与审计（v0.2.5）。
+
+设计参考 DSH 的 approval seam，但保留我们自己的「信任等级 / 本会话不再询问」：
+
+- **判定在后端**：`check()` 按工具种类 + 权限级别 + 这张卡的信任策略算出「这次要不要问人」，
+  前端只负责把弹窗画出来。以前是前端 `shouldAsk()` 决定、后端只认一个 `confirm: true`，
+  等于页面自己给自己发许可。
+- **一次性票据**：要问人时 `request()` 签发一张票（绑定会话 + 工具名 + 参数哈希 + 级别），
+  用户点允许后 `decide()`，执行时 `consume()` 核销。票据只能成功核销一次、五分钟过期、
+  参数被改过就拒绝（防「批准 A 执行 B」）。
+- **fail closed**：没票、票过期、票被拒、参数不符 —— 一律不执行，返回明确原因。
+- **授权状态也在后端**：`grant()` 记录「本会话始终允许这个工具」，`asked` 记录同类已问过；
+  存在 `panel/data/approval-state.json`，不再混在客户端可整体覆盖的会话快照里。
+- **审计**：asked / decided / consumed / refused / grant / revoke 写 `panel/data/approval.log`
+  （JSONL，4MB 轮转），和 shell 审计是同一套写法。
+
+注意：这张票防的是「页面被注入后绕过弹窗直接调 exec」，不是多用户隔离——面板本来就只绑回环。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import threading
+import time
+
+import tools as local_tools
+from core.panelpaths import DATA_DIR, log
+from core.paths import inside
+from models import card_settings
+
+STATE_FILE = DATA_DIR / "approval-state.json"
+AUDIT_FILE = DATA_DIR / "approval.log"
+AUDIT_MAX_BYTES = 4 << 20
+
+TICKET_TTL = 300.0          # 一张票 5 分钟内有效（用户看参数的时间也要留够）
+MAX_TICKETS = 64            # 内存里最多同时挂这么多待审批
+MAX_CONVS = 200             # 授权状态最多保留这么多个会话（按最近使用淘汰）
+
+# 工具分类：和 web/assets/chat/tools-policy.js 的 TOOL_KIND 保持一致
+_TOOL_KIND = {
+    "list": "read", "read": "read", "glob": "read", "grep": "read",
+    "write": "write", "edit": "write", "delete": "delete",
+    "web_search": "web", "web_fetch": "web",
+    "shell": "exec",
+}
+_KIND_RISK = {"read": "low", "web": "mid", "write": "mid", "delete": "high",
+              "exec": "high", "other": "mid"}
+_KIND_LABEL = {"read": "读取", "web": "联网", "write": "写入", "delete": "删除",
+               "exec": "执行命令", "other": "其它"}
+_RISK_LABEL = {"high": "高危", "mid": "中等风险", "low": "低风险"}
+_ASK_MODES = ("always", "kind", "risk", "never")
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+_STATE_LOCK = threading.RLock()   # 授权状态（内存字典 + 文件）
+_TICKET_LOCK = threading.Lock()   # 待审批票据
+_STATE: dict | None = None
+_TICKETS: dict[str, dict] = {}
+
+
+# --------------------------------------------------------------------------
+# 基础读写（失败都不抛：审批状态读写不能把工具调用搞崩）
+# --------------------------------------------------------------------------
+def _atomic_write(path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _audit(event: dict) -> None:
+    """追加一条 JSONL 审计；写不进去也不影响审批流程。"""
+    try:
+        record = {"ts": round(time.time(), 3), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        record.update(event or {})
+        try:
+            if AUDIT_FILE.exists() and AUDIT_FILE.stat().st_size > AUDIT_MAX_BYTES:
+                backup = AUDIT_FILE.with_suffix(".log.1")
+                if backup.exists():
+                    backup.unlink()
+                AUDIT_FILE.rename(backup)
+        except OSError:
+            pass
+        AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(AUDIT_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _valid_id(cid: str) -> bool:
+    return bool(_ID_RE.match(str(cid or "")))
+
+
+# --------------------------------------------------------------------------
+# 授权状态（每个会话一份：始终允许的工具 + 已经问过的种类）
+# --------------------------------------------------------------------------
+def _state() -> dict:
+    global _STATE
+    with _STATE_LOCK:
+        if _STATE is None:
+            raw = _read_json(STATE_FILE)
+            convs = raw.get("convs") if isinstance(raw, dict) else None
+            _STATE = {"v": 1, "convs": convs if isinstance(convs, dict) else {}}
+        return _STATE
+
+
+def _save_state() -> None:
+    with _STATE_LOCK:
+        try:
+            _prune_convs()
+            _atomic_write(STATE_FILE, json.dumps(_state(), ensure_ascii=False, indent=1))
+        except OSError as exc:
+            log(f"保存审批状态失败：{exc}")
+
+
+def _prune_convs() -> None:
+    convs = _state()["convs"]
+    if len(convs) <= MAX_CONVS:
+        return
+    keep = sorted(convs.items(),
+                  key=lambda kv: float((kv[1] or {}).get("updatedAt") or 0),
+                  reverse=True)[:MAX_CONVS]
+    _state()["convs"] = dict(keep)
+
+
+def _conv_rec(conv: str, create: bool = False) -> dict:
+    with _STATE_LOCK:
+        rec = _state()["convs"].get(conv)
+        if not isinstance(rec, dict):
+            if not create:
+                return {"grants": [], "asked": []}
+            rec = {"grants": [], "asked": [], "updatedAt": 0}
+            _state()["convs"][conv] = rec
+        if not isinstance(rec.get("grants"), list):
+            rec["grants"] = []
+        if not isinstance(rec.get("asked"), list):
+            rec["asked"] = []
+        if create:
+            rec["updatedAt"] = round(time.time(), 3)
+        return rec
+
+
+def snapshot(conv: str) -> dict:
+    """给前端展示用：本会话已始终允许的工具 + 已问过的种类。"""
+    rec = _conv_rec(str(conv or ""))
+    return {"grants": sorted(str(x) for x in rec.get("grants") or []),
+            "asked": sorted(str(x) for x in rec.get("asked") or [])}
+
+
+def grant(conv: str, name: str) -> dict:
+    cid = str(conv or "").strip()
+    tool = _tool_info(name)
+    if not _valid_id(cid) or tool is None:
+        return {"ok": False, "error": "授权参数不对（会话或工具名无效）"}
+    with _STATE_LOCK:
+        rec = _conv_rec(cid, create=True)
+        if name not in rec["grants"]:
+            rec["grants"].append(name)
+            rec["updatedAt"] = round(time.time(), 3)
+            _save_state()
+    _audit({"event": "grant", "conv": cid, "tool": name})
+    return {"ok": True, **snapshot(cid)}
+
+
+def revoke(conv: str, name: str = "") -> dict:
+    cid = str(conv or "").strip()
+    if not _valid_id(cid):
+        return {"ok": False, "error": "会话 id 无效"}
+    with _STATE_LOCK:
+        rec = _conv_rec(cid)
+        before = list(rec.get("grants") or [])
+        rec["grants"] = [g for g in before if g != name] if name else []
+        if rec["grants"] != before:
+            rec["updatedAt"] = round(time.time(), 3)
+            _save_state()
+    _audit({"event": "revoke", "conv": cid, "tool": name or "*"})
+    return {"ok": True, **snapshot(cid)}
+
+
+# --------------------------------------------------------------------------
+# 策略判定
+# --------------------------------------------------------------------------
+def _tool_info(name: str):
+    for tool in local_tools.TOOLS:
+        if tool.get("name") == name:
+            return tool
+    return None
+
+
+def _kind(name: str) -> str:
+    return _TOOL_KIND.get(name, "other")
+
+
+def _outside(path_text, workspace: str) -> bool:
+    """和前端 outsideWorkspace 同语义：相对路径算工作区内，绝对路径要落在沙箱根下。"""
+    raw = str(path_text or "").strip()
+    if not raw or not workspace:
+        return False
+    p = raw.replace("\\", "/")
+    looks_abs = (len(p) > 2 and p[0].isalpha() and p[1] == ":") or p.startswith("//") or p.startswith("/")
+    if not looks_abs:
+        return False
+    try:
+        return not inside(workspace, raw, resolve=False)
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _risk(name: str, args: dict, workspace: str) -> str:
+    kind = _kind(name)
+    if kind == "write" and isinstance(args, dict):
+        for key in ("path", "file", "dir", "rel"):
+            if _outside(args.get(key), workspace):
+                return "high"
+    return _KIND_RISK.get(kind, "mid")
+
+
+def _ask_mode(role: str) -> str:
+    """这张卡的信任策略：always / kind / risk / never（读不到就当 kind）。"""
+    try:
+        from config import parse_conf
+        card = card_settings(parse_conf(), role) if role else {}
+        ask = str((card or {}).get("trust_ask") or "kind").strip().lower()
+        return ask if ask in _ASK_MODES else "kind"
+    except Exception:  # noqa: BLE001
+        return "kind"
+
+
+def _ask_key(kind: str, risk: str) -> str:
+    return kind + ("!" if risk == "high" else "")
+
+
+def check(conv: str, name: str, args: dict, level: str, role: str,
+          workspace: str) -> dict:
+    """这次调用要不要问人？返回 {needs_confirm, kind, risk, reason, ask_key, ...}。"""
+    name = str(name or "")
+    args = args if isinstance(args, dict) else {}
+    kind = _kind(name)
+    risk = _risk(name, args, workspace)
+    info = {
+        "needs_confirm": False,
+        "kind": kind,
+        "kind_label": _KIND_LABEL.get(kind, "其它"),
+        "risk": risk,
+        "risk_label": _RISK_LABEL.get(risk, risk),
+        "reason": "",
+        "ask_key": _ask_key(kind, risk),
+    }
+    tool = _tool_info(name)
+    if tool is None:
+        info["reason"] = "未知工具"
+        return info
+    if not tool.get("approval") or kind in ("read", "web"):
+        info["reason"] = "这类工具不改变本机状态，不弹窗"
+        return info
+
+    cid = str(conv or "")
+    rec = _conv_rec(cid) if _valid_id(cid) else {"grants": [], "asked": []}
+    if name in (rec.get("grants") or []):
+        info["reason"] = "本会话已选择始终允许这个工具"
+        return info
+
+    ask = _ask_mode(role)
+    level = str(level or "").strip().lower()
+    # 「完全权限 + 从不询问」是最容易被 prompt injection 打穿的一条路：
+    # 命令执行在这条路上仍然强制确认一次（除非用户显式勾了「始终允许」）。
+    if name == "shell" and ask == "never" and level == "full":
+        info.update(needs_confirm=True,
+                    reason="完全权限 + 从不询问：命令执行仍强制确认一次")
+        return info
+    if ask == "never":
+        info["reason"] = "这张卡设置为从不询问"
+        return info
+    if ask == "always":
+        info.update(needs_confirm=True, reason="这张卡设置为每次都问")
+        return info
+    if info["ask_key"] in (rec.get("asked") or []):
+        info["reason"] = "本会话已经问过这一类操作"
+        return info
+    if ask == "kind":
+        info.update(needs_confirm=True, reason="本会话第一次做这一类操作")
+        return info
+    if ask == "risk":
+        high = risk == "high"
+        info.update(needs_confirm=high, reason="只对高危操作询问" if high else "不是高危操作")
+        return info
+    return info
+
+
+# --------------------------------------------------------------------------
+# 一次性票据
+# --------------------------------------------------------------------------
+def _args_hash(name: str, args: dict) -> str:
+    raw = json.dumps({"name": name, "args": args or {}}, ensure_ascii=False,
+                     sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _prune_tickets() -> None:
+    now = time.time()
+    for tid in [k for k, v in _TICKETS.items() if float(v.get("expires") or 0) <= now]:
+        rec = _TICKETS.pop(tid, None)
+        if rec and rec.get("allow") is None:
+            _audit({"event": "expired", "ticket": tid, "tool": rec.get("name"),
+                    "conv": rec.get("conv")})
+    if len(_TICKETS) > MAX_TICKETS:
+        drop = sorted(_TICKETS.items(), key=lambda kv: kv[1].get("created") or 0)[:-MAX_TICKETS]
+        for tid, _ in drop:
+            _TICKETS.pop(tid, None)
+
+
+def request(conv: str, name: str, args: dict, level: str, role: str,
+            workspace: str) -> dict:
+    """要问人：签发一张一次性票据。不需要问时返回 needs_confirm=False。"""
+    conv = str(conv or "").strip()
+    args = args if isinstance(args, dict) else {}
+    if not _valid_id(conv):
+        return {"needs_confirm": False, "error": "缺少会话 id，无法记录审批"}
+    verdict = check(conv, name, args, level, role, workspace)
+    if not verdict["needs_confirm"]:
+        return verdict
+    with _TICKET_LOCK:
+        _prune_tickets()
+        tid = secrets.token_hex(9)
+        now = time.time()
+        _TICKETS[tid] = {
+            "conv": conv, "name": str(name or ""), "hash": _args_hash(name, args),
+            "level": str(level or ""), "role": str(role or ""),
+            "workspace": str(workspace or ""), "created": now, "expires": now + TICKET_TTL,
+            "allow": None, "ask_key": verdict["ask_key"], "used": False,
+        }
+    _audit({"event": "asked", "ticket": tid, "conv": conv, "tool": name,
+            "kind": verdict["kind"], "risk": verdict["risk"], "level": level,
+            "role": role, "reason": verdict["reason"]})
+    return {**verdict, "ticket": tid, "expires_at": int(now + TICKET_TTL)}
+
+
+def decide(ticket: str, allow: bool, remember: bool = False) -> dict:
+    """回填用户决定；允许时顺手记录「始终允许」或「同类已问过」。"""
+    tid = str(ticket or "")
+    with _TICKET_LOCK:
+        _prune_tickets()
+        rec = _TICKETS.get(tid)
+        if not rec:
+            return {"ok": False, "allow": False, "error": "审批已失效（过期或已处理），请重新发起"}
+        if rec.get("allow") is not None:
+            return {"ok": False, "allow": False, "error": "这次审批已经决定过了"}
+        rec["allow"] = bool(allow)
+        conv, name, key = rec["conv"], rec["name"], rec.get("ask_key") or ""
+    if allow and remember:
+        grant(conv, name)
+    elif allow and key:
+        with _STATE_LOCK:
+            r = _conv_rec(conv, create=True)
+            if key not in r["asked"]:
+                r["asked"].append(key)
+                r["updatedAt"] = round(time.time(), 3)
+                _save_state()
+    _audit({"event": "decided", "ticket": tid, "conv": conv, "tool": name,
+            "allow": bool(allow), "remember": bool(remember)})
+    return {"ok": True, "allow": bool(allow)}
+
+
+def consume(ticket: str, conv: str, name: str, args: dict) -> str:
+    """核销票据；返回空串表示可以执行，否则返回拒绝原因。"""
+    tid = str(ticket or "").strip()
+    with _TICKET_LOCK:
+        rec = _TICKETS.get(tid)
+        if not rec:
+            return "没有有效的审批票据（未请求、已过期或已使用），已拒绝执行"
+        if time.time() > float(rec.get("expires") or 0):
+            _TICKETS.pop(tid, None)
+            return "审批已过期，已拒绝执行"
+        if rec.get("allow") is not True:
+            return "用户没有批准这次操作，已拒绝执行"
+        if str(rec.get("conv") or "") != str(conv or ""):
+            return "审批票据属于别的会话，已拒绝执行"
+        if str(rec.get("name") or "") != str(name or ""):
+            return "审批票据对应的是别的工具，已拒绝执行"
+        if rec.get("hash") != _args_hash(name, args or {}):
+            return "批准之后调用参数被改过，已拒绝执行"
+        _TICKETS.pop(tid, None)
+    _audit({"event": "consumed", "ticket": tid, "conv": conv, "tool": name})
+    return ""
+
+
+def refuse(conv: str, name: str, reason: str) -> None:
+    """执行侧拒绝时记一条，方便事后查「为什么没跑」。"""
+    _audit({"event": "refused", "conv": str(conv or ""), "tool": str(name or ""),
+            "reason": str(reason or "")[:300]})

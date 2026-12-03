@@ -70,7 +70,14 @@ extra_args = --cpu-moe
 
 - 权限：会话级 `off / read / write / full`，服务端也有一道上限（`[tools] ceiling`）
 - 路径：`resolve()` 后必须落在 `[tools] workspace` 内
-- 审批：写操作与命令在执行前拦一道 UI 确认，可记住「本会话同类放行」
+- 审批：**判定在后端**（[approval.py](../panel/core/approval.py)），前端只负责画弹窗：
+  - `POST /api/tools/check` 按工具种类 + 权限级别 + 这张卡的信任策略算出「要不要问人」
+  - 要问时 `POST /api/tools/confirm/request` 签一张**一次性票据**（绑定会话 + 工具 + 参数哈希 + 级别），
+    用户点允许后 `POST /api/tools/confirm/decide` 回填
+  - `POST /api/tools/exec` 只认票据：没票 / 过期（5 分钟）/ 被拒 / 参数被改过，一律拒绝执行
+  - 「本会话始终允许」（`confirm/grant` 与 `confirm/revoke`）和「同类已问过」存在服务端
+    `panel/data/approval-state.json`，不再混在客户端可整体覆盖的会话快照里
+  - 全程写 `panel/data/approval.log`（asked / decided / consumed / refused / grant / revoke，JSONL + 轮转）
 - 联网：SSRF 白名单式校验 + 逐跳重定向检查 + 结果相关性打分
 
 ### 前端不做持久化

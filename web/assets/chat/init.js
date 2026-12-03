@@ -19,6 +19,7 @@
       if (!rooted) setSync("未设置总工作区（可稍后在设置里补选）", true);
       await loadPanelDefaults();
       await loadTools();
+      await loadApproval();    // v0.2.5：本会话「始终允许」的后端状态，只用于显示
       syncSkinCfg();          // 启动时把外观设置交给皮肤引擎
   await loadModelLook();  // 每个模型卡自己的主题色/背景
   // 在控制台改完配色/背景后，切回聊天窗口应当立刻生效（原来要重载页面）

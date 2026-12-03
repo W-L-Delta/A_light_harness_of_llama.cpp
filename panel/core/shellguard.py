@@ -56,11 +56,6 @@ def risk_reasons(command: str) -> list[str]:
     return out
 
 
-def needs_confirm(tool: str, args: dict, confirmed: bool) -> bool:
-    """shell 没有显式确认就不执行 —— 这是「静默执行不存在」的服务端保证。"""
-    return str(tool or "") == "shell" and not confirmed
-
-
 def _rotate_if_big() -> None:
     try:
         if AUDIT_FILE.exists() and AUDIT_FILE.stat().st_size > AUDIT_MAX_BYTES:

@@ -318,7 +318,9 @@ to the left of the input box wraps the selected text in a code block.
 
 - The panel (8090) and llama-server (8080) listen on `127.0.0.1` only by default and do not accept external connections
 - No account, no cloud sync, no telemetry; session files live on your machine under `panel/data/`
-- By default, tool calls are confirmed one by one according to permissions + trust level; `shell` is only available at the "full access" tier
+- By default, tool calls are confirmed one by one according to permissions + trust level; `shell` is only available at the "full access" tier.
+  Confirmation is decided by the **backend** and issued as a one-shot ticket: bypassing the dialog and calling the exec endpoint directly is rejected,
+  an approval is valid for that single call only (changing the arguments blocks it), and everything is audited to `panel/data/approval.log`
 - Web tools can be turned off entirely; fetching has SSRF protection
 - Pages ship a CSP (`script-src 'self'`): even if model output, fetched pages or tool output slip past escaping, injected scripts will not run;
   plus `nosniff` / `no-referrer` / a tightened `Permissions-Policy`

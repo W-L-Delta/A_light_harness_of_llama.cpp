@@ -1,0 +1,192 @@
+# -*- coding: utf-8 -*-
+"""工具审批（v0.2.5）：服务端策略 + 一次性票据 + 会话授权 + 审计。
+
+这些是安全回归测试：判定挪到后端之后，前端不能再靠一个 `confirm: true` 拿到执行权。
+"""
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "panel"))
+
+from core import approval  # noqa: E402
+
+
+class ApprovalCase(unittest.TestCase):
+    """每个用例独立的审批状态 / 审计 / 工作区。"""
+
+    ask = "kind"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="approval-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.workspace = self.tmp / "ws"
+        self.workspace.mkdir()
+        patches = [
+            mock.patch.object(approval, "STATE_FILE", self.tmp / "approval-state.json"),
+            mock.patch.object(approval, "AUDIT_FILE", self.tmp / "approval.log"),
+            mock.patch.object(approval, "_ask_mode", lambda role: self.ask),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self._reset()
+
+    def _reset(self):
+        approval._STATE = None
+        approval._TICKETS.clear()
+
+    def tearDown(self):
+        self._reset()
+
+    def check(self, name, args=None, level="read", conv="c1"):
+        return approval.check(conv, name, args or {}, level, "", str(self.workspace))
+
+    def ticket(self, name="write", args=None, level="write", conv="c1", allow=True,
+               remember=False):
+        args = args if args is not None else {"path": "a.txt", "content": "x"}
+        req = approval.request(conv, name, args, level, "", str(self.workspace))
+        self.assertTrue(req.get("ticket"), req)
+        approval.decide(req["ticket"], allow, remember)
+        return req["ticket"]
+
+    def audit_events(self):
+        path = self.tmp / "approval.log"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+class PolicyTest(ApprovalCase):
+    def test_read_tools_never_ask(self):
+        for name in ("list", "read", "glob", "grep", "web_search", "web_fetch"):
+            self.assertFalse(self.check(name)["needs_confirm"], name)
+
+    def test_write_asks_first_time_only(self):
+        self.ask = "kind"
+        first = self.check("write")
+        self.assertTrue(first["needs_confirm"])
+        self.assertEqual(first["kind"], "write")
+        self.assertEqual(first["risk"], "mid")
+
+        ticket = self.ticket("write")
+        self.assertEqual(approval.consume(ticket, "c1", "write",
+                                          {"path": "a.txt", "content": "x"}), "")
+        # 允许一次之后，同一类不再问
+        self.assertFalse(self.check("write")["needs_confirm"])
+
+    def test_high_risk_write_outside_workspace_asks(self):
+        self.ask = "risk"
+        self.assertFalse(self.check("write", {"path": "inside.txt"})["needs_confirm"])
+        outside = str(self.tmp / "outside.txt")
+        verdict = self.check("write", {"path": outside})
+        self.assertEqual(verdict["risk"], "high")
+        self.assertTrue(verdict["needs_confirm"])
+
+    def test_always_mode_asks_every_time(self):
+        self.ask = "always"
+        self.assertTrue(self.check("write")["needs_confirm"])
+        self.assertTrue(self.check("write")["needs_confirm"])
+
+    def test_never_mode_skips_but_shell_full_is_forced(self):
+        self.ask = "never"
+        self.assertFalse(self.check("write", level="write")["needs_confirm"])
+        forced = self.check("shell", {"command": "echo hi"}, level="full")
+        self.assertTrue(forced["needs_confirm"])
+        self.assertIn("强制", forced["reason"])
+
+    def test_grant_skips_approval(self):
+        self.ask = "always"
+        self.assertTrue(self.check("shell", {"command": "echo hi"}, level="full")["needs_confirm"])
+        approval.grant("c1", "shell")
+        self.assertFalse(self.check("shell", {"command": "echo hi"}, level="full")["needs_confirm"])
+
+    def test_revoke_restores_asking(self):
+        self.ask = "always"
+        approval.grant("c1", "write")
+        self.assertFalse(self.check("write")["needs_confirm"])
+        approval.revoke("c1", "write")
+        self.assertTrue(self.check("write")["needs_confirm"])
+
+    def test_unknown_tool_never_asks(self):
+        self.assertFalse(self.check("no_such_tool")["needs_confirm"])
+
+    def test_grant_persists_across_reload(self):
+        approval.grant("c1", "write")
+        approval._STATE = None          # 模拟进程重启
+        self.assertFalse(self.check("write")["needs_confirm"])
+        data = json.loads((self.tmp / "approval-state.json").read_text(encoding="utf-8"))
+        self.assertIn("write", data["convs"]["c1"]["grants"])
+
+
+class TicketTest(ApprovalCase):
+    def test_allow_then_consume_once(self):
+        ticket = self.ticket()
+        self.assertEqual(approval.consume(ticket, "c1", "write",
+                                          {"path": "a.txt", "content": "x"}), "")
+        self.assertIn("没有有效", approval.consume(ticket, "c1", "write",
+                                                  {"path": "a.txt", "content": "x"}),
+                      "票据只能核销一次")
+
+    def test_denied_ticket_cannot_execute(self):
+        ticket = self.ticket(allow=False)
+        self.assertIn("没有批准", approval.consume(ticket, "c1", "write",
+                                                  {"path": "a.txt", "content": "x"}))
+
+    def test_args_changed_after_approval_is_refused(self):
+        ticket = self.ticket(args={"path": "a.txt", "content": "x"})
+        self.assertIn("参数被改过",
+                      approval.consume(ticket, "c1", "write",
+                                       {"path": "b.txt", "content": "rm -rf /"}))
+
+    def test_ticket_is_bound_to_conv_and_tool(self):
+        ticket = self.ticket()
+        self.assertIn("别的会话", approval.consume(ticket, "c2", "write",
+                                                  {"path": "a.txt", "content": "x"}))
+        self.assertIn("别的工具", approval.consume(ticket, "c1", "edit",
+                                                  {"path": "a.txt", "content": "x"}))
+
+    def test_expired_ticket_is_refused(self):
+        ticket = self.ticket()
+        approval._TICKETS[ticket]["expires"] = time.time() - 1
+        self.assertIn("过期", approval.consume(ticket, "c1", "write",
+                                              {"path": "a.txt", "content": "x"}))
+        self.assertNotIn(ticket, approval._TICKETS)
+
+    def test_decide_twice_is_refused(self):
+        req = approval.request("c1", "write", {"path": "a.txt"}, "write", "",
+                               str(self.workspace))
+        self.assertTrue(approval.decide(req["ticket"], True)["ok"])
+        second = approval.decide(req["ticket"], True)
+        self.assertFalse(second["ok"])
+
+    def test_not_needed_tool_gives_no_ticket(self):
+        req = approval.request("c1", "read", {"path": "x"}, "read", "", str(self.workspace))
+        self.assertFalse(req.get("needs_confirm"))
+        self.assertNotIn("ticket", req)
+
+    def test_request_needs_valid_conv(self):
+        req = approval.request("", "write", {"path": "a.txt"}, "write", "",
+                               str(self.workspace))
+        self.assertIn("error", req)
+        self.assertNotIn("ticket", req)
+
+    def test_audit_records_the_whole_story(self):
+        ticket = self.ticket()
+        approval.consume(ticket, "c1", "write", {"path": "a.txt", "content": "x"})
+        events = [e["event"] for e in self.audit_events()]
+        self.assertEqual(events, ["asked", "decided", "consumed"])
+
+    def test_refusal_is_audited(self):
+        approval.refuse("c1", "shell", "no ticket")
+        events = self.audit_events()
+        self.assertEqual(events[0]["event"], "refused")
+
+
+if __name__ == "__main__":
+    unittest.main()

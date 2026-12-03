@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""shell 安全护栏：高危识别、confirm 强制、审计日志。
+"""shell 安全护栏：高危识别、审批票据强制、审计日志。
 
-这些是安全回归测试：改动 shell 执行路径时如果绕过 confirm 或审计，这里必须红。
+这些是安全回归测试：改动 shell 执行路径时如果绕过审批票据或审计，这里必须红。
 """
 import json
 import sys
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "panel"))
 
 import app  # noqa: E402
-from core import shellguard  # noqa: E402
+from core import approval, shellguard  # noqa: E402
 
 
 class RiskReasonsTest(unittest.TestCase):
@@ -46,16 +46,6 @@ class RiskReasonsTest(unittest.TestCase):
     def test_dedupes_labels(self):
         reasons = shellguard.risk_reasons("shutdown now; reboot now")
         self.assertEqual(reasons.count("关机 / 重启"), 1)
-
-
-class NeedsConfirmTest(unittest.TestCase):
-    def test_shell_requires_confirm(self):
-        self.assertTrue(shellguard.needs_confirm("shell", {}, False))
-        self.assertFalse(shellguard.needs_confirm("shell", {}, True))
-
-    def test_other_tools_do_not(self):
-        for name in ("read", "write", "web_search", "list"):
-            self.assertFalse(shellguard.needs_confirm(name, {}, False))
 
 
 class AuditTest(unittest.TestCase):
@@ -99,7 +89,7 @@ class AuditTest(unittest.TestCase):
 
 
 class ExecToolGateTest(unittest.TestCase):
-    """服务端必须拦住「没有 confirm 的 shell」。"""
+    """服务端必须拦住「没有审批票据的 shell」（v0.2.5 起用一次性票据代替 confirm 布尔值）。"""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="shell-gate-"))
@@ -119,42 +109,82 @@ class ExecToolGateTest(unittest.TestCase):
                               side_effect=lambda name, args, level, ws, web_ok=None:
                               self.calls.append((name, args)) or
                               {"ok": True, "tool": name, "output": "exit=0\nhi", "elapsed": 0.1}),
+            # 审批状态放临时目录，别碰真实 panel/data
+            mock.patch.object(approval, "STATE_FILE", self.tmp / "approval-state.json"),
+            mock.patch.object(approval, "AUDIT_FILE", self.tmp / "approval.log"),
+            mock.patch.object(approval, "_ask_mode", lambda role: "kind"),
         ]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+        approval._STATE = None
+        approval._TICKETS.clear()
+        self.addCleanup(self._reset_approval)
+
+    @staticmethod
+    def _reset_approval():
+        approval._STATE = None
+        approval._TICKETS.clear()
 
     def _events(self):
         if not self.audit_file.exists():
             return []
         return [json.loads(x) for x in self.audit_file.read_text(encoding="utf-8").splitlines()]
 
-    def test_shell_without_confirm_is_refused_and_not_run(self):
-        r = app.exec_tool({"name": "shell", "args": {"command": "echo hi"}, "level": "full"})
+    def _approval_events(self):
+        path = self.tmp / "approval.log"
+        if not path.exists():
+            return []
+        return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+
+    def _ticket(self, name="shell", args=None, level="full", conv="c1"):
+        args = args if args is not None else {"command": "echo hi"}
+        req = approval.request(conv, name, args, level, "", str(self.tmp))
+        self.assertTrue(req.get("ticket"), req)
+        self.assertTrue(approval.decide(req["ticket"], True)["ok"])
+        return req["ticket"]
+
+    def test_shell_without_ticket_is_refused_and_not_run(self):
+        r = app.exec_tool({"name": "shell", "args": {"command": "echo hi"},
+                           "level": "full", "conv": "c1", "workspace": str(self.tmp)})
         self.assertFalse(r["ok"])
         self.assertTrue(r.get("needs_confirm"))
-        self.assertEqual(self.calls, [], "没有 confirm 时绝不能真的执行")
-        events = self._events()
-        self.assertEqual(events[0]["event"], "shell-refused")
-        self.assertEqual(events[0]["command"], "echo hi")
+        self.assertEqual(self.calls, [], "没有票据时绝不能真的执行")
+        events = self._approval_events()
+        self.assertEqual(events[0]["event"], "refused")
+        self.assertEqual(self._events(), [], "shell 审计不该记录被拒的执行")
 
-    def test_shell_with_confirm_runs_and_is_audited(self):
-        r = app.exec_tool({"name": "shell", "args": {"command": "echo hi"},
-                           "level": "full", "confirm": True})
+    def test_shell_with_ticket_runs_and_is_audited(self):
+        ticket = self._ticket()
+        r = app.exec_tool({"name": "shell", "args": {"command": "echo hi"}, "level": "full",
+                           "conv": "c1", "workspace": str(self.tmp), "ticket": ticket})
         self.assertTrue(r["ok"])
         self.assertEqual(len(self.calls), 1)
         events = self._events()
         self.assertEqual(events[0]["event"], "shell-run")
         self.assertEqual(events[0]["exit"], 0)
 
+    def test_used_ticket_cannot_be_reused(self):
+        # 用「每次都问」强制第二轮仍然要票据，才能验证核销过的票不能再用
+        with mock.patch.object(approval, "_ask_mode", lambda role: "always"):
+            ticket = self._ticket()
+            payload = {"name": "shell", "args": {"command": "echo hi"}, "level": "full",
+                       "conv": "c1", "workspace": str(self.tmp), "ticket": ticket}
+            self.assertTrue(app.exec_tool(payload)["ok"])
+            r = app.exec_tool(payload)
+        self.assertFalse(r["ok"])
+        self.assertEqual(len(self.calls), 1)
+
     def test_high_risk_command_is_tagged_in_audit(self):
-        app.exec_tool({"name": "shell", "args": {"command": "shutdown -h now"},
-                       "level": "full", "confirm": True})
+        ticket = self._ticket(args={"command": "shutdown -h now"})
+        app.exec_tool({"name": "shell", "args": {"command": "shutdown -h now"}, "level": "full",
+                       "conv": "c1", "workspace": str(self.tmp), "ticket": ticket})
         events = self._events()
         self.assertIn("关机 / 重启", events[0]["risks"])
 
-    def test_other_tools_do_not_need_confirm(self):
-        r = app.exec_tool({"name": "read", "args": {"path": "x.txt"}, "level": "full"})
+    def test_other_tools_do_not_need_ticket(self):
+        r = app.exec_tool({"name": "read", "args": {"path": "x.txt"}, "level": "full",
+                           "conv": "c1", "workspace": str(self.tmp)})
         self.assertTrue(r["ok"])
         self.assertEqual(len(self.calls), 1)
 
