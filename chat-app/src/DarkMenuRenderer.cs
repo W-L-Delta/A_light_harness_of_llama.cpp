@@ -47,6 +47,23 @@ namespace LlamaChat
             return path;
         }
 
+        private static double Luma(Color c)
+        {
+            return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+        }
+
+        /// <summary>
+        /// 文字颜色自适应：按泡泡顶部渐变色的亮度挑深字或浅字，
+        /// 深色主题/深色强调色下也不会看不清。
+        /// </summary>
+        private Color TextOn(Color fill)
+        {
+            Color dark = Color.FromArgb(18, 20, 26);
+            Color light = Color.FromArgb(250, 251, 255);
+            double l = Luma(fill);
+            return Math.Abs(l - Luma(dark)) >= Math.Abs(l - Luma(light)) ? dark : light;
+        }
+
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
             using (var brush = new SolidBrush(bg))
@@ -100,7 +117,9 @@ namespace LlamaChat
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = fg;
+            // 文字颜色跟着泡泡顶部渐变色的亮度走（悬停时底色更深，字色也跟着自适应）
+            bool hot = e.Item.Selected || e.Item.Pressed;
+            e.TextColor = TextOn(Blend(bg, accent, hot ? 0.40 : 0.24));
             base.OnRenderItemText(e);
         }
 
