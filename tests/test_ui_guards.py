@@ -311,5 +311,17 @@ class PoolForcesDefaultThemeTest(unittest.TestCase):
         self.assertIn('(poolOn ? "" : custom.accent)', js)
 
 
+class ConsoleSectionOrderTest(unittest.TestCase):
+    """控制台卡片顺序：命令审计跟在调参参考下面（右栏），运行日志仍是全宽在最后。"""
+
+    def test_audit_follows_tips(self):
+        ui = (ROOT / "panel/ui.html").read_text(encoding="utf-8")
+        tips = ui.index('id="tipsCard"')
+        audit = ui.index('id="auditCard"')
+        logs = ui.index('id="logsCard"')
+        self.assertLess(tips, audit, "命令审计应在调参参考之后")
+        self.assertLess(audit, logs, "命令审计应在运行日志之前")
+
+
 if __name__ == "__main__":
     unittest.main()
