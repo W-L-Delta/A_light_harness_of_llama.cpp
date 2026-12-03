@@ -251,5 +251,19 @@ class TooltipTest(unittest.TestCase):
         self.assertIn('window.hideTooltip = hideTooltip;', js)
 
 
+class MenuPillAdaptiveTextTest(unittest.TestCase):
+    """菜单泡泡保持原来的渐变/描边，但文字颜色要自适应（深色强调色下也看得清）。"""
+
+    def test_text_color_is_adaptive(self):
+        renderer = (SHELL_SRC / "DarkMenuRenderer.cs").read_text(encoding="utf-8")
+        self.assertIn("private Color TextOn(", renderer)
+        self.assertIn("TextOn(Blend(bg, accent, hot ? 0.40 : 0.24))", renderer)
+
+    def test_gradient_stays_original(self):
+        renderer = (SHELL_SRC / "DarkMenuRenderer.cs").read_text(encoding="utf-8")
+        self.assertIn("Blend(bg, accent, hot ? 0.40 : 0.24)", renderer)
+        self.assertIn("Blend(bg, accent, hot ? 0.18 : 0.05)", renderer)
+
+
 if __name__ == "__main__":
     unittest.main()
