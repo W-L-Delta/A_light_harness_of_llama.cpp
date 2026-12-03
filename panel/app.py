@@ -17,80 +17,133 @@
     LLAMA_PANEL_CONF  覆盖 ini 路径（测试用）
 """
 
+# app.py 的模块级导入同时是路由的「A 命名空间」：panel/api/*.py 用 A.<name> 取这些符号，
+# 本文件内部通常并不直接引用，因此整份豁免 F401。
+# 防止死导入重新堆积的守卫：tests/test_module_references.py::AppNamespaceTest。
+# ruff: noqa: F401
+
 from __future__ import annotations
 
 import argparse
-import ctypes
-import base64
-import ipaddress
 import json
 import os
 import re
-import shutil
-import stat
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import tools as local_tools
-import i18n as local_i18n
-from config import (ROOT, CONF, PANEL_DIR, BACKUP_DIR, parse_conf, cfg_get,
-                    backup_conf, update_conf, resolve_path)
-from core.gguf import gguf_meta
-from core import authguard, modellook, shellguard
-from core.paths import inside
-from core.panelpaths import (SCRIPTS, LOGS, PID_FILE, IS_WIN, LAUNCHER, UI_FILE,
-                             CREATE_NO_WINDOW, DATA_DIR, SESS_FILE, BENCH_FILE, FS_LIMIT,
-                             APP_EXE, SKIN_DIR, VENDOR_DIR, VENDOR_MIME, SKIN_MIME,
-                             LOG_FILE, log, fatal)
-from core.tuning import (hardware_snapshot, PURPOSE_PROFILES, PURPOSE_ORDER,
-                          load_bench, save_bench, _extra_without_nmoe, tuning_reference,
-                          recommend_card, apply_recommend)
-from core.panelhwinfo import (decode_bytes, VRAM_CACHE, estimate_vram_mb, estimate_ram_mb,
-                              load_vram_cache, vram_cache_measured, save_vram_cache,
-                              gpu_process_mem, memory_info, gpu_info, GPU_TTL)
-from core.panelproc import (CACHE_TYPES, panel_running, open_browser, http_json, pid_alive,
-                            ROLE_ARG_MAP, conf_set_active, systemd_scope,
-                            POOL_PORT_BASE, POOL_PORT_MAX, pool_cfg, pool_port_map,
-                            plan_pool_ports, pool_ports_text, port_in_use, port_owner_hint,
-                            pool_instance_info, stop_instance_cmd, stop_pool_instance,
-                            pool_running, pool_instance_cmd, control_cmd,
-                            ensure_ps1_bom, launcher_cmd, tail_text,
-                            server_port, health, loaded_model,
-                            keepalive_state, keepalive_state_linux, set_keepalive,
-                            last_eval, _keepalive_refresh_async)
-from core.panelsess import (SESS_BACKUP_DIR, BACKUP_KEEP, load_sessions, backup_sessions,
-                            save_sessions, web_cfg, chat_cfg, tools_state)
-from core.panelfs import (ATTACH_MAX, CAPTURE_MIME, _json_safe_text, _sanitize_json,
-                          fs_attach, fs_list, fs_mkdir, fs_move, move_roots,
-                          _protected_path_reason, _is_dir_link, _WIN_ABS_PATH_RE,
-                          _WIN_SYSTEM_ENV_NAMES, _WIN_SYSTEM_DIR_NAMES, _POSIX_SYSTEM_DIRS)
-from core.recommend import (
-    compute_buffer_mb, estimate_tps, gpu_share, kv_cache_mb, need_mb as gpu_need_mb,
-    params_b as estimate_params_b, pick_offload, quality_tier, quant_bpp,
+from config import (
+    ROOT,
+    CONF,
+    PANEL_DIR,
+    parse_conf,
+    cfg_get,
+    backup_conf,
+    update_conf,
+    resolve_path,
 )
-from core.workspace import normalize_workspace
-from trust import (TRUST_LEVELS, TRUST_ASK_MODES, TRUST_PRESETS, TRUST_LABELS,
-                   TRUST_ASK_LABELS, trust_policy, trust_judge)
-from models import (SAMPLING_KEYS, TOOL_LEVELS, ROLES, ROLE_FILE_KEY, ROLE_ALIAS_KEY,
-                    ROLE_KEY_RE, RESERVED_SECTIONS, QUANT_RE, _norm_name, family_of,
-                    base_family_of, strip_quant, model_base_name, mmproj_matches, conf_delete,
-                    all_roles, as_int, image_size, quant_of, scan_models, build_models,
-                    load_prompts, load_names, load_vision, save_vision, save_name, save_prompt, save_avatar,
-                    drop_role_data, card_settings, PROMPTS_FILE, NAMES_FILE, VISION_FILE)
+from core import authguard, modellook, shellguard
+from core.panelpaths import (
+    SCRIPTS,
+    LOGS,
+    IS_WIN,
+    LAUNCHER,
+    UI_FILE,
+    CREATE_NO_WINDOW,
+    DATA_DIR,
+    SESS_FILE,
+    APP_EXE,
+    SKIN_DIR,
+    VENDOR_DIR,
+    VENDOR_MIME,
+    SKIN_MIME,
+    log,
+    fatal,
+)
+from core.tuning import (
+    tuning_reference,
+    recommend_card,
+    apply_recommend,
+)
+from core.panelhwinfo import (
+    decode_bytes,
+    load_vram_cache,
+    save_vram_cache,
+    memory_info,
+    gpu_info,
+)
+from core.panelproc import (
+    panel_running,
+    open_browser,
+    conf_set_active,
+    POOL_PORT_BASE,
+    pool_cfg,
+    pool_port_map,
+    plan_pool_ports,
+    pool_ports_text,
+    port_in_use,
+    port_owner_hint,
+    pool_instance_info,
+    stop_pool_instance,
+    pool_instance_cmd,
+    control_cmd,
+    tail_text,
+    health,
+    keepalive_state,
+    set_keepalive,
+    _keepalive_refresh_async,
+)
+from core.panelsess import (
+    load_sessions,
+    save_sessions,
+    web_cfg,
+    chat_cfg,
+    tools_state,
+)
+from core.panelfs import (
+    fs_attach,
+    fs_list,
+    fs_mkdir,
+    fs_move,
+    _protected_path_reason,
+)
+from trust import (
+    TRUST_LEVELS,
+    TRUST_ASK_MODES,
+)
+from models import (
+    ROLE_KEY_RE,
+    RESERVED_SECTIONS,
+    mmproj_matches,
+    conf_delete,
+    all_roles,
+    as_int,
+    scan_models,
+    build_models,
+    save_name,
+    save_prompt,
+    save_avatar,
+    drop_role_data,
+)
 
 from core.helpers import as_bool, is_loopback_host
 from core.jobrunner import JOB
 from core.keepalive import (EXIT_FLAG, mark_exit_keepalive,
                             restore_keepalive_async, take_exit_keepalive)
-from ctl import (apply_tool_config, build_state, exec_tool,
-                  load_conf_for_state, set_trust, trust_from_file, trust_suggestion)
+from ctl import (
+    apply_tool_config,
+    build_state,
+    exec_tool,
+    set_trust,
+    trust_from_file,
+    trust_suggestion,
+)
 from httpbase import PanelHTTPBase
 from ops import OpsMixin
 

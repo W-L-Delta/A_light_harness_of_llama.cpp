@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import time
 from pathlib import Path
 
 from config import (ROOT, parse_conf, cfg_get, backup_conf, update_conf,
@@ -22,12 +21,24 @@ from core.panelpaths import log
 from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
 from core.panelsess import web_cfg
 from core.recommend import (
-    compute_buffer_mb, estimate_tps, gpu_share, kv_cache_mb, need_mb as gpu_need_mb,
-    params_b as estimate_params_b, pick_offload, quality_tier, quant_bpp,
+    compute_buffer_mb,
+    estimate_tps,
+    gpu_share,
+    kv_cache_mb,
+    need_mb as gpu_need_mb,
+    params_b as estimate_params_b,
+    pick_offload,
+    quality_tier,
 )
-from models import (ROLES, SAMPLING_KEYS, TOOL_LEVELS, as_int, all_roles, build_models,
-                    card_settings, family_of, image_size, quant_of, scan_models,
-                    mmproj_matches)
+from models import (
+    SAMPLING_KEYS,
+    TOOL_LEVELS,
+    as_int,
+    all_roles,
+    build_models,
+    card_settings,
+    image_size,
+)
 
 def hardware_snapshot(exclude_role: str = "") -> dict:
     """探测硬件 + 算「这张卡能用多少显存」。

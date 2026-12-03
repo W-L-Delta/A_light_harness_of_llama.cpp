@@ -6,15 +6,13 @@ from __future__ import annotations
 
 import ctypes
 import json
-import os
-import re
 import subprocess
 import time
 from pathlib import Path
 
 from config import PANEL_DIR, cfg_get
 from core import atomicfile
-from core.panelpaths import CREATE_NO_WINDOW, DATA_DIR, IS_WIN
+from core.panelpaths import CREATE_NO_WINDOW, IS_WIN
 
 def decode_bytes(b: bytes) -> str:
     for enc in ("utf-8", "gbk"):

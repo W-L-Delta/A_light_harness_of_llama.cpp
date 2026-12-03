@@ -33,8 +33,10 @@ from pathlib import Path
 from core.fetch import web_fetch
 from core.paths import inside, resolve_path
 from core.platform import IS_WIN
-from core.search import engine_status, web_search
-from core.webconf import WEB, set_web_config
+# 这三个名字属于 tools 模块的对外表面：路由与 ctl/panelsess 通过
+# A.local_tools.<name> / local_tools.<name> 调用，本文件内部并不使用。
+from core.search import clear_search_cache, engine_status, web_search  # noqa: F401
+from core.webconf import WEB, set_web_config  # noqa: F401
 
 
 LEVELS = {"off": 0, "read": 1, "write": 2, "full": 3}

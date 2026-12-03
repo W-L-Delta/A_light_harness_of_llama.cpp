@@ -12,12 +12,12 @@ import urllib.parse
 
 from core import net
 from core.search_engines import (
-    _ENGINE_STATE,          # 保留为 core.search 属性：测试与调用方直接访问
+    _ENGINE_STATE,          # noqa: F401  保留为 core.search 属性：测试与调用方直接访问
     _fetch_pool,
     engine_label_of,
     engine_note,
     engine_ready,
-    engine_status,          # 保留：tools.py 从这里导入
+    engine_status,          # noqa: F401  保留：调用方从 core.search 导入
     provider_chain,
 )
 from core.search_parse import _parse_html, _parse_rss, _pick_excerpts, _variants

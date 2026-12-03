@@ -21,15 +21,22 @@ from core.gguf import gguf_meta
 from core.jobrunner import JOB
 from core.panelhwinfo import gpu_info, memory_info
 from core.panelfs import _protected_path_reason
-from core.panelpaths import (CREATE_NO_WINDOW, IS_WIN, PID_FILE, log)
+from core.panelpaths import IS_WIN, PID_FILE, log
 from core.panelproc import (CACHE_TYPES, health, keepalive_state, last_eval,
                             loaded_model, pid_alive, pool_cfg,
                             pool_instance_info, server_port)
 from core.panelsess import chat_cfg, tools_state, web_cfg
 from core.tuning import SAMPLING_KEYS
 from core.workspace import normalize_workspace  # noqa: F401  (保持与 app 原导入一致)
-from models import (ROLE_KEY_RE, all_roles, as_int, build_models, card_settings,
-                    family_of, image_size, quant_of)
+from models import (
+    all_roles,
+    as_int,
+    build_models,
+    card_settings,
+    family_of,
+    image_size,
+    quant_of,
+)
 from trust import (TRUST_ASK_MODES, TRUST_LEVELS, trust_judge, trust_policy)
 
 

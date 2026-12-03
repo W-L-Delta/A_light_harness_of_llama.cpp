@@ -201,5 +201,113 @@ class UndefinedGlobalTest(unittest.TestCase):
                          + "\n  ".join(problems))
 
 
+class AppNamespaceTest(unittest.TestCase):
+    """app.py 的导入同时是路由的 `A` 命名空间，F401 看不见这种用法。
+
+    v0.2.5 清理时发现这类导入堆了 91 个没人用的（app.py 自己不用、A.* 也不引用），
+    所以 app.py 整体豁免 F401，改用这条守卫：每个导入名必须二选一——
+    在本文件里被用到，或被 `A.<name>` / `app.<name>` 引用。
+    """
+
+    def test_app_imports_are_used(self):
+        src = PANEL / "app.py"
+        # utf-8-sig：有的测试文件带 BOM，utf-8 会在开头抛 SyntaxError
+        tree = ast.parse(src.read_text(encoding="utf-8-sig"))
+
+        imported = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    imported[a.asname or a.name.split(".")[0]] = node.lineno
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "__future__":
+                    continue
+                for a in node.names:
+                    if a.name != "*":
+                        imported[a.asname or a.name] = node.lineno
+
+        used = {n.id for n in ast.walk(tree)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+        refs = set()
+        for p in sorted((PANEL / "api").glob("*.py")):
+            for node in ast.walk(ast.parse(p.read_text(encoding="utf-8-sig"))):
+                if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                        and node.value.id == "A"):
+                    refs.add(node.attr)
+        for p in list(PANEL.rglob("*.py")) + list((ROOT / "tests").glob("*.py")):
+            if p == src or "__pycache__" in p.parts:
+                continue
+            for node in ast.walk(ast.parse(p.read_text(encoding="utf-8-sig"))):
+                if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                        and node.value.id == "app"):
+                    refs.add(node.attr)
+
+        dead = [f"{name} (L{line})" for name, line in sorted(imported.items())
+                if name not in used and name not in refs]
+        self.assertGreater(len(imported), 70, "app.py 的导入应该还有几十个（脚本逻辑可能失效）")
+        self.assertEqual(dead, [], "app.py 里这些导入本文件没用到，A.* / app.* 也没引用：\n  "
+                         + "\n  ".join(dead))
+
+
+class ModuleNamespaceTest(unittest.TestCase):
+    """模块对象上的属性引用：`A.<module>.<attr>` 与 `import X as alias; alias.<attr>`。
+
+    这两种写法 F401 和 from-import 守卫都看不见，最典型的一次真实事故是
+    v0.2.4 的 `A.local_tools.clear_search_cache()`——tools.py 从没导出过这个名字，
+    于是 POST /api/web/config 每次都 500（配置已写入，但返回失败）。
+    """
+
+    def test_api_module_attributes_exist(self):
+        import app  # noqa: E402
+
+        bad, checked = [], 0
+        for p in sorted((PANEL / "api").glob("*.py")):
+            for node in ast.walk(ast.parse(p.read_text(encoding="utf-8-sig"))):
+                if not (isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Attribute)):
+                    continue
+                inner = node.value
+                if not (isinstance(inner.value, ast.Name) and inner.value.id == "A"):
+                    continue
+                owner = getattr(app, inner.attr, None)
+                checked += 1
+                if owner is None or not hasattr(owner, node.attr):
+                    bad.append(f"{p.name}: A.{inner.attr}.{node.attr}")
+        self.assertGreater(checked, 0, "没扫到 A.<module>.<attr> 引用")
+        self.assertEqual(bad, [], "路由引用的模块属性不存在：\n  " + "\n  ".join(bad))
+
+    def test_aliased_module_attributes_exist(self):
+        local_roots = {"tools", "i18n", "models", "config", "trust", "ctl", "ops",
+                       "httpbase", "api", "core"}
+        bad, checked = [], 0
+        for p in sorted(PANEL.rglob("*.py")):
+            if "__pycache__" in p.parts:
+                continue
+            tree = ast.parse(p.read_text(encoding="utf-8-sig"))
+            aliases = {}
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        if a.asname and a.name.split(".")[0] in local_roots:
+                            aliases[a.asname] = a.name
+            if not aliases:
+                continue
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Name)
+                        and node.value.id in aliases):
+                    continue
+                target = aliases[node.value.id]
+                mod = sys.modules.get(target) or import_quiet(target)
+                checked += 1
+                if mod is None or not hasattr(mod, node.attr):
+                    bad.append(f"{p.relative_to(ROOT)}:{node.lineno} "
+                               f"{node.value.id}.{node.attr} -> {target}")
+        self.assertGreater(checked, 10, "别名模块引用应该扫到十几处")
+        self.assertEqual(bad, [], "这些模块属性不存在（import 被删 / 拼错）：\n  "
+                         + "\n  ".join(bad))
+
+
 if __name__ == "__main__":
     unittest.main()
