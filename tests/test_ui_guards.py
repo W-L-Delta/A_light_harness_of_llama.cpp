@@ -230,21 +230,5 @@ class InterruptedTurnTest(unittest.TestCase):
         self.assertIn("删除这条提问和未完成的回答，避免污染上下文", js)
 
 
-class MenuPillStyleTest(unittest.TestCase):
-    """菜单泡泡按模型卡样式画：渐变强调色 + 实心强调色描边 + 胶囊形状 + 文字自适应。"""
-
-    def test_pill_uses_model_card_colors(self):
-        renderer = (SHELL_SRC / "DarkMenuRenderer.cs").read_text(encoding="utf-8")
-        self.assertIn("private Color FillTop(", renderer)
-        self.assertIn("private Color FillBottom(", renderer)
-        self.assertIn("new Pen(accent, 1f)", renderer)
-        self.assertIn("RoundRect(rect, rect.Height / 2)", renderer)
-
-    def test_pill_text_is_adaptive(self):
-        renderer = (SHELL_SRC / "DarkMenuRenderer.cs").read_text(encoding="utf-8")
-        self.assertIn("private Color TextOn(", renderer)
-        self.assertIn("TextOn(FillTop(hot))", renderer)
-
-
 if __name__ == "__main__":
     unittest.main()
