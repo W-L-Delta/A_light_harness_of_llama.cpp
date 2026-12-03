@@ -144,5 +144,23 @@ class GradientDirectionTest(unittest.TestCase):
         self.assertIn("start, end, 90f", renderer)
 
 
+class ConvTitleTest(unittest.TestCase):
+    """会话标题：短名字居中、长名字左对齐、悬停滚动；图标可随时换成图片。"""
+
+    def test_markup_has_centered_inner_span(self):
+        js = (ROOT / "web/assets/chat/render-sidebar.js").read_text(encoding="utf-8")
+        self.assertIn('<span class="t"><span class="tt">', js)
+        self.assertIn("function fitConvTitles(", js)
+
+    def test_icon_is_a_swap_point(self):
+        js = (ROOT / "web/assets/chat/render-sidebar.js").read_text(encoding="utf-8")
+        self.assertIn("const WS_ICON =", js)
+
+    def test_css_centers_and_scrolls(self):
+        self.assertIn("justify-content:center", CHAT_CSS)
+        self.assertIn(".conv .t.long{justify-content:flex-start", CHAT_CSS)
+        self.assertIn("@keyframes conv-marquee", CHAT_CSS)
+
+
 if __name__ == "__main__":
     unittest.main()

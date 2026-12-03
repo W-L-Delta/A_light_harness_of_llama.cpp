@@ -2,6 +2,11 @@
 // render-sidebar.js —— 工作区 / 会话列表 / 顶部栏的渲染与会话操作
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
+  // 工作区图标：现在是一个文字符号。以后要换成图片，只改这一行即可，例如
+  //   const WS_ICON = '<img class="ws-ico" src="/assets/chat/ws-icon.png" alt="">';
+  // CSS 里 .ws .ws-ico 已经定好 14×14 的盒子，换成 img 不用再动样式。
+  const WS_ICON = '<span class="ws-ico" aria-hidden="true">▣</span>';
+
   // ---------------- 渲染 ----------------
   function renderWs() {
     const box = $("wsList");
@@ -9,7 +14,7 @@
     state.workspaces.forEach((w) => {
       const el = document.createElement("div");
       el.className = "ws" + (w.id === state.activeWs ? " active" : "");
-      el.innerHTML = '<span>▣</span><span class="nm"></span>'
+      el.innerHTML = WS_ICON + '<span class="nm"></span>'
         + '<span class="ren" title="' + I18N.t("重命名工作区") + '">✎</span>'
         + '<span class="del" title="' + I18N.t("删除工作区") + '">×</span>';
       el.querySelector(".nm").textContent = w.name;
@@ -172,9 +177,10 @@
     ws().convs.forEach((c) => {
       const el = document.createElement("div");
       el.className = "conv" + (c.id === state.activeConv ? " active" : "");
-      el.innerHTML = '<span class="t"></span>' +
+      // 标题默认居中；名字长到放不下时改成左对齐（露出开头），悬停时来回滚动
+      el.innerHTML = '<span class="t"><span class="tt"></span></span>' +
         '<span class="ren" title="' + I18N.t("会话操作（重命名 / 复制 / 移动）") + '">✎</span><span class="del" title="' + I18N.t("删除会话") + '">×</span>';
-      el.querySelector(".t").textContent = c.title || "新会话";
+      el.querySelector(".tt").textContent = c.title || "新会话";
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
         if (c.id === state.activeConv) return;
@@ -203,7 +209,36 @@
       });
       box.appendChild(el);
     });
+    fitConvTitles();
   }
+
+  // 会话标题：放不下就标成 .long（左对齐 + 右侧淡出），悬停时来回滚动看完。
+  // 滚动距离按真实溢出量算，短名字不会动。
+  function fitConvTitles() {
+    const box = $("convList");
+    if (!box) return;
+    requestAnimationFrame(() => {
+      box.querySelectorAll(".conv .t").forEach((t) => {
+        const inner = t.querySelector(".tt");
+        if (!inner) return;
+        const shift = inner.scrollWidth - t.clientWidth;
+        if (shift > 1) {
+          t.classList.add("long");
+          t.style.setProperty("--shift", shift + "px");
+          t.style.setProperty("--dur", Math.max(2.5, Math.min(14, shift / 32)) + "s");
+        } else {
+          t.classList.remove("long");
+          t.style.removeProperty("--shift");
+          t.style.removeProperty("--dur");
+        }
+      });
+    });
+  }
+  let convResizeTimer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(convResizeTimer);
+    convResizeTimer = setTimeout(fitConvTitles, 150);
+  });
   // 线条风格文件夹图标（跟随文字颜色，透明背景）
   const ICON_FOLDER =
     '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" ' +
