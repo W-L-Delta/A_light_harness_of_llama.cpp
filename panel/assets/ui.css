@@ -1,4 +1,4 @@
-  :root{color-scheme:dark}
+  :root{color-scheme:light}
   ::-webkit-scrollbar{width:10px;height:10px}
   ::-webkit-scrollbar-track{background:transparent}
   ::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px;border:2px solid transparent;background-clip:padding-box;min-height:32px}
@@ -7,32 +7,34 @@
   ::-webkit-scrollbar-button{display:none;width:0;height:0}
 
   :root {
-    --bg: #0b0f14;
-    --panel: #131922;
-    --panel-2: #1a2230;
-    --line: #263041;
-    --line-soft: #1e2733;
-    --text: #e7eef7;
-    --muted: #8b99ad;
-    --dim: #5d6b7f;
-    --accent: #45d6b0;
-    --accent-soft: rgba(69, 214, 176, .12);
-    /* 语义变量默认值（深色主题）。theme.js 设了主题色时会用 inline 值覆盖；
+    /* 首屏兜底配色 = 新用户默认外观（白 + 蓝）。theme-boot.js 会先用上次的调色板
+       覆盖这里，正常刷新不会闪黑；没有缓存时也不会是深色。 */
+    --bg: #ffffff;
+    --panel: rgba(255, 255, 255, .90);
+    --panel-2: rgba(255, 255, 255, .82);
+    --line: rgba(15, 17, 21, .15);
+    --line-soft: rgba(15, 17, 21, .10);
+    --text: #0f1115;
+    --muted: rgba(15, 17, 21, .70);
+    --dim: rgba(15, 17, 21, .52);
+    --accent: #4d6aff;
+    --accent-soft: rgba(77, 106, 255, .18);
+    /* 语义变量默认值（浅色主题）。theme.js 设了主题色时会用 inline 值覆盖；
        没设主题色时（全新安装 / 点了「恢复默认」）必须靠这里，否则输入框、进度条、
        主按钮会因为没有定义而失效。 */
-    --field: #0e141c;
-    --sunken: #0b0f14;
-    --hover: #212b3b;
-    --line-strong: #38465c;
-    --on-accent: #04120e;
-    --accent-strong: #2fb392;
-    --accent-border: rgba(69, 214, 176, .35);
-    --accent-faint: rgba(69, 214, 176, .04);
-    --stripe: rgba(255, 255, 255, .018);
+    --field: rgba(255, 255, 255, .94);
+    --sunken: #e8e8e8;
+    --hover: rgba(242, 242, 242, .92);
+    --line-strong: rgba(15, 17, 21, .28);
+    --on-accent: #ffffff;
+    --accent-strong: #2447ff;
+    --accent-border: rgba(77, 106, 255, .45);
+    --accent-faint: rgba(77, 106, 255, .06);
+    --stripe: rgba(0, 0, 0, .04);
     /* 别名：JS/主题里也有人用不带连字符的名字 */
-    --panel2: #1a2230;
-    --line2: #263041;
-    --dim2: #5d6b7f;
+    --panel2: rgba(255, 255, 255, .82);
+    --line2: rgba(15, 17, 21, .15);
+    --dim2: rgba(15, 17, 21, .52);
     --green: #4ade80;
     --amber: #f0b64b;
     --red: #ef6b6b;
@@ -44,7 +46,7 @@
   html, body { margin: 0; height: 100%; }
   body {
     background:
-      radial-gradient(1000px 600px at 15% -10%, rgba(69, 214, 176, .07), transparent 60%),
+      radial-gradient(1000px 600px at 15% -10%, rgba(77, 106, 255, .06), transparent 60%),
       radial-gradient(900px 500px at 100% 0%, rgba(106, 169, 255, .06), transparent 55%),
       var(--bg);
     color: var(--text);

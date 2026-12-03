@@ -13,19 +13,35 @@ namespace LlamaChat
     {
         private readonly WebView2 view;
 
+        /// <summary>#rrggbb 解析；失败就用兜底色。</summary>
+        private static Color HexColor(string hex, Color fallback)
+        {
+            if (!string.IsNullOrEmpty(hex) && hex.Length >= 7 && hex[0] == '#')
+            {
+                int v;
+                if (int.TryParse(hex.Substring(1, 6), System.Globalization.NumberStyles.HexNumber, null, out v))
+                    return Color.FromArgb((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+            }
+            return fallback;
+        }
+
         public ConsoleForm()
         {
+            // 上次的主题色先铺上：浮出控制台时不会先闪一下深色再变过来
+            string[] savedTheme = Program.ReadTheme();
+            Color startBg = HexColor(savedTheme.Length > 0 ? savedTheme[0] : "",
+                                     Color.FromArgb(255, 255, 255));
             Text = Program.ReadLangEn() ? "llama.cpp Console" : "llama.cpp 控制台";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1024, 720);                         // 首次是小窗
             MinimumSize = new Size(900, 600);
             WindowMemory.Restore(this, "console", false);       // 不再首次铺满；用户放大后会记住
             WindowMemory.Track(this, "console");
-            BackColor = Color.FromArgb(11, 14, 20);
+            BackColor = startBg;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             HandleCreated += delegate { Dwm.ApplyDark(Handle); };
 
-            view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
+            view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = startBg };
             Controls.Add(view);
             Load += async (s, e) => await BootAsync();
         }
@@ -60,8 +76,14 @@ namespace LlamaChat
                     {
                         string cap = Program.StrField(raw, "caption");
                         if (cap.Length > 0)
+                        {
                             Dwm.ApplyColors(Handle, cap, Program.StrField(raw, "text"),
                                             Program.StrField(raw, "border"));
+                            // 窗口/WebView2 底色跟着主题走：下次导航不会先闪旧底色
+                            Color bg = HexColor(cap, Color.FromArgb(255, 255, 255));
+                            BackColor = bg;
+                            try { view.DefaultBackgroundColor = bg; } catch { }
+                        }
                     }
                 };
 
