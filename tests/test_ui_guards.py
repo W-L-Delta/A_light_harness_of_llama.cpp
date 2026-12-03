@@ -163,7 +163,7 @@ class ConvTitleTest(unittest.TestCase):
 
     def test_center_leaves_room_for_actions(self):
         # 居中要扣掉右边 ✎/× 的位置，否则名字会贴到按钮下面
-        self.assertIn("white-space:nowrap;padding-right:34px}", CHAT_CSS)
+        self.assertIn("white-space:nowrap;margin-right:34px}", CHAT_CSS)
 
 
 class ComposerFocusTest(unittest.TestCase):
