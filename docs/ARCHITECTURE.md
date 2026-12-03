@@ -75,8 +75,22 @@ extra_args = --cpu-moe
 
 ### 前端不做持久化
 
-页面把状态整份 POST 给 `/api/sessions`，面板原子写入（临时文件 → `os.replace`），
-写之前留快照到 `panel/data/backups/`。
+页面把状态整份 POST 给 `/api/sessions`，写盘全部在面板里，分两层（v0.2.5 起）：
+
+| 文件 | 内容 |
+|---|---|
+| `panel/data/chat-sessions.json` | 索引：`settings` + 工作区/会话元数据 + `updatedAt`，**不含消息** |
+| `panel/data/session-messages/<id>.json` | 单个会话的消息体（+ 摘要、`wsId`、标题），自带定位信息 |
+
+写入规则：
+
+- 后端按会话内容指纹对比，**只重写真正变化的会话文件**；打字（草稿）只动索引
+- 先写会话文件、索引最后写；任一会话写失败就整次失败（前端自动重试），索引保持上一版
+- 每个文件都是临时文件 → `os.replace` 原子替换
+- 索引写成功后才清理已删除会话的文件，删掉的先进 `panel/data/backups/deleted/`
+- 旧版单文件（会话里内嵌 `messages`）首次读取时就地迁移，原文件留 `.legacy-<时间>.json`
+- 索引损坏或丢失时，从会话文件重建一份（消息不会丢）
+- 会话 id 必须匹配 `^[A-Za-z0-9_-]{1,64}$`（防止借会话 id 写到数据目录外）
 
 ### 无窗口启动
 
@@ -94,5 +108,5 @@ extra_args = --cpu-moe
 ## 看门狗与自愈
 
 - 外壳每 15 秒 ping 一次 `/api/state`，连续 2 次失败就重新拉起面板
-- 面板写会话前备份，最多保留 30 份
+- 面板在索引元数据变化时留一份快照到 `panel/data/backups/`，最多保留 20 份
 - 保活任务检测到 `llama-server` 不在就重启

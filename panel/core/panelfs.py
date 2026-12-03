@@ -11,7 +11,7 @@ from pathlib import Path
 
 from config import parse_conf, cfg_get, resolve_path
 from core.panelpaths import IS_WIN, FS_LIMIT
-from core.panelsess import load_sessions, tools_state
+from core.panelsess import load_index, tools_state
 from core.paths import inside
 
 
@@ -288,7 +288,7 @@ def _is_dir_link(path: Path) -> bool:
 def move_roots() -> list[Path]:
     """允许 fs_move 的工作区根：sessions 里的总工作区/工作区目录 + conf 的 tools.workspace。"""
     roots: list[Path] = []
-    data = load_sessions()
+    data = load_index()
     if isinstance(data, dict):
         root = str((data.get("settings") or {}).get("rootWorkspace") or "").strip()
         if root:
