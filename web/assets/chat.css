@@ -7,6 +7,8 @@
     --bg0:#0b0e14; --bg1:#0a0e16;
     --field:#0f141b; --hover:#161d27; --sunken:#080b10;
     --accent-fg:#ffffff; --accent-text:#a9c8ff;
+    /* 渐变档位（skins.js 会按主题/强调色重算；这里是拿不到皮肤时的兜底） */
+    --accent-strong:#3b74d6; --accent-border:rgba(76,141,255,.45); --accent-faint:rgba(76,141,255,.06);
     --danger-bg:#3a1a1a; --danger-line:#5c2a2a; --danger-fg:#ff9d95;
     --stripe:rgba(255,255,255,.02); --border:#1e2632; --caption:#000000;
   }
@@ -33,7 +35,8 @@
   .ws,.conv{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:6px;cursor:pointer;
             color:var(--dim);font-size:13px}
   .ws:hover,.conv:hover{background:var(--hover);color:var(--text)}
-  .ws.active{background:var(--accent-soft);color:var(--text)}
+  .ws.active{background:linear-gradient(150deg, var(--accent-soft), var(--accent-faint));
+             box-shadow:inset 0 0 0 1px var(--accent-border);border-radius:10px;color:var(--text)}
   .conv.active{background:var(--hover);color:var(--text)}
   .ws .nm,.conv .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ws .del,.ws .ren,.conv .del,.conv .ren{visibility:hidden;color:var(--dim2)}
@@ -74,10 +77,17 @@
   select:focus,input:focus,textarea:focus{border-color:var(--accent)}
   button{cursor:pointer}
   button:hover{border-color:var(--line2)}
-  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
-  button.primary:disabled{opacity:.45;cursor:not-allowed}
+  button.primary{background:linear-gradient(150deg, var(--accent-soft), var(--accent-faint));
+                 border-color:var(--accent-border); color:var(--accent-text); font-weight:600}
+  button.primary:hover{filter:brightness(1.08);border-color:var(--accent)}
+  button.primary:disabled{opacity:.45;cursor:not-allowed;filter:none}
   button.ghost{background:transparent;border-color:transparent;color:var(--dim);padding:5px 8px}
   button.ghost:hover{background:var(--hover);color:var(--text);border-color:transparent}
+  /* 停止：给个跟主题走的框，文字/边框都用强调色档位，深浅主题都能看见 */
+  button.ghost#btnStop{border:1px solid var(--accent-border);color:var(--accent-text);background:transparent}
+  button.ghost#btnStop:hover:not(:disabled){background:var(--accent-soft);border-color:var(--accent);
+                                            color:var(--accent-text)}
+  button.ghost#btnStop:disabled{opacity:.5;cursor:not-allowed}
   button.danger{background:var(--danger-bg);border-color:var(--danger-line);color:var(--danger-fg)}
   button.danger:hover{border-color:var(--red)}
 
