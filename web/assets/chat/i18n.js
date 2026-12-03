@@ -27,8 +27,6 @@ I18N.register({
   "未设置": "Not set",
   "清单 开": "Listing on",
   "清单 关": "Listing off",
-  "控制台": "Console",
-  "打开控制台（换模型 / 调参数 / 看日志 / 保活）": "Open console (switch model / tune / logs / keepalive)",
   "已加载模型": "Loaded model",
   "新会话": "New conversation",
   "发消息…（Enter 换行，Ctrl+Enter 发送）": "Message… (Enter for newline, Ctrl+Enter to send)",
