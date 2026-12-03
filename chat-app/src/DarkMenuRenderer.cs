@@ -47,6 +47,27 @@ namespace LlamaChat
             return path;
         }
 
+        private static double Luma(Color c)
+        {
+            return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+        }
+
+        /// <summary>渐变顶部的颜色（模型卡同款：accent-soft → accent-faint）。</summary>
+        private Color FillTop(bool hot) { return Blend(bg, accent, hot ? 0.24 : 0.16); }
+        private Color FillBottom(bool hot) { return Blend(bg, accent, hot ? 0.10 : 0.06); }
+
+        /// <summary>
+        /// 文字颜色跟着渐变底的亮度走：浅底用深字、深底用浅字，
+        /// 这样不管主题/强调色怎么换（尤其深色强调色）都看得清。
+        /// </summary>
+        private Color TextOn(Color fill)
+        {
+            Color dark = Color.FromArgb(18, 20, 26);
+            Color light = Color.FromArgb(250, 251, 255);
+            double l = Luma(fill);
+            return Math.Abs(l - Luma(dark)) >= Math.Abs(l - Luma(light)) ? dark : light;
+        }
+
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
             using (var brush = new SolidBrush(bg))
@@ -76,9 +97,9 @@ namespace LlamaChat
             g.SmoothingMode = SmoothingMode.AntiAlias;
             try
             {
-                Color start = Blend(bg, accent, hot ? 0.40 : 0.24);
-                Color end = Blend(bg, accent, hot ? 0.18 : 0.05);
-                Color line = Blend(bg, accent, hot ? 0.62 : 0.42);
+                Color start = FillTop(hot);
+                Color end = FillBottom(hot);
+                // 模型卡同款：1px 实心强调色描边 + 外圈淡淡的同色阴影
                 using (GraphicsPath path = RoundRect(rect, rect.Height / 2))
                 {
                     using (var brush = new LinearGradientBrush(
@@ -86,9 +107,14 @@ namespace LlamaChat
                     {
                         g.FillPath(brush, path);
                     }
-                    using (var pen = new Pen(line))
+                    using (var pen = new Pen(accent, 1f))
                     {
                         g.DrawPath(pen, path);
+                    }
+                    using (GraphicsPath outer = RoundRect(Rectangle.Inflate(rect, 1, 1), rect.Height / 2 + 1))
+                    using (var glow = new Pen(Color.FromArgb(hot ? 96 : 64, accent), 1f))
+                    {
+                        g.DrawPath(glow, outer);
                     }
                 }
             }
@@ -100,7 +126,9 @@ namespace LlamaChat
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = fg;
+            // 文字颜色自适应：按当前（普通/悬停）渐变的顶部亮度挑深字或浅字
+            bool hot = e.Item.Selected || e.Item.Pressed;
+            e.TextColor = TextOn(FillTop(hot));
             base.OnRenderItemText(e);
         }
 
@@ -129,10 +157,10 @@ namespace LlamaChat
                 this.accent = accent;
             }
 
-            public override Color MenuItemSelected { get { return Blend(bg, accent, 0.24); } }
-            public override Color MenuItemBorder { get { return Blend(bg, accent, 0.42); } }
-            public override Color MenuItemPressedGradientBegin { get { return Blend(bg, accent, 0.36); } }
-            public override Color MenuItemPressedGradientEnd { get { return Blend(bg, accent, 0.36); } }
+            public override Color MenuItemSelected { get { return Blend(bg, accent, 0.16); } }
+            public override Color MenuItemBorder { get { return accent; } }
+            public override Color MenuItemPressedGradientBegin { get { return Blend(bg, accent, 0.24); } }
+            public override Color MenuItemPressedGradientEnd { get { return Blend(bg, accent, 0.24); } }
             public override Color MenuStripGradientBegin { get { return bg; } }
             public override Color MenuStripGradientEnd { get { return bg; } }
             public override Color SeparatorDark { get { return Blend(bg, accent, 0.34); } }
