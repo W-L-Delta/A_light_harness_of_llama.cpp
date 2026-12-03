@@ -51,9 +51,10 @@
   .conv.active{background:var(--hover);color:var(--text)}
   .ws .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* 会话标题：短名字居中；放不下就左对齐（露出开头），悬停时来回滚动看全 */
-  .conv .t{flex:1;min-width:0;display:flex;justify-content:center;overflow:hidden;white-space:nowrap}
+  /* 右侧 34px 留给 ✎/×：名字在「扣掉按钮」之后的区域里居中 */
+  .conv .t{flex:1;min-width:0;display:flex;justify-content:center;overflow:hidden;white-space:nowrap;padding-right:34px}
   .conv .t .tt{flex:0 0 auto;white-space:nowrap}
-  .conv .t.long{justify-content:flex-start;padding-right:34px;
+  .conv .t.long{justify-content:flex-start;
     -webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);
     mask-image:linear-gradient(90deg,#000 88%,transparent)}
   .conv:hover .t.long{-webkit-mask-image:none;mask-image:none}

@@ -161,6 +161,10 @@ class ConvTitleTest(unittest.TestCase):
         self.assertIn(".conv .t.long{justify-content:flex-start", CHAT_CSS)
         self.assertIn("@keyframes conv-marquee", CHAT_CSS)
 
+    def test_center_leaves_room_for_actions(self):
+        # 居中要扣掉右边 ✎/× 的位置，否则名字会贴到按钮下面
+        self.assertIn("white-space:nowrap;padding-right:34px}", CHAT_CSS)
+
 
 class ComposerFocusTest(unittest.TestCase):
     """发送后输入框要能继续打字：不能再被 disabled，收尾时焦点交还输入框。"""
