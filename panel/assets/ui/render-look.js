@@ -55,16 +55,18 @@
     // 主题色（全局主色）与强调色（胶囊/按钮）分开显示；
     // 未配置时显示「设置里的默认值」，这样看到的颜色就是实际生效的颜色
     const th = $("#sModelTheme");
-    if (th) th.value = look.theme || defaultLook.theme || "#000000";
+    if (th) th.value = look.theme || defaultLook.theme || (window.DEFAULT_THEME || "#ffffff");
     const thh = $("#themeHint");
     if (thh) {
       thh.textContent = look.theme ? T("自定义主题色")
-        : (defaultLook.theme ? T("跟随设置里的默认主题色") : T("未设置（默认黑）"));
+        : (defaultLook.theme ? T("跟随设置里的默认主题色") : T("未设置（默认白）"));
     }
     const ac = $("#sModelAccent");
-    if (ac) ac.value = look.accent || look.theme || defaultLook.accent || defaultLook.theme || "#000000";
+    if (ac) ac.value = look.accent || look.theme || defaultLook.accent || (window.DEFAULT_ACCENT || "#4d6aff");
     const ah = $("#accentHint2");
-    if (ah) ah.textContent = look.accent ? T("自定义强调色") : T("跟随主题色");
+    if (ah) ah.textContent = look.accent ? T("自定义强调色")
+      : (look.theme ? T("跟随主题色")
+        : (defaultLook.accent ? T("跟随设置里的默认强调色") : T("未设置（默认蓝）")));
   }
 
   async function postLook(url, body) {

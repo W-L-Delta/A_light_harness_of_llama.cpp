@@ -117,6 +117,9 @@
       "--stripe": light ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)",
     };
     FIELDS.forEach((k) => root.style.setProperty(k, vars[k]));
+    root.style.colorScheme = light ? "light" : "dark";
+    // 首屏兜底：刷新时 theme-boot.js 会先贴这份缓存，避免先闪一下深色再变过来
+    try { localStorage.setItem("llama-console-palette", JSON.stringify({ light: light, vars: vars })); } catch (e) {}
     postTheme(shade(base, light ? 4 : -6), ink, accent);
   }
 
@@ -144,4 +147,7 @@
   load();
   setInterval(load, 5000);   // 聊天设置里改完，控制台最迟 5 秒跟上
   window.__consoleThemeRefresh = () => { lastKey = ""; load(); };
+  // 设置里的默认色（render-look.js 里模型卡拾色器的兜底值要用）
+  window.DEFAULT_THEME = DEFAULT_THEME;
+  window.DEFAULT_ACCENT = DEFAULT_ACCENT;
 })();

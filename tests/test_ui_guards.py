@@ -75,8 +75,8 @@ class DefaultAppearanceTest(unittest.TestCase):
         self.assertIn('const DEFAULT_THEME = "#ffffff";', core)
         self.assertIn('const DEFAULT_ACCENT = "#4d6aff";', core)
         skins = (ROOT / "web" / "assets" / "chat" / "skins.js").read_text(encoding="utf-8")
-        self.assertIn('custom.theme || cfg.accent || window.DEFAULT_THEME', skins)
-        self.assertIn('custom.accent || cfg.accentColor || window.DEFAULT_ACCENT', skins)
+        self.assertIn('(poolOn ? "" : custom.theme) || cfg.accent || window.DEFAULT_THEME', skins)
+        self.assertIn('(poolOn ? "" : custom.accent) || cfg.accentColor || window.DEFAULT_ACCENT', skins)
 
     def test_console_defaults_are_white_and_blue(self):
         theme = (ROOT / "panel" / "assets" / "ui" / "theme.js").read_text(encoding="utf-8")
@@ -267,6 +267,48 @@ class MenuPillAdaptiveTextTest(unittest.TestCase):
         renderer = (SHELL_SRC / "DarkMenuRenderer.cs").read_text(encoding="utf-8")
         self.assertIn("Blend(bg, accent, hot ? 0.40 : 0.24)", renderer)
         self.assertIn("Blend(bg, accent, hot ? 0.18 : 0.05)", renderer)
+
+
+class ConsoleFirstPaintTest(unittest.TestCase):
+    """控制台刷新/浮出不能先闪黑：<head> 同步贴缓存 + 兜底白/蓝 + 窗口底色跟主题。"""
+
+    def test_console_boot_script_in_head(self):
+        ui = (ROOT / "panel/ui.html").read_text(encoding="utf-8")
+        self.assertIn("/ui-assets/ui/theme-boot.js", ui.split("</head>")[0])
+
+    def test_theme_writes_palette_cache(self):
+        theme = (ROOT / "panel/assets/ui/theme.js").read_text(encoding="utf-8")
+        self.assertIn("llama-console-palette", theme)
+
+    def test_console_root_defaults_are_white(self):
+        css = (ROOT / "panel/assets/ui.css").read_text(encoding="utf-8")
+        self.assertIn("--bg: #ffffff;", css)
+        self.assertNotIn("--bg: #0b0f14;", css)
+
+    def test_console_window_uses_saved_theme(self):
+        form = (SHELL_SRC / "ConsoleForm.cs").read_text(encoding="utf-8")
+        self.assertIn("Program.ReadTheme()", form)
+        self.assertIn("DefaultBackgroundColor = startBg", form)
+
+
+class ConsoleLookDefaultsTest(unittest.TestCase):
+    """模型卡没配外观时，控制台拾色器显示默认白/蓝而不是黑色。"""
+
+    def test_no_black_fallback(self):
+        js = (ROOT / "panel/assets/ui/render-look.js").read_text(encoding="utf-8")
+        self.assertNotIn('|| "#000000"', js)
+        self.assertIn("window.DEFAULT_THEME", js)
+        self.assertIn("window.DEFAULT_ACCENT", js)
+
+
+class PoolForcesDefaultThemeTest(unittest.TestCase):
+    """多模型常驻时全局主题/强调色强制用设置默认（模型卡只保留背景）。"""
+
+    def test_skins_ignores_model_look_when_pool_on(self):
+        js = (ROOT / "web/assets/chat/skins.js").read_text(encoding="utf-8")
+        self.assertIn("const poolOn = !!(window.poolCfg && window.poolCfg.enabled);", js)
+        self.assertIn('(poolOn ? "" : custom.theme)', js)
+        self.assertIn('(poolOn ? "" : custom.accent)', js)
 
 
 if __name__ == "__main__":

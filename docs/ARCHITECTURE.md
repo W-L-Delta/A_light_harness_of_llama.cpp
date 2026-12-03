@@ -106,9 +106,19 @@ extra_args = --cpu-moe
 
 - `web/assets/chat/theme-boot.js` 在 `<head>` 里**同步**执行，把 `localStorage["llama-palette"]`
   里上次的整套调色板直接贴到 `<html>`；`skins.js` 每次应用主题后写回这份缓存
+- 控制台同样有一套：`panel/assets/ui/theme-boot.js`（读 `llama-console-palette`）+
+  `theme.js` 写回缓存；`ui.css` 的 `:root` 兜底色也改成了新用户默认白/蓝
 - `chat.css` 的 `:root` 兜底色改成「新用户默认」白/蓝（不是旧的深色主题），缓存不可用时也不黑
 - 外壳把上次主题存 `%LOCALAPPDATA%\llama-chat\theme.txt`（bg,fg,accent），
-  启动时用它铺窗口 / WebView2 的默认底色，重启时不会先闪一下默认深色
+  主窗口和浮出的控制台窗口都用它铺 `BackColor` / `WebView2.DefaultBackgroundColor`，
+  收到新主题时同时更新，重启/浮出都不会先闪一下默认深色
+
+### 多模型常驻时的全局外观
+
+`[pool] enabled` 打开（多模型同时常驻）时，聊天页的**全局主题色/强调色强制使用
+设置里的默认值**，模型卡只保留自己的聊天背景图——否则界面会跟着「当前模型」变色，
+和「全局外观」的语义冲突。判断来自 `/api/state` 的 `pool.enabled`（聊天页每 20 秒 /
+窗口聚焦时刷新），逻辑在 `skins.js` 的 `tick()`。
 
 ### 任务队列（提前布置）
 

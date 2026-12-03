@@ -303,10 +303,13 @@
     const cfg = window.__skinCfg || {};
     const model = currentModel();
     const custom = themeFor(model);
-    // 主题色：模型卡 > 设置里的默认主题色 > 新用户默认（白）
-    const themeColor = custom.theme || cfg.accent || window.DEFAULT_THEME || "#ffffff";
-    // 强调色：模型卡 > 设置里的默认强调色 > 新用户默认（蓝）
-    const accentColor = custom.accent || cfg.accentColor || window.DEFAULT_ACCENT || "#4d6aff";
+    // 多模型常驻：全局主题色/强调色一律用设置里的默认值，模型卡只保留聊天背景。
+    // 否则同时常驻多个模型时，界面会跟着「当前模型」变色，和「全局外观」的语义冲突。
+    const poolOn = !!(window.poolCfg && window.poolCfg.enabled);
+    // 主题色：模型卡（非常驻时）> 设置里的默认主题色 > 新用户默认（白）
+    const themeColor = (poolOn ? "" : custom.theme) || cfg.accent || window.DEFAULT_THEME || "#ffffff";
+    // 强调色：模型卡（非常驻时）> 设置里的默认强调色 > 新用户默认（蓝）
+    const accentColor = (poolOn ? "" : custom.accent) || cfg.accentColor || window.DEFAULT_ACCENT || "#4d6aff";
     // 背景图单独走 URL（带内容 rev，浏览器可长期缓存）；custom.bg 是 rev，不是图本身
     const imageUrl = custom.bg
       ? "/api/model-background?role=" + encodeURIComponent(custom.__role || "") + "&rev=" + custom.bg
