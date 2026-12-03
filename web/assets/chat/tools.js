@@ -53,8 +53,19 @@
     const reader = resp.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
+    let interrupted = false, failure = "";
     while (true) {
-      const { value, done } = await reader.read();
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        // 用户点「停止」：把已经生成的部分留着，交给上层落库成「中断」消息
+        if (e.name === "AbortError") { interrupted = true; break; }
+        // 模型那头被关掉 / 断流：只要已经收到过内容，也按中断处理，保留半截
+        if (answer || reasoning) { interrupted = true; failure = String((e && e.message) || e); break; }
+        throw e;
+      }
+      const { value, done } = chunk;
       if (done) break;
       buf += dec.decode(value, { stream: true });
       const lines = buf.split("\n");
@@ -111,8 +122,8 @@
       bub.innerHTML = (reasoning ? buildThink(reasoning) : "") + md(answer);
       enhanceCode(bub);
     }
-    return { answer, reasoning, finishReason, usage, ms: Math.max(1, performance.now() - r0),
-             toolCalls: calls.filter(Boolean) };
+    return { answer, reasoning, finishReason: interrupted ? "abort" : finishReason, usage, ms: Math.max(1, performance.now() - r0),
+             toolCalls: interrupted ? [] : calls.filter(Boolean), interrupted, failure };
   }
 
   function releaseBusy(myCtrl) {
@@ -190,14 +201,23 @@
     }
 
     const convRef = conv();
+    let userMsgRef = null;
     if (!regen) {
-      const umsg = { role: "user", content: content };
+      // at 是「实际发出去/被模型收到」的时间（队列里的任务是在出队发送时才记）
+      const umsg = { role: "user", content: content, at: Date.now() };
       if (imgs.length) umsg.images = imgs.map((x) => x.url);
       if (txts.length) umsg.files = txts.map((a) => ({ name: a.name, chars: a.text.length }));
       convRef.messages.push(umsg);
+      userMsgRef = umsg;
       autoTitle(convRef, text || (txts[0] && txts[0].name) || "图片");
-      addRow("user", text, umsg.images, umsg.files);
+      const ubub = addRow("user", text, umsg.images, umsg.files);
+      // 提问气泡底部：发出时间 + 复制（被中断后再补删除入口）
+      if (ubub && typeof appendUserMeta === "function") appendUserMeta(ubub, umsg);
       if (convRef.messages.length === 1) renderChat();
+    } else if (typeof lastUserIndex === "function") {
+      // 重新生成：被中断时也算在这一轮的提问上
+      const ui = lastUserIndex(convRef);
+      if (ui >= 0) userMsgRef = convRef.messages[ui];
     }
 
     if (!convRef.model && modelId) { convRef.model = modelId; save(); }
@@ -216,9 +236,29 @@
 
     streamingConv = convRef.id;
     const t0 = performance.now();
-    let usage = null, aborted = false;
+    let usage = null, aborted = false, interruptedSaved = false, finalizer = null;
 
     try {
+      // 用户点停止 / 模型半路断开：把已经生成的部分连同「中断」标记落库。
+      // 历史里留一条 assistant 占位，模型才知道这一轮没说完；用户也可以整轮删掉。
+      const finalizeInterrupted = (res, bubble) => {
+        const pTok = res.usage ? (Number(res.usage.prompt_tokens) || 0) : 0;
+        const cTok = res.usage ? (Number(res.usage.completion_tokens) || 0) : 0;
+        const msg = {
+          role: "assistant", content: res.answer || "", model: modelId, interrupted: true,
+          meta: { p: pTok, c: cTok, t: pTok + cTok, ms: Math.round(res.ms || 0), at: Date.now() },
+        };
+        if (res.reasoning) msg.reasoning = capReasoning(res.reasoning);
+        if (res.failure) msg.failure = String(res.failure).slice(0, 200);
+        if (turnFiles.length) msg.created = turnFiles;
+        convRef.messages.push(msg);
+        if (userMsgRef) userMsgRef.interrupted = true;   // 允许在提问上删除这一轮
+        save();
+        if (bubble) appendInterruptedMark(bubble, msg);
+        interruptedSaved = true;
+        renderConvs();
+      };
+      finalizer = finalizeInterrupted;
       const toolUse = { web_search: 0, web_fetch: 0 };
       toolBudgetLeft = 20000;   // 每轮重置工具输出预算
       const turnMsgs = [];   // 仅本轮请求使用，不写进会话、不显示
@@ -290,6 +330,13 @@
         streamConv = convRef.id;
         const rowEl = bub.closest(".row");
         const res = await streamRound(msgs, bub, roundTools);
+
+        if (res.interrupted) {
+          // 停止 / 断流：把这一轮的半截回答与思考落库，然后收尾（不重试、不计入工具结果）
+          finalizeInterrupted(res, bub);
+          aborted = true;
+          break;
+        }
 
         if (res.toolCalls.length) {
           const asstMsg = { role: "assistant", content: res.answer || "", tool_calls: res.toolCalls,
@@ -406,7 +453,8 @@
           .concat(turnMsgs);
         const bub2 = addRow("assistant", "", null, null, null, modelId);
         const res2 = await streamRound(msgs2, bub2, null);
-        settle(res2, bub2);
+        if (res2.interrupted) { finalizeInterrupted(res2, bub2); aborted = true; }
+        else settle(res2, bub2);
       }
 
       refreshCtx();
@@ -416,7 +464,12 @@
         ? streamBub : null;
       if (e.name === "AbortError") {
         aborted = true;
-        if (bub) bub.innerHTML += '<div style="color:var(--amber);font-size:11.5px;margin-top:6px">已停止</div>';
+        // 没走到 streamRound（例如卡在准备请求 / 等工具）也要留一条中断占位，
+        // 否则这一轮会变成「有提问、没回答」，之后既删不掉也说不清
+        if (!interruptedSaved && finalizer) finalizer({ answer: "", reasoning: "", usage: null, ms: 0 }, bub);
+        else if (!interruptedSaved && bub) {
+          bub.innerHTML += '<div style="color:var(--amber);font-size:11.5px;margin-top:6px">已停止</div>';
+        }
       } else {
         if (bub) {
           const em = String(e.message || e);
@@ -437,6 +490,7 @@
         ctrl = null;
       }
       if (!aborted) renderConvs();
+      else renderChat();   // 中断：按落库后的历史重画，提问底栏才会出现「删除这条提问」
       // 队列：被停止 → 暂停；正常结束 → 自动发下一条（提前布置的任务）
       if (window.queueAfterTurn) queueAfterTurn(aborted);
     }
