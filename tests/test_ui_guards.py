@@ -230,5 +230,26 @@ class InterruptedTurnTest(unittest.TestCase):
         self.assertIn("删除这条提问和未完成的回答，避免污染上下文", js)
 
 
+class TooltipTest(unittest.TestCase):
+    """原生 title 黑框换成主题化胶囊提示：两个页面都要加载，标题要摘下来防黑框。"""
+
+    def test_pages_load_tooltip_script(self):
+        self.assertIn("/assets/chat/tooltip.js", CHAT_HTML)
+        ui_html = (ROOT / "panel/ui.html").read_text(encoding="utf-8")
+        self.assertIn("/ui-assets/ui/tooltip.js", ui_html)
+
+    def test_style_is_accent_pill(self):
+        self.assertIn(".tip{position:fixed", CHAT_CSS)
+        self.assertIn("border-radius:999px", CHAT_CSS)
+        self.assertIn("linear-gradient(180deg,var(--accent-soft),var(--accent-faint))", CHAT_CSS)
+        self.assertIn("border:1px solid var(--accent)", CHAT_CSS)
+
+    def test_title_moves_to_data_tip(self):
+        js = (ROOT / "web/assets/chat/tooltip.js").read_text(encoding="utf-8")
+        self.assertIn('el.setAttribute("data-tip", title)', js)
+        self.assertIn('el.removeAttribute("title")', js)
+        self.assertIn('window.hideTooltip = hideTooltip;', js)
+
+
 if __name__ == "__main__":
     unittest.main()
