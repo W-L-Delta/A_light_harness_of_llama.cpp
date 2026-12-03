@@ -115,15 +115,31 @@ The model can call these tools (executed by the panel; llama.cpp itself is not i
 
 ### Web access
 
-`web_search` / `web_fetch` are implemented in Python by the panel; fetching degrades through four levels:
+`web_search` and `web_fetch` are implemented in Python by the panel — no extra dependencies.
 
-1. **Site APIs**: Bilibili / GitHub / Zhihu go through their official JSON APIs (most reliable)
-2. **Direct fetch**: ordinary pages; if the body text is long enough, it is used directly
-3. **Browser rendering**: when a direct fetch returns 403 or too little body text, the local Edge is used for headless rendering (`--dump-dom`)
-4. **Search-snippet fallback**: if everything fails, search-result snippets are used and marked "possibly incomplete"
+**Search** walks a priority chain and returns on the first hit:
 
-With SSRF protection: only http/https are allowed; after DNS resolution each IP is checked to block internal / loopback / link-local addresses, and redirects are validated hop by hop.
-The console has separate toggles for rendering, site APIs and the snippet fallback. When a fetch fails, the reason for each level is spelled out.
+1. **Self-hosted SearXNG**: enter its URL in the console's Web card — no API key, most stable
+2. **Custom JSON search API**: `{q}` / `{n}` in the URL template are substituted; auth headers go in `custom_api_headers` in the ini
+3. **Vertical APIs**: when the question looks like encyclopedic / repository / paper / tech-news intent, Wikipedia / GitHub / arXiv / Hacker News are queried first
+4. **Web engines**: Bing as primary, 360 as fallback; results are cleaned, relevance-checked and fused
+
+Leave the first two empty and you get only level 4 — exactly the old behaviour. Each engine has its own timeout
+(`[web] timeout_<engine>`, falling back to `timeout`); repeated failures trigger a cooldown
+(`engine_fail_limit` / `engine_cooldown`), and the console's Web card shows each engine's success count and last error.
+Turn on "System proxy" if you need one.
+
+**Fetching** degrades through these levels, and every failed level is reported in the result:
+
+1. **Site APIs**: Bilibili / GitHub / Zhihu via their official JSON APIs (most reliable)
+2. **Direct fetch**: ordinary pages; if the body text is long enough, it is used as is
+3. **PDF**: local `pdftotext` (poppler) for the first 30 pages; otherwise the PDF is handed to Jina
+4. **Jina Reader**: JS-heavy / anti-bot pages are converted via `r.jina.ai` (needs internet; can be turned off)
+5. **Browser rendering**: local Edge / Chromium headless (`--dump-dom`)
+6. **Search-snippet fallback**: if everything fails, search-result snippets are used and marked "possibly incomplete"
+
+SSRF protection: only http/https are allowed; after DNS resolution each IP is checked to block internal / loopback / link-local addresses, and redirects are validated hop by hop.
+The console has toggles for rendering (off / auto / always), site APIs, Jina and the snippet fallback. When a fetch fails, the reason for each level is spelled out.
 
 ### Multi-model resident pool (optional, costs VRAM)
 
@@ -262,7 +278,7 @@ The default browser entry point has no native-window chrome (dark title bar, win
 | `[gpu]` | parameters of the base card (other cards use their own sections) |
 | `[vision]` | default for the vision toggle |
 | `[tools]` | tool permission defaults, limit, default workspace (when a session has no folder set) |
-| `[web]` | web-access defaults, engine, rendering, SSRF |
+| `[web]` | web-access defaults, search chain (SearXNG / custom API / verticals / web engines), rendering, Jina, proxy, SSRF |
 | `[pool]` | multi-model resident pool |
 | `[chat]` | history summary threshold |
 | `[sampling]` | global sampling defaults |
@@ -361,7 +377,7 @@ python -m unittest discover -s tests -v
 
 - Factory defaults are tuned for a single 8 GB GPU; for multi-GPU / large-VRAM / MoE use "One-click recommendation" to recalculate for your actual VRAM instead of applying the defaults directly
 - Small models (below 7B) often get tool calls wrong; consider setting the trust level to Conservative
-- Web search relies on public Bing / 360 pages and can intermittently return irrelevant results (relevance checks and retries with reworded queries are already in place)
+- Without SearXNG or a custom search API, web search relies on public Bing / 360 pages and can intermittently return irrelevant results (relevance checks and retries with reworded queries are already in place); a self-hosted SearXNG is the most stable choice
 - Page rendering depends on a local Edge / chromium; it still works without one, but JS-heavy pages will not yield body text
 - The Windows shell depends on the WebView2 runtime (usually included with Win10/11; setup checks for it)
 - On Linux the default is the browser entry point with no native window; the optional GTK shell requires installing GTK3 / WebKit2 dependencies yourself (the installer doesn't handle it)

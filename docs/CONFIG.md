@@ -16,7 +16,7 @@
 | `[extra]` | 追加到命令行的通用参数（如 `--reasoning-budget 512`） |
 | `[sampling]` | 采样参数兜底值（模型段没写时用） |
 | `[tools]` | 工具权限：`level` 默认级别、`ceiling` 上限、`workspace` 沙箱根、`max_rounds` |
-| `[web]` | 联网：`enabled`、`engine`、`fallback`、`max_results`、`scan_pages`、`fetch_pages`、`block_private` |
+| `[web]` | 联网：`enabled`、搜索链（`searxng` / `custom_api` / `custom_api_headers` / `engine` / `fallback`）、`max_results` / `scan_pages` / `fetch_pages` / `max_chars`、`timeout` 与按引擎的 `timeout_<引擎>`、`engine_fail_limit` / `engine_cooldown`、渲染（`render` / `render_timeout` / `render_max_kb`）、`site_api` / `jina` / `jina_base` / `search_fallback` / `use_system_proxy`、`block_private` |
 | `[chat]` | 对话程序：`summarize`、`sum_threshold`、`sum_keep` |
 | `[pool]` | **多模型就靠这个**：常驻集合里每张卡各跑一个 llama-server（各自端口），切模型不用重启；`enabled` / `models` / `max_instances` |
 | `[panel]` | 控制台自身：`token`（可选访问口令，留空 = 不启用） |
