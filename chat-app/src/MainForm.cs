@@ -24,21 +24,28 @@ namespace LlamaChat
 
         public MainForm()
         {
+            // 上次应用的主题：先铺上它，重启时就不会先闪一下默认深色再渐变过去
+            string[] savedTheme = Program.ReadTheme();
+            Color startBg = ColorFromHex(savedTheme.Length > 0 ? savedTheme[0] : "",
+                                        Color.FromArgb(255, 255, 255));
+            Color startFg = ColorFromHex(savedTheme.Length > 1 ? savedTheme[1] : "",
+                                        Color.FromArgb(15, 17, 21));
+            Color startAccent = ColorFromHex(savedTheme.Length > 2 ? savedTheme[2] : "",
+                                             Color.FromArgb(77, 106, 255));
             Text = "llama.cpp 对话";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1280, 860);
             MinimumSize = new Size(900, 600);
-            BackColor = Color.FromArgb(11, 14, 20);
+            BackColor = startBg;
             DoubleBuffered = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             menu = new MenuStrip
             {
-                BackColor = Color.FromArgb(17, 21, 28),
-                ForeColor = Color.FromArgb(216, 223, 233),
+                BackColor = startBg,
+                ForeColor = startFg,
                 Padding = new Padding(10, 4, 10, 4),
-                Renderer = new DarkMenuRenderer(Color.FromArgb(17, 21, 28),
-                                                Color.FromArgb(216, 223, 233)),
+                Renderer = new DarkMenuRenderer(startBg, startFg, startAccent),
             };
             miChat = new ToolStripMenuItem("聊天", null, delegate { ShowChatTab(); });
             miConsole = new ToolStripMenuItem("控制台", null, delegate { Program.ShowConsole(); });
@@ -57,12 +64,12 @@ namespace LlamaChat
             menu.Items.Add(new ToolStripSeparator { Margin = new Padding(7, 6, 7, 6) });
             menu.Items.Add(miRefresh);
 
-            chatView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 14, 20) };
+            chatView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = startBg };
             consoleView = new WebView2
             {
                 Dock = DockStyle.Fill,
                 Visible = false,
-                DefaultBackgroundColor = Color.FromArgb(11, 14, 20),
+                DefaultBackgroundColor = startBg,
             };
             Controls.Add(consoleView);
             Controls.Add(chatView);
@@ -294,6 +301,10 @@ namespace LlamaChat
             menu.ForeColor = fg;
             menu.Renderer = new DarkMenuRenderer(bg, fg, accent);
             BackColor = bg;
+            // WebView2 自己的底色也跟上：下次导航/切换标签不会先闪一下旧底色
+            try { chatView.DefaultBackgroundColor = bg; } catch { }
+            try { consoleView.DefaultBackgroundColor = bg; } catch { }
+            Program.RememberTheme(captionHex, textHex, accentHex);
             menu.Invalidate();
         }
 

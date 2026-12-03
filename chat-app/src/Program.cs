@@ -125,6 +125,32 @@ namespace LlamaChat
             }
         }
 
+        /// <summary>
+        /// 上次应用的主题（bg,fg,accent）：外壳启动时先拿它铺底色，
+        /// 重启时就不会先闪一下默认深色、再渐变到当前主题。
+        /// </summary>
+        internal static string[] ReadTheme()
+        {
+            try
+            {
+                string file = Path.Combine(StateDir, "theme.txt");
+                if (!File.Exists(file)) return new string[0];
+                return File.ReadAllText(file).Trim().Split(',');
+            }
+            catch { return new string[0]; }
+        }
+
+        internal static void RememberTheme(string bgHex, string fgHex, string accentHex)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(bgHex)) return;
+                File.WriteAllText(Path.Combine(StateDir, "theme.txt"),
+                                  string.Join(",", new string[] { bgHex, fgHex ?? "", accentHex ?? "" }));
+            }
+            catch { }
+        }
+
         internal static bool Ping(string url, int timeoutMs = 1200)
         {
             try

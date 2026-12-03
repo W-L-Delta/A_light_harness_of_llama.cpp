@@ -256,6 +256,8 @@
     const themeIsLight = !!(themeColor && relLum(normHex(themeColor)) > 0.35);
     if (accentColor) applyAccent(vars, accentColor, themeIsLight);
     VARS.forEach((k) => setVar(k, vars[k]));
+    // 记下这一套调色板：下次刷新由 theme-boot.js 在首屏先贴上去，避免闪黑
+    try { localStorage.setItem("llama-palette", JSON.stringify(vars)); } catch (e) {}
     crossfade(imageUrl || "");
     const tint = $("tint");
     // 有自定义背景图时不再压暗：用户要的是图片本来的色彩

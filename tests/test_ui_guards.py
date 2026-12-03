@@ -102,5 +102,30 @@ class ShellLangTest(unittest.TestCase):
         self.assertIn("ReadLangEn()", PROGRAM)
 
 
+class ThemeBootTest(unittest.TestCase):
+    """刷新 / 重启不该先闪一下黑色：首屏配色必须同步来自缓存。"""
+
+    def test_boot_script_runs_in_head(self):
+        head = CHAT_HTML.split("</head>")[0]
+        self.assertIn('<script src="/assets/chat/theme-boot.js"></script>', head)
+
+    def test_boot_reads_cached_palette(self):
+        boot = (ROOT / "web/assets/chat/theme-boot.js").read_text(encoding="utf-8")
+        self.assertIn('localStorage.getItem("llama-palette")', boot)
+
+    def test_skins_saves_palette_cache(self):
+        self.assertIn('localStorage.setItem("llama-palette"', SKINS)
+
+    def test_root_defaults_are_light(self):
+        # 兜底色必须是白/蓝默认值，不能再退回旧的深色主题（否则首屏就是黑的）
+        self.assertIn("--bg:#ffffff", CHAT_CSS)
+        self.assertNotIn("--bg:#0b0e14", CHAT_CSS)
+
+    def test_shell_remembers_theme(self):
+        self.assertIn("ReadTheme()", PROGRAM)
+        self.assertIn("RememberTheme(", PROGRAM)
+        self.assertIn("theme.txt", PROGRAM)
+
+
 if __name__ == "__main__":
     unittest.main()

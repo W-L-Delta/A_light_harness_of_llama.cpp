@@ -72,8 +72,9 @@ _EXPORT_MARK = "// ---- 显式导出"
 EXPORT_ASSIGN = re.compile(r'^  window\.([A-Za-z_$][\w$]*)\s*=\s*\1;')
 EXPORT_DEFINE = re.compile(r'^  Object\.defineProperty\(window,\s*"([A-Za-z_$][\w$]*)"')
 
-# 这些文件本身就是一个完整闭包（主题引擎 / 词条表 / 启动脚本），不需要再包
-SELF_ISOLATED = {"skins.js", "i18n.js", "init.js"}
+# 这些文件本身就是一个完整闭包（主题引擎 / 词条表 / 启动脚本 / 首屏配色），不需要再包
+# theme-boot.js 还要在 <head> 里同步跑完，也不能等别的模块，所以不套统一的 IIFE + 导出清单
+SELF_ISOLATED = {"skins.js", "i18n.js", "init.js", "theme-boot.js"}
 
 
 def is_wrapped(path: Path) -> bool:

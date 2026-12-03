@@ -99,6 +99,17 @@ extra_args = --cpu-moe
 - 索引损坏或丢失时，从会话文件重建一份（消息不会丢）
 - 会话 id 必须匹配 `^[A-Za-z0-9_-]{1,64}$`（防止借会话 id 写到数据目录外）
 
+### 首屏配色（不闪黑）
+
+聊天的配色是异步算出来的（先拿 `/api/skins` 和会话设置，再推导整套变量），如果只靠这一点，
+刷新时会先用 `:root` 的兜底色画一帧再渐变过去。为了不闪：
+
+- `web/assets/chat/theme-boot.js` 在 `<head>` 里**同步**执行，把 `localStorage["llama-palette"]`
+  里上次的整套调色板直接贴到 `<html>`；`skins.js` 每次应用主题后写回这份缓存
+- `chat.css` 的 `:root` 兜底色改成「新用户默认」白/蓝（不是旧的深色主题），缓存不可用时也不黑
+- 外壳把上次主题存 `%LOCALAPPDATA%\llama-chat\theme.txt`（bg,fg,accent），
+  启动时用它铺窗口 / WebView2 的默认底色，重启时不会先闪一下默认深色
+
 ### 浏览器安全头
 
 所有响应统一带（[httpbase.py](../panel/httpbase.py) 的 `_send()`）：
