@@ -30,7 +30,7 @@
               esc(shortJson(args, 1200)) + "</pre>" +
               (pol.ask === "always"
                 ? '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--dim);cursor:pointer">' +
-                  '<input type="checkbox" id="apRemember" style="width:auto;margin:0"> ' +
+                  '<input type="checkbox" id="apRemember"> ' +
                   I18N.t("本会话内「{kind}」不再询问", { kind: kindText }) + '</label>'
                 : '<div class="hintx" style="margin-top:10px">' +
                   I18N.t("本等级固定：本会话内「{kind}」只问一次，之后同类自动放行（🔒 菜单可清除已记住的批准）", { kind: kindText }) + '</div>') +

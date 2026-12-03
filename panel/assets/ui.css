@@ -64,7 +64,7 @@
   .logo {
     width: 42px; height: 42px; border-radius: 12px;
     display: grid; place-items: center;
-    background: linear-gradient(150deg, var(--accent-soft), var(--accent-faint));
+    background: linear-gradient(90deg, var(--accent-soft), var(--accent-faint));
     border: 1px solid var(--accent-border);
     color: var(--accent); font-size: 19px;
     box-shadow: 0 0 24px var(--accent-soft) inset;
@@ -94,7 +94,7 @@
   button:hover { border-color: var(--line-strong); background: var(--hover); }
   button:disabled { opacity: .45; cursor: not-allowed; }
   button.primary {
-    background: linear-gradient(180deg, var(--accent), var(--accent-strong)); color: var(--on-accent);
+    background: linear-gradient(90deg, var(--accent), var(--accent-strong)); color: var(--on-accent);
     border-color: transparent; font-weight: 700;
   }
   button.primary:hover { filter: brightness(1.07); }
@@ -145,7 +145,7 @@
     transition: .15s;
   }
   .model:hover { transform: translateY(-1px); border-color: var(--line-strong); }
-  .model.selected { border-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), var(--accent-faint)); box-shadow: 0 0 0 1px var(--accent-border); }
+  .model.selected { border-color: var(--accent); background: linear-gradient(90deg, var(--accent-soft), var(--accent-faint)); box-shadow: 0 0 0 1px var(--accent-border); }
   .model.missing { opacity: .5; }
   .model.empty-slot{border-style:dashed;opacity:.9;background:transparent}
   .model.empty-slot .m-name{color:var(--dim);font-weight:500}
