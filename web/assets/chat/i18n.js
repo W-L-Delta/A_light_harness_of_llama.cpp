@@ -270,7 +270,7 @@ I18N.register({
   "复制失败": "Copy failed",
   "发出时间": "Sent at",
   "复制这条提问的原文": "Copy this prompt",
-  "删除这条提问和未完成的回答": "Delete this prompt and its unfinished answer",
+  "删除这条提问和未完成的回答，避免污染上下文": "Delete this prompt and its unfinished answer to keep the context clean",
   "删除这条提问": "Delete this prompt",
   "删掉这条提问、未完成的回答和思考？此操作不可撤销。": "Delete this prompt, the unfinished answer and its reasoning? This cannot be undone.",
   "已删除这条提问": "Prompt deleted",

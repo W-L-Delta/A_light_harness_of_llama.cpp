@@ -117,7 +117,7 @@
       (at ? '<span class="atime" title="' + esc(I18N.t("发出时间")) + '">' + fmtClock(at) + "</span>" : "")
       + '<button class="copy" type="button" title="' + esc(I18N.t("复制这条提问的原文")) + '">⧉ ' + esc(I18N.t("复制")) + "</button>"
       + (msg.interrupted
-        ? '<button class="act delq" type="button" title="' + esc(I18N.t("删除这条提问和未完成的回答")) + '">✕ '
+        ? '<button class="act delq" type="button" title="' + esc(I18N.t("删除这条提问和未完成的回答，避免污染上下文")) + '">✕ '
           + esc(I18N.t("删除这条提问")) + "</button>"
         : "");
     const copy = box.querySelector(".copy");
