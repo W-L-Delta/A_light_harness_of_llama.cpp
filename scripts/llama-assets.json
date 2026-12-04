@@ -5,26 +5,26 @@
   "backends": {
     "win": {
       "cuda": {
-        "pattern": "-bin-win-cuda-\\d+\\.\\d+-x64\\.zip$",
+        "pattern": "^llama-.*-bin-win-cuda-\\d+\\.\\d+-x64\\.zip$",
         "aux": "cudart"
       },
       "vulkan": {
-        "pattern": "-bin-win-vulkan-x64\\.zip$"
+        "pattern": "^llama-.*-bin-win-vulkan-x64\\.zip$"
       }
     },
     "linux": {
       "cuda": {
-        "pattern": "-bin-ubuntu-cuda-[0-9.]+-x64\\.tar\\.gz$",
+        "pattern": "^llama-.*-bin-ubuntu-cuda-[0-9.]+-x64\\.tar\\.gz$",
         "aux": "cudart_linux"
       },
       "vulkan": {
-        "pattern": "-bin-ubuntu-vulkan-x64\\.tar\\.gz$"
+        "pattern": "^llama-.*-bin-ubuntu-vulkan-x64\\.tar\\.gz$"
       },
       "rocm": {
-        "pattern": "-bin-ubuntu-rocm-[0-9.]+-x64\\.tar\\.gz$"
+        "pattern": "^llama-.*-bin-ubuntu-rocm-[0-9.]+-x64\\.tar\\.gz$"
       },
       "cpu": {
-        "pattern": "-bin-ubuntu-x64\\.tar\\.gz$"
+        "pattern": "^llama-.*-bin-ubuntu-x64\\.tar\\.gz$"
       }
     }
   },
