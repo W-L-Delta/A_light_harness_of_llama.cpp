@@ -248,6 +248,26 @@ build_args() {
       fi
     fi ;; esac
 
+  # MTP 投机解码：草稿文件可选（Qwen4 用 mtp-*.gguf），文件不存在就跳过
+  local mtp_on mtp_model mtp_path
+  mtp_on="$(gvr "$section" gpu mtp '')"
+  case "$mtp_on" in true|1|yes|on)
+    mtp_model="$(gvr "$section" gpu mtp_model '')"
+    mtp_path=""
+    if [ -n "$mtp_model" ]; then
+      if mtp_path="$(resolve_model "$mtp_model")"; then
+        :
+      else
+        mtp_path=""
+        warn "MTP 草稿文件不存在，已跳过 MTP：$mtp_model（已尝试多种路径）"
+      fi
+    fi
+    if [ -z "$mtp_model" ] || [ -n "$mtp_path" ]; then
+      ARGS+=(--spec-type draft-mtp)
+      [ -n "$mtp_path" ] && ARGS+=(--spec-draft-model "$mtp_path")
+      ARGS+=(--spec-draft-n-max 2)
+    fi ;; esac
+
   # 采样参数（角色段优先，其次 [sampling]）
   local k flag v
   while read -r k flag; do

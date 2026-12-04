@@ -199,6 +199,7 @@ def scan_models(values: dict) -> dict:
                 rel = str(item)
             low = item.name.lower()
             is_mm = ("mmproj" in low) or ("projector" in low) or (".mmproj." in low)
+            is_mtp = (not is_mm) and ("mtp" in low)
             configured_as = configured.get(str(item.resolve()).lower(), "")
             sp = split_of(item.name)
             size = image_size(item)
@@ -209,6 +210,7 @@ def scan_models(values: dict) -> dict:
                 "rel": rel,
                 "size": size,
                 "mmproj": is_mm,
+                "mtp": is_mtp,
                 # 分片：llama.cpp 只认第一片（其余按命名自动加载），前端据此只展示第一片
                 "split_no": sp[0] if sp else 0,
                 "split_total": sp[1] if sp else 0,
@@ -266,6 +268,13 @@ def build_models(values: dict) -> dict:
         else:
             vision_ok = True
             vision_reason = "视觉可用（" + os.path.basename(mmproj_rel) + "）"
+        # MTP 投机解码（Qwen4 等）：草稿文件可选；配了但不存在就当作关闭
+        mtp_rel = str(cfg_get(values, section, "mtp_model", "") or "").strip()
+        mtp_path = resolve_path(mtp_rel) if mtp_rel else None
+        mtp_ok = bool(mtp_path and mtp_path.exists())
+        mtp_on = cfg_get(values, section, "mtp", "").strip().lower() in ("true", "1", "yes", "on")
+        if mtp_rel and not mtp_ok:
+            mtp_on = False
         # ---- 按卡策略（卡段没写就回落全局，老配置行为不变）----
         vflag = cfg_get(values, section, "vision", "").strip().lower()
         vision_on = (vflag in ("true", "1", "yes", "on") if vflag
@@ -317,6 +326,13 @@ def build_models(values: dict) -> dict:
             "vision_ok": vision_ok,
             "vision_reason": vision_reason,
             "mmproj": mmproj_rel,
+            # MTP：开关 + 草稿文件；mtp_size 给前端算显存提示（一键推荐未计入）
+            "mtp": bool(mtp_on),
+            "mtp_wanted": bool(cfg_get(values, section, "mtp", "").strip().lower()
+                               in ("true", "1", "yes", "on")),
+            "mtp_model": mtp_rel,
+            "mtp_ok": mtp_ok,
+            "mtp_size": image_size(mtp_path) if mtp_ok else 0,
             # 按卡策略：视觉/联网/工具上限/并发/FA（回落全局）
             "vision": bool(vision_on and vision_ok),
             "web": bool(web_on),

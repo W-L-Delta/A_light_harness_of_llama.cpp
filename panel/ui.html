@@ -129,6 +129,30 @@
       </div>
 
       <div class="field">
+        <label><b data-i18n="MTP 投机解码">MTP 投机解码</b><span class="k">--spec-type draft-mtp</span></label>
+        <div class="ctl">
+          <label class="switch"><input type="checkbox" id="mtp"><span class="track"></span><span class="lbl" id="mtpLbl" data-i18n="关闭">关闭</span></label>
+          <span class="hint" id="mtpHint">—</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label><b data-i18n="MTP 草稿文件">MTP 草稿文件</b><span class="k">--spec-draft-model</span></label>
+        <div class="ctl">
+          <input id="mtpModel" placeholder="C:\Temp\Qwen4-35B-A3B\mtp-xxx.gguf（留空=用模型内置 MTP 头）" style="flex:1">
+        </div>
+        <div class="hint" id="mtpVramHint">—</div>
+      </div>
+
+      <div class="field">
+        <label><b data-i18n="额外启动参数">额外启动参数</b><span class="k">extra_args</span></label>
+        <div class="ctl">
+          <input id="extraArgs" placeholder="--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU" style="flex:1">
+        </div>
+        <div class="hint" data-i18n="只影响这一张模型卡；原样拼到 llama-server 命令行末尾">只影响这一张模型卡；原样拼到 llama-server 命令行末尾</div>
+      </div>
+
+      <div class="field">
         <label><b data-i18n="联网">联网</b><span class="k">web_search / web_fetch</span></label>
         <div class="ctl">
           <label class="switch"><input type="checkbox" id="webEnabled"><span class="track"></span><span class="lbl" id="webLbl" data-i18n="关闭">关闭</span></label>

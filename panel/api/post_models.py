@@ -71,6 +71,9 @@ def post_7_models_new(h, path, payload, A):
     low = target.name.lower()
     if "mmproj" in low or "projector" in low:
         return h._error("这是视觉投影文件，不能当主模型", 400)
+    if "mtp" in low and ("mtp-" in low or low.startswith("mtp")):
+        return h._error("这是 MTP 草稿文件，不能当主模型", 400)
+
     sp = A.split_of(target.name)
     if sp and sp[0] != 1:
         return h._error(
@@ -136,6 +139,10 @@ def post_8_models_assign(h, path, payload, A):
             return h._error("文件不存在或不是 .gguf：" + rel, 400)
         if "mmproj" in target.name.lower() or "projector" in target.name.lower():
             return h._error("这是视觉投影文件，不能当主模型", 400)
+        if "mtp" in target.name.lower() and ("mtp-" in target.name.lower()
+                                              or target.name.lower().startswith("mtp")):
+            return h._error("这是 MTP 草稿文件，不能当主模型", 400)
+
         sp = A.split_of(target.name)
         if sp and sp[0] != 1:
             return h._error(

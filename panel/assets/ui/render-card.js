@@ -25,7 +25,7 @@
     const box = $("#scanBox");
     const slots = (j.slots || []).map((s) => `<option value="${esc(s.role)}">${esc(s.label)}</option>`).join("");
     // 只列主模型；投影文件由「新建模型卡」自动配对，不在这里出现
-    const files = (j.files || []).filter((f) => !f.mmproj && f.split_primary !== false)
+    const files = (j.files || []).filter((f) => !f.mmproj && !f.mtp && f.split_primary !== false)
       .slice().sort((a, b) => (a.configured_as ? 1 : 0) - (b.configured_as ? 1 : 0) || b.size - a.size);
     if (!files.length) {
       box.innerHTML = '<div class="hint">' + esc(T("目录里没有 gguf 文件")) + "</div>";
@@ -92,7 +92,7 @@
       const j = await r.json();
       if (r.ok) files = j.files || [];
     } catch (e) {}
-    const models = files.filter((f) => !f.mmproj && f.split_primary !== false);
+    const models = files.filter((f) => !f.mmproj && !f.mtp && f.split_primary !== false);
     const mmprojs = files.filter((f) => f.mmproj);
 
     // 与后端一致的「名字+版本」规范化，用于自动配对投影

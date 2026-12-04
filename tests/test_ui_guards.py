@@ -332,5 +332,29 @@ class NewCardManualPathTest(unittest.TestCase):
         self.assertIn("复制为路径", js)
 
 
+class MtpUiTest(unittest.TestCase):
+    """模型卡 UI：MTP 开关/草稿文件/extra_args 必须真的接到 apply 上。"""
+
+    def test_ui_has_controls(self):
+        ui = (ROOT / "panel/ui.html").read_text(encoding="utf-8")
+        for needle in ('id="mtp"', 'id="mtpModel"', 'id="extraArgs"', 'id="mtpVramHint"'):
+            self.assertIn(needle, ui)
+
+    def test_apply_sends_fields(self):
+        js = (ROOT / "panel/assets/ui/actions.js").read_text(encoding="utf-8")
+        self.assertIn('extra_args: $("#extraArgs").value.trim()', js)
+        self.assertIn('mtp: $("#mtp").checked', js)
+        self.assertIn('mtp_model: $("#mtpModel").value.trim()', js)
+
+    def test_form_fills_fields(self):
+        js = (ROOT / "panel/assets/ui/render-form.js").read_text(encoding="utf-8")
+        self.assertIn("mtpEl.checked = !!m.mtp", js)
+        self.assertIn('$("#mtpVramHint").textContent', js)
+
+    def test_scan_hides_mtp_files(self):
+        js = (ROOT / "panel/assets/ui/render-card.js").read_text(encoding="utf-8")
+        self.assertIn("!f.mmproj && !f.mtp", js)
+
+
 if __name__ == "__main__":
     unittest.main()
