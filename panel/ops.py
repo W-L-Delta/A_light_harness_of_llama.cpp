@@ -5,9 +5,10 @@
 """
 from __future__ import annotations
 
+import os
 import time
 
-from config import backup_conf, cfg_get, parse_conf, update_conf
+from config import backup_conf, cfg_get, parse_conf, resolve_path, update_conf
 from core.helpers import as_bool
 from core.jobrunner import JOB
 from core.panelpaths import log
@@ -97,6 +98,18 @@ class OpsMixin:
         if sampling:
             # 写进该模型自己的段，互不影响
             updates.setdefault(section, {}).update(sampling)
+
+        # ---- 模型卡高级项：extra_args / MTP ----
+        extra_args = " ".join(str(payload.get("extra_args") or "").split())[:600]
+        mtp_on = as_bool(payload.get("mtp"))
+        mtp_rel = str(payload.get("mtp_model") or "").strip()
+        if mtp_on and mtp_rel:
+            mtp_path = resolve_path(mtp_rel)
+            if not mtp_path.is_file() or mtp_path.suffix.lower() != ".gguf":
+                return self._error("MTP 草稿文件不存在或不是 .gguf：" + mtp_rel)
+        updates.setdefault(section, {})["extra_args"] = extra_args
+        updates[section]["mtp"] = "true" if mtp_on else "false"
+        updates[section]["mtp_model"] = mtp_rel.replace("/", os.sep).replace("\\", os.sep)
 
         max_tokens = as_int(payload.get("max_tokens"), -1)
         if max_tokens >= 0:

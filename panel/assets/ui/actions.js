@@ -47,6 +47,9 @@
       repeat_last_n: $("#sRepN").value,
       dry_multiplier: $("#sDry").value,
       max_tokens: $("#sMaxTok").value,
+      extra_args: $("#extraArgs").value.trim(),
+      mtp: $("#mtp").checked,
+      mtp_model: $("#mtpModel").value.trim(),
     };
     const d = state.data || {};
     const pool = d.pool || {};
@@ -317,6 +320,7 @@
   }));
   $("#fa").addEventListener("change", () => { $("#faLbl").textContent = $("#fa").checked ? T("开启") : T("关闭"); });
   $("#vision").addEventListener("change", () => { $("#visionLbl").textContent = $("#vision").checked ? T("开启") : T("关闭"); });
+  $("#mtp").addEventListener("change", () => { $("#mtpLbl").textContent = $("#mtp").checked ? T("开启") : T("关闭"); });
 
   $("#btnApply").addEventListener("click", doApply);
   // 「对话」：外壳里切回聊天面板；普通浏览器里开新标签（不动当前页）

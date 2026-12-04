@@ -136,6 +136,57 @@ class SplitRouteGuardTest(unittest.TestCase):
         self.assertIn("第 2/2 片", body)
 
 
+class MtpCardTest(unittest.TestCase):
+    """模型卡的 MTP 开关：build_models 要读出开关/草稿文件/大小，扫描页要标记 mtp 文件。"""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="panel-mtp-"))
+        self.addCleanup(lambda: shutil.rmtree(self.dir, ignore_errors=True))
+        self.models_dir = self.dir / "models"
+        self.models_dir.mkdir()
+        self.model = self.models_dir / "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+        self.mtp = self.models_dir / "mtp-Qwen4-35B-A3B-Q4_K_M.gguf"
+        self.model.write_bytes(b"x" * 100)
+        self.mtp.write_bytes(b"y" * 40)
+        self._saved = {name: getattr(modelsidecar, name) for name in
+                       ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE")}
+        self._saved_root = modelcards.ROOT
+        modelcards.ROOT = self.dir
+        for name in ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE"):
+            setattr(modelsidecar, name, self.dir / f"{name.lower()}.json")
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        modelcards.ROOT = self._saved_root
+        for name, value in self._saved.items():
+            setattr(modelsidecar, name, value)
+
+    def test_build_models_reads_mtp(self):
+        values = {"model": {"model": str(self.model)},
+                  "gpu": {"mtp": "true", "mtp_model": str(self.mtp),
+                          "extra_args": "--load-mode mmap --lazy-mode on"}}
+        info = models.build_models(values)["base"]
+        self.assertTrue(info["mtp"])
+        self.assertTrue(info["mtp_ok"])
+        self.assertEqual(info["mtp_size"], 40)
+        self.assertEqual(info["extra_args"], "--load-mode mmap --lazy-mode on")
+
+    def test_missing_mtp_file_turns_it_off(self):
+        values = {"model": {"model": str(self.model)},
+                  "gpu": {"mtp": "true", "mtp_model": str(self.dir / "nope.gguf")}}
+        info = models.build_models(values)["base"]
+        self.assertFalse(info["mtp"])
+        self.assertFalse(info["mtp_ok"])
+
+    def test_scan_marks_mtp_file(self):
+        values = {"model": {"model": str(self.model)},
+                  "gpu": {"mtp_model": str(self.mtp)}}
+        scan = modelcards.scan_models(values)
+        by_name = {f["name"]: f for f in scan["files"]}
+        self.assertTrue(by_name[self.mtp.name]["mtp"])
+        self.assertFalse(by_name[self.model.name]["mtp"])
+
+
 class RolesTest(unittest.TestCase):
     def test_builtin_and_custom(self):
         values = {

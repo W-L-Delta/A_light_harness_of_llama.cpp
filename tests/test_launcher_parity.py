@@ -118,6 +118,41 @@ class LauncherParityTest(unittest.TestCase):
                         "-PrintArgs", "-ConfOverride", str(self.conf)])
         self.assertEqual(sh, ps, "两端 argv 不一致 —— 同一份 conf 必须产出同一串参数")
 
+    def _mtp_conf(self, with_file=True):
+        model = self.tmp / "m.gguf"
+        mtp = self.tmp / "mtp.gguf"
+        if with_file:
+            mtp.write_text("draft", encoding="ascii")
+        conf = self.tmp / ("mtp-" + ("on" if with_file else "missing") + ".ini")
+        text = CONF.format(model=str(model).replace("\\", "/"))
+        text = text.replace("[gpu]", "[gpu]\nmtp = true\nmtp_model = "
+                            + str(mtp).replace("\\", "/"))
+        conf.write_text(text, encoding="utf-8")
+        return conf
+
+    def test_mtp_args_match_and_present(self):
+        conf = self._mtp_conf()
+        sh = self._run([self.bash, "scripts/start-llama.sh",
+                        "--conf", str(conf), "--print-args"])
+        ps = self._run([self.pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", "scripts/start-llama.ps1",
+                        "-PrintArgs", "-ConfOverride", str(conf)])
+        self.assertEqual(sh, ps, "MTP 参数两端必须一致")
+        for tokens in (sh, ps):
+            self.assertIn("draft-mtp", tokens)
+            self.assertIn("--spec-draft-model", tokens)
+            self.assertIn("2", tokens)
+
+    def test_missing_mtp_file_is_skipped_on_both_sides(self):
+        conf = self._mtp_conf(with_file=False)
+        sh = self._run([self.bash, "scripts/start-llama.sh",
+                        "--conf", str(conf), "--print-args"])
+        ps = self._run([self.pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", "scripts/start-llama.ps1",
+                        "-PrintArgs", "-ConfOverride", str(conf)])
+        self.assertEqual(sh, ps)
+        self.assertNotIn("draft-mtp", sh, "草稿文件不存在时应跳过 MTP")
+
     def test_shared_expectations(self):
         """把两年踩过的坑固化成断言：KV+fa 联动、q4_0 小写、extra 在后。"""
         for tokens in (

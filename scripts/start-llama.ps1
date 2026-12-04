@@ -363,6 +363,15 @@ try {
     $mmproj = if ($mmprojRel) { Resolve-Rel $mmprojRel } else { '' }
     $extra   = Get-Val $conf 'extra' 'args' ''
     $extraRole = Get-Val $conf $section 'extra_args' ''
+    # MTP 投机解码：草稿文件可选（Qwen4 用 mtp-*.gguf），文件不存在就跳过
+    $mtpFlag = (Get-Val $conf $section 'mtp' 'false').ToLowerInvariant()
+    $mtpRel  = Get-Val $conf $section 'mtp_model' ''
+    $mtpPath = if ($mtpRel) { Resolve-Rel $mtpRel } else { '' }
+    $mtpOn   = $mtpFlag -in @('true', '1', 'yes', 'on')
+    if ($mtpOn -and $mtpPath -and -not (Test-Path -LiteralPath $mtpPath -PathType Leaf)) {
+        Say ("提示: MTP 草稿文件不存在，已跳过 MTP: " + $mtpPath)
+        $mtpOn = $false
+    }
 
     if (-not (Test-Path $modelPath)) {
         throw ("模型文件不存在: $modelPath" + [Environment]::NewLine + "请先把 gguf 放进 models\ 目录。")
@@ -405,6 +414,11 @@ try {
     $jinja = (Get-Val $conf 'server' 'jinja' 'true').ToLowerInvariant()
     if ($jinja -in @('true', '1', 'yes', 'on')) { $argList.Add('--jinja') }
     if ($vision) { $argList.Add('--mmproj'); $argList.Add($mmproj) }
+    if ($mtpOn) {
+        $argList.Add('--spec-type');        $argList.Add('draft-mtp')
+        if ($mtpPath) { $argList.Add('--spec-draft-model'); $argList.Add($mtpPath) }
+        $argList.Add('--spec-draft-n-max'); $argList.Add('2')
+    }
     # ---- 采样参数：[sampling] 段，值为空则跳过（保持 llama.cpp 默认）----
     $samplingFlags = @(
         @{ key = 'temp';              flag = '--temp' },

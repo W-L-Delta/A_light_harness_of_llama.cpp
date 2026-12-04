@@ -78,6 +78,26 @@ llama.cpp 支持把一个大模型拆成 *-00001-of-00002.gguf / *-00002-of-0000
 - 注意：分片/投影的加载能力取决于 llama.cpp 版本（例如 Qwen4 需要含
   qwen4exp tokenizer 的构建），本项目只负责把路径和参数传对
 
+### MTP 与 extra_args（按卡）
+
+两样都是「这一个模型卡自己的启动参数」，写在卡段里（base 是 `[gpu]`）：
+
+```ini
+[qwen4]
+mtp = true
+mtp_model = C:\Temp\Qwen4-35B-A3B\mtp-Qwen4-35B-A3B-Q4_K_M.gguf
+extra_args = --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU
+```
+
+- `mtp = true` 时启动器追加 `--spec-type draft-mtp --spec-draft-n-max 2`；配了
+  `mtp_model` 再加 `--spec-draft-model <path>`（Qwen4 的独立 MTP 文件）。草稿文件
+  不存在就跳过 MTP 并在日志里提示，不让服务直接起不来
+- `extra_args` 原样拼在命令行末尾（在 `[extra] args` 之后），最后出现的参数生效
+- 控制台「模型参数」卡里能直接改这两项，保存走 `/api/apply`，会重启该模型；
+  `build_models` 同时下发 `mtp/mtp_ok/mtp_size`，前端据此显示「草稿文件额外占约 X GB，
+  一键推荐未计入」——推荐算法目前不把 MTP 开销算进去
+- 扫描页把 `mtp-*.gguf` 标记成草稿文件、不进主模型列表；后端也拒绝把它当主模型
+
 ### 工具调用的信任边界
 
 工具执行**不经过模型**，全部在面板进程里：
