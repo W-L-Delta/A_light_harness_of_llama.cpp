@@ -89,7 +89,7 @@
         });
         const rest = Math.max(0, 100 - acc);
         legend.insertAdjacentHTML("beforeend",
-          '<span><b style="background:#2a3644"></b>' + esc(T("其余/空闲 {pct}%", { pct: rest.toFixed(0) })) + "</span>");
+          '<span><b style="background:var(--line-strong)"></b>' + esc(T("其余/空闲 {pct}%", { pct: rest.toFixed(0) })) + "</span>");
       } else {
         if (seg) seg.innerHTML = "";
         if (legend) { legend.innerHTML = ""; legend.style.display = "none"; }
@@ -131,7 +131,7 @@
             (inst.running ? "" : esc(T("（未运行）"))) + "</span>");
         });
         rlegend.insertAdjacentHTML("beforeend",
-          '<span><b style="background:#2a3644"></b>' + esc(T("其余/空闲 {pct}%", { pct: Math.max(0, 100 - racc).toFixed(0) })) + "</span>");
+          '<span><b style="background:var(--line-strong)"></b>' + esc(T("其余/空闲 {pct}%", { pct: Math.max(0, 100 - racc).toFixed(0) })) + "</span>");
         if (rb) rb.style.width = "0%";
       } else {
         if (rseg) rseg.innerHTML = "";

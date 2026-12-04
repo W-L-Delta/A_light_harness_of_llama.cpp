@@ -356,5 +356,25 @@ class MtpUiTest(unittest.TestCase):
         self.assertIn("!f.mmproj && !f.mtp", js)
 
 
+class CardModalThemeTest(unittest.TestCase):
+    """新建模型卡弹窗必须跟主题走：不能用写死的深色，也不能在浅色主题下变黑块。"""
+
+    def test_modal_has_no_hardcoded_dark_colors(self):
+        js = (ROOT / "panel/assets/ui/render-card.js").read_text(encoding="utf-8")
+        for bad in ("#161d27", "#2a3644", "#dbe4ef", "background:rgba(0,0,0,.6)"):
+            self.assertNotIn(bad, js, f"弹窗还在用写死的深色：{bad}")
+
+    def test_modal_uses_theme_vars(self):
+        css = (ROOT / "panel/assets/ui.css").read_text(encoding="utf-8")
+        self.assertIn(".mcard-dlg{", css)
+        self.assertIn("background:var(--panel)", css)
+        self.assertIn(".mcard-mask{", css)
+
+    def test_modal_uses_class_not_inline_colors(self):
+        js = (ROOT / "panel/assets/ui/render-card.js").read_text(encoding="utf-8")
+        self.assertIn('mask.className = "mcard-mask"', js)
+        self.assertIn('<div class="mcard-dlg">', js)
+
+
 if __name__ == "__main__":
     unittest.main()

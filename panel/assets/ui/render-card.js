@@ -115,44 +115,44 @@
     };
 
     const mask = document.createElement("div");
-    mask.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;display:flex;align-items:center;justify-content:center";
+    mask.className = "mcard-mask";
     const modelOpts = models.map((f) => `<option value="${esc(f.rel)}">${esc(f.name)} · ${(f.size / 1024 ** 3).toFixed(2)} GB</option>`).join("");
     const mmOpts = ['<option value="">' + esc(T("不使用视觉投影")) + "</option>"]
       .concat(mmprojs.map((f) => `<option value="${esc(f.rel)}">${esc(f.name)}</option>`)).join("");
     mask.innerHTML = `
-      <div style="background:#161d27;border:1px solid #2a3644;border-radius:12px;padding:18px;width:560px;max-width:94vw;color:#dbe4ef">
-        <div style="font-size:14px;font-weight:600;margin-bottom:12px">${esc(T("新建模型卡"))}</div>
-        <div style="display:grid;gap:9px;font-size:12px">
+      <div class="mcard-dlg">
+        <div class="mcard-title">${esc(T("新建模型卡"))}</div>
+        <div class="mcard-grid">
           <label>${esc(T("槽位名（自动小写，空格/点/横线/中文会变成下划线）"))}
-            <input id="nmKey" placeholder="${esc(T("例如 qwen3_8b"))}" style="width:100%;margin-top:3px">
+            <input id="nmKey" placeholder="${esc(T("例如 qwen3_8b"))}">
           </label>
           <div class="hint" id="nmKeyHint" style="margin:-4px 0 2px"></div>
           <label>${esc(T("显示名（可留空，默认同槽位名）"))}
-            <input id="nmLabel" placeholder="${esc(T("例如 千问3.8"))}" style="width:100%;margin-top:3px">
+            <input id="nmLabel" placeholder="${esc(T("例如 千问3.8"))}">
           </label>
           <label>${esc(T("模型文件"))}
-            <select id="nmFile" style="width:100%;margin-top:3px">
+            <select id="nmFile">
               ${modelOpts || '<option value="">' + esc(T("（没扫描到 gguf，请先点「扫描」或手填路径）")) + "</option>"}
             </select>
           </label>
           <label>${esc(T("或手动填路径（相对仓库根，或绝对路径）"))}
-            <input id="nmPath" placeholder="C:\\Temp\\Qwen4-35B-A3B\\xxx-00001-of-00002.gguf" style="width:100%;margin-top:3px">
+            <input id="nmPath" placeholder="C:\\Temp\\Qwen4-35B-A3B\\xxx-00001-of-00002.gguf">
           </label>
           <div class="hint" style="margin:-4px 0 2px">${esc(T("支持绝对路径；文件放在 models 目录之外也可以"))}</div>
           <label>${esc(T("视觉投影（自动匹配；可手动改，不匹配会警告）"))}
-            <select id="nmMmproj" style="width:100%;margin-top:3px">${mmOpts}</select>
+            <select id="nmMmproj">${mmOpts}</select>
           </label>
           <div class="hint" id="nmMmHint" style="margin:-4px 0 2px"></div>
           <div style="display:flex;gap:10px">
             <label style="flex:1">${esc(T("上下文"))}
-              <input id="nmCtx" type="number" value="32768" min="1024" step="1024" style="width:100%;margin-top:3px">
+              <input id="nmCtx" type="number" value="32768" min="1024" step="1024">
             </label>
             <label style="flex:1">${esc(T("GPU 层数"))}
-              <input id="nmNgl" type="number" value="99" min="0" max="256" style="width:100%;margin-top:3px">
+              <input id="nmNgl" type="number" value="99" min="0" max="256">
             </label>
           </div>
           <label>${esc(T("模型信任等级"))}
-            <select id="nmTrust" style="width:100%;margin-top:3px">
+            <select id="nmTrust">
               <option value="conservative">${esc(T("保守 · 每次必问，最多 3 步"))}</option>
               <option value="standard">${esc(T("标准 · 同类问一次，最多 8 步"))}</option>
               <option value="lenient">${esc(T("宽松 · 只问高危，最多 15 步"))}</option>
@@ -171,7 +171,7 @@
           </div>
           <div class="hint" id="nmTrustHint" style="margin:-4px 0 2px"></div>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
+        <div class="mcard-row">
           <button class="btn ghost" id="nmCancel" type="button">${esc(T("取消"))}</button>
           <button class="btn" id="nmOk" type="button">${esc(T("创建"))}</button>
         </div>
