@@ -33,7 +33,7 @@
       const mtpFile = m.mtp_model || "";
       $("#mtpHint").textContent = mtpFile
         ? (m.mtp_ok ? T("草稿文件：{file}", { file: mtpFile.split(/[\\/]/).pop() }) : T("草稿文件不存在"))
-        : (mtpEl.checked ? T("使用模型内置 MTP 头") : T("关闭"));
+        : (mtpEl.checked ? T("使用模型内置 MTP 头") : "");
       $("#mtpHint").title = mtpFile || "";
       if (document.activeElement !== $("#mtpModel")) $("#mtpModel").value = mtpFile;
       if (document.activeElement !== $("#extraArgs")) $("#extraArgs").value = m.extra_args || "";
