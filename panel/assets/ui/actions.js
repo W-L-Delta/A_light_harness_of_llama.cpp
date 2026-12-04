@@ -319,6 +319,30 @@
     $("#ctx").value = b.dataset.ctx;
   }));
   $("#fa").addEventListener("change", () => { $("#faLbl").textContent = $("#fa").checked ? T("开启") : T("关闭"); });
+  // 视觉投影自动配对：模型卡可能是手填绝对路径建的，扫描页当时没扫到同目录的 mmproj。
+  // 交给后端按「同名优先、唯一通用投影次之」选一个并写进卡里。
+  const autoMmBtn = $("#btnAutoMmproj");
+  if (autoMmBtn) {
+    autoMmBtn.addEventListener("click", async () => {
+      if (!promptModel) return;
+      autoMmBtn.disabled = true;
+      try {
+        const r = await fetch("/api/model-auto-mmproj", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: promptModel.role }),
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        toast(T("已配对视觉投影：{file}", { file: j.mmproj }));
+        if (typeof refresh === "function") await refresh();
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        autoMmBtn.disabled = false;
+      }
+    });
+  }
+
   $("#vision").addEventListener("change", () => { $("#visionLbl").textContent = $("#vision").checked ? T("开启") : T("关闭"); });
   $("#mtp").addEventListener("change", () => { $("#mtpLbl").textContent = $("#mtp").checked ? T("开启") : T("关闭"); });
 

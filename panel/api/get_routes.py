@@ -1,6 +1,8 @@
 """HTTP 路由（由 app.py 的 do_GET/do_POST 自动切分）。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 def get_0_state(h, path, query, A):
     return h._json(A.build_state())
 
@@ -33,7 +35,14 @@ def get_4_sessions(h, path, query, A):
     return h._json({"exists": True, "data": data, "file": str(A.SESS_FILE)})
 
 def get_5_models_scan(h, path, query, A):
-    return h._json(A.scan_models(A.parse_conf()))
+    extra = []
+    raw = str((query.get("dir") or [""])[0]).strip()
+    if raw:
+        p = Path(raw)
+        if not p.is_absolute() or not p.is_dir():
+            return h._error("dir 必须是已存在的绝对目录：" + raw, 400)
+        extra.append(str(p))
+    return h._json(A.scan_models(A.parse_conf(), extra_dirs=extra))
 
 def get_6_trust_suggest(h, path, query, A):
     role = str((query.get("model") or [""])[0]).strip().lower()

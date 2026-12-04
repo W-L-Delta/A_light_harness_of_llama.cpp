@@ -89,6 +89,16 @@ def model_base_name(filename: str) -> str:
     return strip_quant(strip_split(Path(str(filename or "")).stem))
 
 
+def mmproj_identity(mmproj_file: str) -> str:
+    """投影名里的模型身份：去掉 mmproj/projector、量化、分片后缀后的名字。
+
+    空串表示「通用投影」（如 mmproj-F16.gguf，名字里没有模型信息）。
+    """
+    stem = re.sub(r"mmproj|projector", "",
+                  strip_split(Path(str(mmproj_file or "")).stem), flags=re.I)
+    return _norm_name(strip_quant(stem))
+
+
 def mmproj_matches(model_file: str, mmproj_file: str) -> bool:
     """视觉投影是否「就是」这个模型的投影。
 
@@ -99,9 +109,7 @@ def mmproj_matches(model_file: str, mmproj_file: str) -> bool:
     base = _norm_name(model_base_name(model_file))
     if not base:
         return False
-    mm_stem = re.sub(r"mmproj|projector", "",
-                     strip_split(Path(str(mmproj_file or "")).stem), flags=re.I)
-    mm = _norm_name(strip_quant(mm_stem))
+    mm = mmproj_identity(mmproj_file)
     if not mm:
         # 通用投影名（mmproj-F16.gguf / mmproj-BF16.gguf）：Unsloth 的 Qwen4 就是这样，
         # 名字里没有模型信息。用户显式选中就认，靠 llama-server 自己校验维度。

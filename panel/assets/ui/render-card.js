@@ -93,7 +93,7 @@
       if (r.ok) files = j.files || [];
     } catch (e) {}
     const models = files.filter((f) => !f.mmproj && !f.mtp && f.split_primary !== false);
-    const mmprojs = files.filter((f) => f.mmproj);
+    let mmprojs = files.filter((f) => f.mmproj);
 
     // 与后端一致的「名字+版本」规范化，用于自动配对投影
     const nrm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -213,6 +213,29 @@
       syncMmHint();
     };
 
+    // 手填绝对路径时，先扫一下模型所在目录，把同目录的 mmproj 也列出来
+    // （扫描接口默认只扫 models/ 与已配置模型的目录；新卡还没配置，所以扫不到）
+    const rebuildMmOptions = () => {
+      mmSel.innerHTML = ['<option value="">' + esc(T("不使用视觉投影")) + "</option>"]
+        .concat(mmprojs.map((f) => `<option value="${esc(f.rel)}">${esc(f.name)}</option>`)).join("");
+    };
+    const scanNearPath = async () => {
+      const raw = String(pathInput.value || "").trim().replace(/^["']|["']$/g, "");
+      if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw)) return;
+      const dir = raw.replace(/[\\/][^\\/]*$/, "");
+      try {
+        const r = await fetch("/api/models/scan?dir=" + encodeURIComponent(dir), { cache: "no-store" });
+        if (!r.ok) return;
+        const j = await r.json();
+        const local = (j.files || []).filter((f) => f.mmproj);
+        let added = false;
+        local.forEach((f) => {
+          if (!mmprojs.some((x) => x.rel === f.rel)) { mmprojs.push(f); added = true; }
+        });
+        if (added) { rebuildMmOptions(); autoPickMm(); }
+      } catch (e) { /* 目录扫不到就保持原样 */ }
+    };
+
     const syncMmHint = () => {
       const mf = currentModel();
       const mm = mmSel.value;
@@ -249,7 +272,11 @@
       if (!keyInput.value.trim()) { keyInput.value = softSlug(labelInput.value); syncKeyHint(); }
     });
     fileSel.addEventListener("change", () => { pathInput.value = ""; autoPickMm(); syncTrust(); });
-    pathInput.addEventListener("change", () => { autoPickMm(); syncTrust(); });
+    pathInput.addEventListener("change", async () => {
+      await scanNearPath();
+      autoPickMm();
+      syncTrust();
+    });
     mmSel.addEventListener("change", syncMmHint);
 
     // ---- 信任等级：按模型能力自动填充，改了就警告 ----

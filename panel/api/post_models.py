@@ -1,6 +1,8 @@
 """模型卡类接口：扫描、删除、新建、分配、命名/提示词、外观（头像/主题色/背景）。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 def post_3_models_scan(h, path, payload, A):
     return h._json(A.scan_models(A.parse_conf()))
 
@@ -228,11 +230,66 @@ def post_model_background(h, path, payload, A):
     return h._json({"ok": True, "look": A.model_public_entry(role)})
 
 
+def post_9_model_auto_mmproj(h, path, payload, A):
+    """给现有模型卡自动配对视觉投影：先看模型同目录，再看 models/。"""
+    role = str(payload.get("role") or "").strip().lower()
+    values = A.parse_conf()
+    if role not in A.all_roles(values):
+        return h._error("未知模型：" + role, 400)
+    info = A.build_models(values).get(role) or {}
+    model_path = Path(str(info.get("path") or ""))
+    if not model_path.is_file():
+        return h._error("模型文件不存在：" + str(model_path), 400)
+    dirs = [model_path.parent, Path(A.ROOT) / "models"]
+    cands, seen = [], set()
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.gguf")):
+            low = p.name.lower()
+            if not (("mmproj" in low) or ("projector" in low) or (".mmproj." in low)):
+                continue
+            if not A.mmproj_matches(model_path.name, p.name):
+                continue
+            key = str(p.resolve()).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            cands.append(p)
+    if not cands:
+        return h._error("没有找到与模型匹配的视觉投影（同目录或 models/ 下）", 404)
+    named = [p for p in cands if A.mmproj_identity(p.name)]
+    generic = [p for p in cands if not A.mmproj_identity(p.name)]
+    if len(named) == 1:
+        pick = named[0]
+    elif not named and len(generic) == 1:
+        pick = generic[0]
+    elif len(cands) == 1:
+        pick = cands[0]
+    else:
+        return h._error("找到多个候选投影，请手动指定：" + "、".join(p.name for p in cands), 409)
+    rel = str(pick)
+    try:
+        rel = str(pick.relative_to(A.ROOT))
+    except ValueError:
+        pass
+    section = "gpu" if role == "base" else role
+    A.backup_conf()
+    try:
+        A.update_conf({section: {"mmproj": rel.replace("/", A.os.sep).replace("\\", A.os.sep)}})
+    except ValueError as exc:
+        return h._error(str(exc), 400)
+    A.log(f"auto mmproj for {role}: {rel}")
+    return h._json({"ok": True, "mmproj": rel, "vision_ok": True,
+                    "candidates": [p.name for p in cands]})
+
+
 ROUTES = {
     "/api/models/scan": post_3_models_scan,
     "/api/models/remove": post_4_models_remove,
     "/api/models/new": post_7_models_new,
     "/api/models/assign": post_8_models_assign,
+    "/api/model-auto-mmproj": post_9_model_auto_mmproj,
     "/api/model-name": post_12_model_name,
     "/api/model-avatar": post_model_avatar,
     "/api/model-theme": post_model_theme,
