@@ -61,101 +61,6 @@
     return parts.join("\n\n");
   }
 
-  // ---------------- 旧历史自动摘要 ----------------
-  function countTurns(msgs) {
-    return msgs.filter((m) => m.role === "user").length;
-  }
-
-  // 返回要保留的起点下标（从这个下标往后的消息原样发送）
-  function splitIndex(msgs, keepTurns) {
-    let seen = 0;
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      if (msgs[i].role === "user") {
-        seen++;
-        if (seen > keepTurns) return i + 1;
-      }
-    }
-    return 0;
-  }
-
-  async function summarizeHistory(convRef, upto) {
-    const older = convRef.messages.slice(0, upto).filter((m) => m.role === "user" || m.role === "assistant");
-    if (!older.length) return "";
-    const lines = older.map((m) => (m.role === "user" ? "用户：" : "助手：") + (m.content || "").slice(0, 1200));
-    const payload = {
-      model: modelId,
-      messages: [
-        { role: "system", content: "你是一个对话压缩器。把下面的对话压缩成要点，要求：保留事实、数字、结论、用户的偏好和明确要求；保留未完成的任务；删掉寒暄和重复。用中文，条目式，不超过 200 字。" },
-        { role: "user", content: lines.join("\n\n") },
-      ],
-      max_tokens: 900,      // 要留够空间：思考模式会先吃掉几百 token
-      temperature: 0.3,
-      stream: false,
-    };
-    const r = await fetch(currentBase() + "/v1/chat/completions", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const j = await r.json();
-    return ((j.choices || [])[0] || {}).message?.content?.trim() || "";
-  }
-
-  function ctxRatio(convRef) {
-    const used = convRef.ctxUsed || estimateTokens(convRef);
-    if (!ctxLimit) return 0;
-    return used / ctxLimit;
-  }
-
-  async function summarizeNow() {
-    const convRef = conv();
-    if (busy) { toast("等这轮回答结束再摘要"); return; }
-    const keep = Math.max(1, Number(chatCfg.sum_keep) || 4);
-    const cut = splitIndex(convRef.messages, keep);
-    if (!cut) { toast("没有可摘要的旧内容（保留最近 " + keep + " 轮）"); return; }
-    const btn = $("btnSum");
-    btn.classList.add("busy");
-    btn.textContent = "摘要中…";
-    try {
-      const sum = await summarizeHistory(convRef, cut);
-      if (!sum) { toast("摘要结果为空，稍后再试"); return; }
-      convRef.summary = sum;
-      convRef.summaryUpTo = cut;
-      save();
-      await flush(true);
-      refreshCtx();
-      toast("已压缩前 " + cut + " 条消息（" + sum.length + " 字）");
-    } catch (e) {
-      toast("摘要失败：" + e.message);
-    } finally {
-      btn.classList.remove("busy");
-      btn.textContent = "摘要";
-    }
-  }
-
-  async function maybeSummarize(convRef) {
-    if (chatCfg.summarize === false) return "";
-    const keep = Math.max(1, Number(chatCfg.sum_keep) || 4);
-    const need = Number(chatCfg.sum_threshold) || 0.5;
-    if (ctxRatio(convRef) < need) return convRef.summary || "";
-    const cut = splitIndex(convRef.messages, keep);
-    if (!cut) return convRef.summary || "";
-    // 已经摘要过这段就复用
-    if (convRef.summary && convRef.summaryUpTo === cut) return convRef.summary;
-    try {
-      const sum = await summarizeHistory(convRef, cut);
-      if (sum) {
-        convRef.summary = sum;
-        convRef.summaryUpTo = cut;
-        save();
-        try { await flush(true); } catch (e) {}   // 摘要立即落盘，不等 500ms 防抖
-      }
-      return sum || convRef.summary || "";
-    } catch (e) {
-      return convRef.summary || "";
-    }
-  }
-
   function autoTitle(c, text) {
     if (c.title === "新会话") {
       c.title = text.replace(/\s+/g, " ").slice(0, 24) || "新会话";
@@ -393,12 +298,6 @@
   window.localPathSep = localPathSep;
   window.dirListing = dirListing;
   window.buildSystem = buildSystem;
-  window.countTurns = countTurns;
-  window.splitIndex = splitIndex;
-  window.summarizeHistory = summarizeHistory;
-  window.ctxRatio = ctxRatio;
-  window.summarizeNow = summarizeNow;
-  window.maybeSummarize = maybeSummarize;
   window.autoTitle = autoTitle;
   window.setBusy = setBusy;
   window.stopStream = stopStream;

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """守卫：用户名字/头像只用于显示，不能进入模型上下文。
 
 - buildSystem 只拼模型提示词、用户系统提示词、工作区
@@ -29,7 +29,8 @@ class ProfileDisplayOnlyTest(unittest.TestCase):
             self.assertNotIn("settings.userAvatar", text, name)
 
     def test_build_system_has_no_profile(self):
-        body = between(read("send.js"), "async function buildSystem()", "async function maybeSummarize")
+        # 摘要整块已拆到 summarize.js，buildSystem 的结束边界改用下面的 autoTitle
+        body = between(read("send.js"), "async function buildSystem()", "function autoTitle")
         self.assertNotIn("settings.userName", body)
         self.assertNotIn("settings.userAvatar", body)
         self.assertIn("state.settings.system", body)

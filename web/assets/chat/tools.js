@@ -324,7 +324,9 @@
         // 提醒必须追加在历史之后（模型才看得到“刚刚超预算了”）；
         // 且 role 用 user：llama.cpp 模板要求 system 只能在最开头，中途插 system 会直接报错
         const msgs = sysParts
-          .concat(convRef.messages.map((m) => toApiMessage(m, null)))
+          // 只发摘要之后的消息：被压缩掉的部分由 system 里的摘要代表。
+          // 否则「压缩」只是往 system 里多加一段，历史照旧全发，越压越长。
+          .concat(convRef.messages.slice(ctxCut(convRef)).map((m) => toApiMessage(m, null)))
           .concat(turnMsgs);
         const bub = (streamBub = addRow("assistant", "", null, null, null, modelId));
         streamConv = convRef.id;
@@ -449,7 +451,7 @@
           .filter(Boolean).join("\n\n");
         const sysParts2 = sysText2 ? [{ role: "system", content: sysText2 }] : [];
         const msgs2 = sysParts2
-          .concat(convRef.messages.map((m) => toApiMessage(m, null)))
+          .concat(convRef.messages.slice(ctxCut(convRef)).map((m) => toApiMessage(m, null)))
           .concat(turnMsgs);
         const bub2 = addRow("assistant", "", null, null, null, modelId);
         const res2 = await streamRound(msgs2, bub2, null);

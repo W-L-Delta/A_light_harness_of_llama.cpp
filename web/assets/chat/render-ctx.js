@@ -23,14 +23,18 @@
       : I18N.t("上下文占用：未知（未连接）");
   }
 
-    function refreshCtx() {
+  function refreshCtx() {
     const c = conv();
-    setCtx(c && c.ctxUsed ? c.ctxUsed : estimateTokens(c));
+    // 被摘要裁掉的部分不再计入：优先用服务端回报的占用，没有就按裁剪后的历史估算
+    setCtx(c && c.ctxUsed ? c.ctxUsed : estimateTokens(c, ctxCut(c)));
   }
 
   // ---- 点圆环弹明细（对齐 DSH：系统提示词 / 工具定义 / 对话消息）----
   function ctxSyncSystemTokens() {
+    const c = conv();
     let text = ((cfgPrompt[modelId] || "").trim() + "\n" + (state.settings.system || "")).trim();
+    // 摘要已经拼进真实请求的 system（见 tools.js），明细里也要算进去，否则总和对不上
+    if (c && c.summary) text += "\n" + String(c.summary);
     try {
       const w = ws();
       if (w && w.folder) text += "\n当前工作区目录：" + w.folder;
@@ -42,8 +46,8 @@
     if (!pop) return;
     let toolTok = 0;
     try { toolTok = Math.round(JSON.stringify(permTools() || []).length / 3.5); } catch (e) { /* 忽略 */ }
-    const msgTok = estimateTokens(conv());
     const c = conv();
+    const msgTok = estimateTokens(c, ctxCut(c));
     const used = Math.max(Number(c && c.ctxUsed) || 0, sysTok + toolTok + msgTok);
     const limit = ctxLimit || 0;
     const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
