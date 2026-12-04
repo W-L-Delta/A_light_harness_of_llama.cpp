@@ -120,6 +120,8 @@ from trust import (
 from models import (
     ROLE_KEY_RE,
     RESERVED_SECTIONS,
+    gguf_meta,
+    mmproj_dim_ok,
     mmproj_identity,
     mmproj_matches,
     split_of,

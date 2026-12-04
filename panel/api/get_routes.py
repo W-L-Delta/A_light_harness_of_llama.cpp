@@ -156,8 +156,13 @@ def get_10b_tools_approval(h, path, query, A):
     conv = (query.get("conv") or [""])[0]
     return h._json(A.approval.snapshot(str(conv)))
 
+def get_ping(h, path, query, A):
+    return h._json({"ok": True})
+
+
 ROUTES = {
     "/api/state": get_0_state,
+    "/api/ping": get_ping,
     "/api/job": get_1_job,
     "/api/logs": get_2_logs,
     "/api/fs/attach": get_3_fs_attach,

@@ -10,10 +10,12 @@ _SIDECAR_LOCKS 之类）已经没人用了，一并删掉；现在对外的入�
 """
 from __future__ import annotations
 
+from core.gguf import gguf_meta
 from modelnames import (
     base_family_of,
     family_of,
     image_size,
+    mmproj_dim_ok,
     mmproj_identity,
     mmproj_matches,
     model_base_name,
@@ -52,6 +54,8 @@ __all__ = [
     "base_family_of",
     "family_of",
     "image_size",
+    "gguf_meta",
+    "mmproj_dim_ok",
     "mmproj_identity",
     "mmproj_matches",
     "split_files",

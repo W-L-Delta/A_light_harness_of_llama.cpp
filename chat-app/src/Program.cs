@@ -36,6 +36,8 @@ namespace LlamaChat
         internal const string ChatUrl = "http://127.0.0.1:8090/chat";
         internal const string ConsoleUrl = "http://127.0.0.1:8090";
         internal const string StateUrl = "http://127.0.0.1:8090/api/state";
+        // 探活用轻量接口：/api/state 要跑 nvidia-smi、读模型头，冷启动可能超过 1.2s 超时
+        internal const string PingUrl = "http://127.0.0.1:8090/api/ping";
         internal const string HealthUrl = "http://127.0.0.1:8080/health";
         internal static readonly string Runner = Path.Combine(Root, "bin", "windowless-runner.exe");
         internal static readonly string StartScript = Path.Combine(Root, "scripts", "start-llama.ps1");
@@ -296,7 +298,7 @@ namespace LlamaChat
         // 面板没起来就拉起它（隐藏控制台）
         internal static void EnsurePanel()
         {
-            if (Ping(StateUrl)) return;
+            if (Ping(PingUrl)) return;
             string pythonw = FindPythonw();
             if (pythonw == null) return;
             try
@@ -315,7 +317,7 @@ namespace LlamaChat
             for (int i = 0; i < 60; i++)
             {
                 System.Threading.Thread.Sleep(250);
-                if (Ping(StateUrl)) return;
+                if (Ping(PingUrl)) return;
             }
         }
 
