@@ -131,7 +131,7 @@ def exec_tool(payload: dict) -> dict:
     verdict = approval.check(conv, name, args, level, role, workspace)
     if ticket:
         # 带了票据就一定核销（即使策略此刻已不需要问）：保证「一次批准只对应一次执行」
-        rejected = approval.consume(ticket, conv, name, args)
+        rejected = approval.consume(ticket, conv, name, args, level, role, workspace)
     elif verdict["needs_confirm"]:
         rejected = "没有有效的审批票据（未请求、已过期或已使用），已拒绝执行"
     else:

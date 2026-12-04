@@ -6,9 +6,10 @@
 - **判定在后端**：`check()` 按工具种类 + 权限级别 + 这张卡的信任策略算出「这次要不要问人」，
   前端只负责把弹窗画出来。以前是前端 `shouldAsk()` 决定、后端只认一个 `confirm: true`，
   等于页面自己给自己发许可。
-- **一次性票据**：要问人时 `request()` 签发一张票（绑定会话 + 工具名 + 参数哈希 + 级别），
-  用户点允许后 `decide()`，执行时 `consume()` 核销。票据只能成功核销一次、五分钟过期、
-  参数被改过就拒绝（防「批准 A 执行 B」）。
+- **一次性票据**：要问人时 `request()` 签发一张票（绑定会话 + 工具名 + 参数哈希 +
+  级别 + 模型卡 + 工作区），用户点允许后 `decide()`，执行时 `consume()` 核销。
+  票据只能成功核销一次、五分钟过期；参数/工作区/级别/模型卡任何一项被改过都拒绝
+  （防「批准 A 执行 B」，包括「批准在 A 目录写、实际在 B 目录写」）。
 - **fail closed**：没票、票过期、票被拒、参数不符 —— 一律不执行，返回明确原因。
 - **授权状态也在后端**：`grant()` 记录「本会话始终允许这个工具」，`asked` 记录同类已问过；
   存在 `panel/data/approval-state.json`，不再混在客户端可整体覆盖的会话快照里。
@@ -304,9 +305,40 @@ def check(conv: str, name: str, args: dict, level: str, role: str,
 # --------------------------------------------------------------------------
 # 一次性票据
 # --------------------------------------------------------------------------
-def _args_hash(name: str, args: dict) -> str:
-    raw = json.dumps({"name": name, "args": args or {}}, ensure_ascii=False,
-                     sort_keys=True, separators=(",", ":"))
+def _norm_level(value) -> str:
+    return str(value or "").strip().lower()
+
+
+def _norm_role(value) -> str:
+    return str(value or "").strip().lower()
+
+
+def _ws_key(value) -> str:
+    """工作区归一化：解析符号链接/相对段，再按平台忽略大小写。
+
+    票据里存的是归一化后的路径；请求侧和消费侧都经过同一个函数，
+    这样 `带不带末尾斜杠`、`大小写`、`..` 之类不会误伤，真正换目录则一定不相等。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        p = os.path.realpath(os.path.expanduser(raw))
+    except (OSError, RuntimeError):
+        p = raw
+    return os.path.normcase(os.path.normpath(p))
+
+
+def _args_hash(name: str, args: dict, level: str = "", role: str = "",
+               workspace: str = "") -> str:
+    """票据指纹：工具名 + 参数 + 级别 + 模型卡 + 工作区（任何一项变了都不匹配）。"""
+    raw = json.dumps({
+        "name": name,
+        "args": args or {},
+        "level": _norm_level(level),
+        "role": _norm_role(role),
+        "workspace": _ws_key(workspace),
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -333,14 +365,18 @@ def request(conv: str, name: str, args: dict, level: str, role: str,
     verdict = check(conv, name, args, level, role, workspace)
     if not verdict["needs_confirm"]:
         return verdict
+    lvl = _norm_level(level)
+    rl = _norm_role(role)
+    wk = _ws_key(workspace)
     with _TICKET_LOCK:
         _prune_tickets()
         tid = secrets.token_hex(9)
         now = time.time()
         _TICKETS[tid] = {
-            "conv": conv, "name": str(name or ""), "hash": _args_hash(name, args),
-            "level": str(level or ""), "role": str(role or ""),
-            "workspace": str(workspace or ""), "created": now, "expires": now + TICKET_TTL,
+            "conv": conv, "name": str(name or ""),
+            "hash": _args_hash(name, args, lvl, rl, wk),
+            "level": lvl, "role": rl, "workspace": wk,
+            "created": now, "expires": now + TICKET_TTL,
             "allow": None, "ask_key": verdict["ask_key"], "used": False,
         }
     _audit({"event": "asked", "ticket": tid, "conv": conv, "tool": name,
@@ -375,9 +411,17 @@ def decide(ticket: str, allow: bool, remember: bool = False) -> dict:
     return {"ok": True, "allow": bool(allow)}
 
 
-def consume(ticket: str, conv: str, name: str, args: dict) -> str:
-    """核销票据；返回空串表示可以执行，否则返回拒绝原因。"""
+def consume(ticket: str, conv: str, name: str, args: dict,
+            level: str = "", role: str = "", workspace: str = "") -> str:
+    """核销票据；返回空串表示可以执行，否则返回拒绝原因。
+
+    level / role / workspace 必须和执行时实际使用的值一致：批准的是「在 A 目录、
+    按 write 级别、用这张卡执行」，换了任何一项都算「批准 A 执行 B」，一律拒绝。
+    """
     tid = str(ticket or "").strip()
+    lvl = _norm_level(level)
+    rl = _norm_role(role)
+    wk = _ws_key(workspace)
     with _TICKET_LOCK:
         rec = _TICKETS.get(tid)
         if not rec:
@@ -391,7 +435,13 @@ def consume(ticket: str, conv: str, name: str, args: dict) -> str:
             return "审批票据属于别的会话，已拒绝执行"
         if str(rec.get("name") or "") != str(name or ""):
             return "审批票据对应的是别的工具，已拒绝执行"
-        if rec.get("hash") != _args_hash(name, args or {}):
+        if str(rec.get("level") or "") != lvl:
+            return "审批票据对应的是别的权限级别，已拒绝执行"
+        if str(rec.get("role") or "") != rl:
+            return "审批票据对应的是别的模型卡，已拒绝执行"
+        if str(rec.get("workspace") or "") != wk:
+            return "审批票据对应的是别的工作区，已拒绝执行"
+        if rec.get("hash") != _args_hash(name, args or {}, lvl, rl, wk):
             return "批准之后调用参数被改过，已拒绝执行"
         _TICKETS.pop(tid, None)
     _audit({"event": "consumed", "ticket": tid, "conv": conv, "tool": name})

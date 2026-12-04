@@ -55,6 +55,12 @@ class ApprovalCase(unittest.TestCase):
         approval.decide(req["ticket"], allow, remember)
         return req["ticket"]
 
+    def consume(self, ticket, conv="c1", name="write", args=None,
+                level="write", role="", workspace=None):
+        args = args if args is not None else {"path": "a.txt", "content": "x"}
+        return approval.consume(ticket, conv, name, args, level, role,
+                                str(self.workspace) if workspace is None else workspace)
+
     def audit_events(self):
         path = self.tmp / "approval.log"
         if not path.exists():
@@ -75,7 +81,7 @@ class PolicyTest(ApprovalCase):
         self.assertEqual(first["risk"], "mid")
 
         ticket = self.ticket("write")
-        self.assertEqual(approval.consume(ticket, "c1", "write",
+        self.assertEqual(self.consume(ticket, "c1", "write",
                                           {"path": "a.txt", "content": "x"}), "")
         # 允许一次之后，同一类不再问
         self.assertFalse(self.check("write")["needs_confirm"])
@@ -127,36 +133,57 @@ class PolicyTest(ApprovalCase):
 class TicketTest(ApprovalCase):
     def test_allow_then_consume_once(self):
         ticket = self.ticket()
-        self.assertEqual(approval.consume(ticket, "c1", "write",
+        self.assertEqual(self.consume(ticket, "c1", "write",
                                           {"path": "a.txt", "content": "x"}), "")
-        self.assertIn("没有有效", approval.consume(ticket, "c1", "write",
+        self.assertIn("没有有效", self.consume(ticket, "c1", "write",
                                                   {"path": "a.txt", "content": "x"}),
                       "票据只能核销一次")
 
     def test_denied_ticket_cannot_execute(self):
         ticket = self.ticket(allow=False)
-        self.assertIn("没有批准", approval.consume(ticket, "c1", "write",
+        self.assertIn("没有批准", self.consume(ticket, "c1", "write",
                                                   {"path": "a.txt", "content": "x"}))
 
     def test_args_changed_after_approval_is_refused(self):
         ticket = self.ticket(args={"path": "a.txt", "content": "x"})
         self.assertIn("参数被改过",
-                      approval.consume(ticket, "c1", "write",
+                      self.consume(ticket, "c1", "write",
                                        {"path": "b.txt", "content": "rm -rf /"}))
 
     def test_ticket_is_bound_to_conv_and_tool(self):
         ticket = self.ticket()
-        self.assertIn("别的会话", approval.consume(ticket, "c2", "write",
+        self.assertIn("别的会话", self.consume(ticket, "c2", "write",
                                                   {"path": "a.txt", "content": "x"}))
-        self.assertIn("别的工具", approval.consume(ticket, "c1", "edit",
+        self.assertIn("别的工具", self.consume(ticket, "c1", "edit",
                                                   {"path": "a.txt", "content": "x"}))
 
     def test_expired_ticket_is_refused(self):
         ticket = self.ticket()
         approval._TICKETS[ticket]["expires"] = time.time() - 1
-        self.assertIn("过期", approval.consume(ticket, "c1", "write",
+        self.assertIn("过期", self.consume(ticket, "c1", "write",
                                               {"path": "a.txt", "content": "x"}))
         self.assertNotIn(ticket, approval._TICKETS)
+
+    def test_workspace_change_after_approval_is_refused(self):
+        ticket = self.ticket()
+        other = self.tmp / "other"
+        other.mkdir()
+        self.assertIn("工作区", self.consume(ticket, workspace=str(other)))
+
+    def test_level_change_after_approval_is_refused(self):
+        ticket = self.ticket(level="write")
+        self.assertIn("权限级别", self.consume(ticket, level="full"))
+
+    def test_role_change_after_approval_is_refused(self):
+        req = approval.request("c1", "write", {"path": "a.txt"}, "write", "base",
+                               str(self.workspace))
+        approval.decide(req["ticket"], True)
+        self.assertIn("模型卡", self.consume(req["ticket"], role="other"))
+
+    def test_workspace_spelling_is_normalized(self):
+        ticket = self.ticket()
+        # 末尾斜杠/大小写不算「换了目录」，不能误伤正常审批
+        self.assertEqual(self.consume(ticket, workspace=str(self.workspace) + "/"), "")
 
     def test_decide_twice_is_refused(self):
         req = approval.request("c1", "write", {"path": "a.txt"}, "write", "",
@@ -178,7 +205,7 @@ class TicketTest(ApprovalCase):
 
     def test_audit_records_the_whole_story(self):
         ticket = self.ticket()
-        approval.consume(ticket, "c1", "write", {"path": "a.txt", "content": "x"})
+        self.consume(ticket, "c1", "write", {"path": "a.txt", "content": "x"})
         events = [e["event"] for e in self.audit_events()]
         self.assertEqual(events, ["asked", "decided", "consumed"])
 
