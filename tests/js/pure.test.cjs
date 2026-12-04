@@ -100,6 +100,51 @@ check("estimateTokens 计入图片与工具调用", () => {
   assert.ok(n > 500, `图片应折算成较大的 token 数，实际 ${n}`);
 });
 
+// ---- ctxCut / estimateTokens(from)：摘要裁剪 ----
+check("ctxCut 没有摘要时是 0", () => {
+  assert.strictEqual(P.ctxCut({ messages: [{}, {}] }), 0);
+  assert.strictEqual(P.ctxCut(null), 0);
+});
+check("ctxCut 夹在合法范围", () => {
+  assert.strictEqual(P.ctxCut({ messages: [{}, {}, {}], summaryUpTo: 2 }), 2);
+  assert.strictEqual(P.ctxCut({ messages: [{}, {}], summaryUpTo: 9 }), 2);
+  assert.strictEqual(P.ctxCut({ messages: [{}, {}], summaryUpTo: -3 }), 0);
+});
+check("estimateTokens 只算裁剪之后的消息", () => {
+  const conv = { messages: [{ content: "x".repeat(1600) }, { content: "abcd" }], summaryUpTo: 1 };
+  assert.strictEqual(P.estimateTokens(conv), 1003);        // (1600+4)/1.6 = 1002.5
+  assert.strictEqual(P.estimateTokens(conv, P.ctxCut(conv)), 3);   // 只看 "abcd"
+});
+check("estimateTokens 起点越界时归零", () => {
+  assert.strictEqual(P.estimateTokens({ messages: [{ content: "abcd" }] }, 5), 0);
+  assert.strictEqual(P.estimateTokens(null, 3), 0);
+});
+
+// ---- splitIndex / countTurns：摘要从哪条开始裁 ----
+const turns = (n) => Array.from({ length: n }, (_, i) => (
+  [{ role: "user", content: "u" + (i + 1) }, { role: "assistant", content: "a" + (i + 1) }]
+)).flat();
+
+check("countTurns 只数用户消息", () => {
+  assert.strictEqual(P.countTurns([{ role: "user" }, { role: "assistant" }, { role: "tool" }]), 1);
+  assert.strictEqual(P.countTurns([]), 0);
+});
+check("splitIndex 保留最近 keep 轮且落在 user 上", () => {
+  const msgs = turns(5);                       // u1 a1 … u5 a5，共 10 条
+  const cut = P.splitIndex(msgs, 4);
+  assert.strictEqual(cut, 2);                  // 从 u2 开始，保留 4 轮
+  assert.strictEqual(msgs[cut].role, "user", "保留区第一句必须是用户提问");
+  assert.strictEqual(P.splitIndex(msgs, 1), 8);  // 只留 u5 a5
+});
+check("splitIndex 轮次不够时返回 0（不裁）", () => {
+  assert.strictEqual(P.splitIndex(turns(2), 4), 0);
+  assert.strictEqual(P.splitIndex([], 4), 0);
+});
+check("splitIndex 非法 keep 按 1 处理", () => {
+  assert.strictEqual(P.splitIndex(turns(3), 0), 4);
+  assert.strictEqual(P.splitIndex(turns(3), "abc"), 4);
+});
+
 if (process.exitCode) {
   console.error(`\n有断言失败（通过 ${passed} 项）`);
 } else {

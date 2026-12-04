@@ -63,15 +63,46 @@ function looksLikeCode(text) {
     return hit / lines.length >= 0.6;
   }
 
-function estimateTokens(convRef) {
-    let chars = 0;
-    ((convRef && convRef.messages) || []).forEach((m) => {
-      chars += (m.content || "").length;
-      (m.images || []).forEach(() => { chars += 800; });
-      (m.tool_calls || []).forEach((tc) => { chars += ((tc.function || {}).arguments || "").length + 40; });
-    });
-    return Math.round(chars / 1.6);
+// 一轮 = 一条 user 消息（assistant / tool 都算在同一轮里）
+function countTurns(msgs) {
+  return (msgs || []).filter((m) => m.role === "user").length;
+}
+
+// 要保留的起点下标：从这个下标往后的消息原样发送，之前的压成摘要。
+// 落点选在一条 user 消息上（不是它后一位），这样摘要区和保留区都落在完整轮次的边界，
+// 不会出现「保留区以一条没有提问的助手回答开头」；保留的轮次正好是 keepTurns。
+function splitIndex(msgs, keepTurns) {
+  const all = msgs || [];
+  const keep = Math.max(1, Number(keepTurns) || 1);
+  let seen = 0;
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (all[i].role === "user") {
+      seen++;
+      if (seen >= keep) return i;
+    }
   }
+  return 0;
+}
+
+// 摘要覆盖到第几条消息（不含）。越界夹回合法范围，坏数据不会让请求变成空历史。
+function ctxCut(convRef) {
+  const total = (convRef && convRef.messages) ? convRef.messages.length : 0;
+  const n = Number(convRef && convRef.summaryUpTo) || 0;
+  return Math.max(0, Math.min(n, total));
+}
+
+// 粗算 token：默认算全部；传 from 时只算 [from, 末尾)——被摘要裁掉的部分不再计入占用。
+function estimateTokens(convRef, from) {
+  const all = (convRef && convRef.messages) || [];
+  const start = Math.max(0, Math.min(Number(from) || 0, all.length));
+  let chars = 0;
+  all.slice(start).forEach((m) => {
+    chars += (m.content || "").length;
+    (m.images || []).forEach(() => { chars += 800; });
+    (m.tool_calls || []).forEach((tc) => { chars += ((tc.function || {}).arguments || "").length + 40; });
+  });
+  return Math.round(chars / 1.6);
+}
 
   // ---- 显式导出：classic script 之间只通过这份清单通信 ----
   window.MAX_REASONING = MAX_REASONING;
@@ -81,4 +112,7 @@ function estimateTokens(convRef) {
   window.fmtClock = fmtClock;
   window.looksLikeCode = looksLikeCode;
   window.estimateTokens = estimateTokens;
+  window.ctxCut = ctxCut;
+  window.countTurns = countTurns;
+  window.splitIndex = splitIndex;
 })();
