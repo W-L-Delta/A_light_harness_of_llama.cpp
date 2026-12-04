@@ -239,6 +239,47 @@ git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-chat.git ~
 `setup-linux.sh` 会检测显卡（NVIDIA / AMD / Vulkan / CPU）→ 下载对应 llama.cpp 预编译包
 （强制校验 SHA-256）→ 生成配置 → 安装 systemd 用户服务与桌面入口。
 
+### 国内网络（GitHub 直连不通）
+
+`gh-proxy.com` 已验证可用于本仓库的 clone/fetch 和 llama.cpp release 下载；备用镜像
+`ghfast.top`（把下面命令里的域名换掉即可）。
+
+```bash
+# 全新安装：仓库走镜像
+LLAMA_REPO="https://gh-proxy.com/https://github.com/W-L-Delta/llama-local-chat.git" \
+  bash <(curl -fsSL --proto '=https' --tlsv1.2 \
+    https://gh-proxy.com/https://raw.githubusercontent.com/W-L-Delta/llama-local-chat/linux/scripts/install-linux.sh)
+
+# 已有安装：同步到最新的 push（不是 release）
+cd ~/llama-local
+git remote remove mirror 2>/dev/null || true
+git remote add mirror https://gh-proxy.com/https://github.com/W-L-Delta/llama-local-chat.git
+git fetch --depth 1 mirror linux
+git checkout -B linux FETCH_HEAD
+
+# 更新 llama.cpp：旧目录留档，--mirror-first 让 release API 和下载都走镜像
+BACKEND=cuda   # 按实际后端改：cuda / vulkan / rocm / cpu
+if [ -d "bin/$BACKEND" ]; then mv "bin/$BACKEND" "bin/$BACKEND.old-$(date +%Y%m%d-%H%M%S)"; fi
+./scripts/setup-linux.sh --backend "$BACKEND" --mirror-first
+systemctl --user daemon-reload
+systemctl --user restart llama-server
+pkill -f 'panel/app.py' 2>/dev/null || true
+./scripts/open-panel.sh
+```
+
+> `git checkout -B linux FETCH_HEAD` 会覆盖仓库里的跟踪文件；本地改动先 `git stash`。
+> `scripts/llama.conf.ini`、`panel/data/`、`models/`、`bin/` 都是 gitignore 的，不受影响。
+
+如果 git 通过镜像仍然失败，可以下载最新 push 的快照覆盖（归档里不含被 ignore 的配置/模型/会话）：
+
+```bash
+tmp=$(mktemp -d)
+curl -fL --retry 3 -o "$tmp/repo.tar.gz" \
+  "https://gh-proxy.com/https://codeload.github.com/W-L-Delta/llama-local-chat/tar.gz/refs/heads/linux"
+tar -xzf "$tmp/repo.tar.gz" -C "$tmp"
+cp -a "$tmp"/*/. ~/llama-local/
+```
+
 ```bash
 # 指定后端（cuda / vulkan / rocm / cpu）
 bash scripts/setup-linux.sh --backend vulkan
