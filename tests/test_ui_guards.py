@@ -370,6 +370,16 @@ class CardModalThemeTest(unittest.TestCase):
         self.assertIn("background:var(--panel)", css)
         self.assertIn(".mcard-mask{", css)
 
+    def test_inputs_without_type_follow_theme(self):
+        css = (ROOT / "panel/assets/ui.css").read_text(encoding="utf-8")
+        self.assertIn("input:not([type])", css, "没写 type 的 input 也要吃主题样式")
+        self.assertIn("::placeholder", css)
+
+    def test_modal_inputs_have_explicit_type(self):
+        js = (ROOT / "panel/assets/ui/render-card.js").read_text(encoding="utf-8")
+        for name in ("nmKey", "nmLabel", "nmPath"):
+            self.assertIn('id="%s" type="text"' % name, js)
+
     def test_modal_uses_class_not_inline_colors(self):
         js = (ROOT / "panel/assets/ui/render-card.js").read_text(encoding="utf-8")
         self.assertIn('mask.className = "mcard-mask"', js)

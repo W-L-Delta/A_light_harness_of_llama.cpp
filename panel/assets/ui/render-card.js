@@ -124,11 +124,11 @@
         <div class="mcard-title">${esc(T("新建模型卡"))}</div>
         <div class="mcard-grid">
           <label>${esc(T("槽位名（自动小写，空格/点/横线/中文会变成下划线）"))}
-            <input id="nmKey" placeholder="${esc(T("例如 qwen3_8b"))}">
+            <input id="nmKey" type="text" placeholder="${esc(T("例如 qwen3_8b"))}">
           </label>
           <div class="hint" id="nmKeyHint" style="margin:-4px 0 2px"></div>
           <label>${esc(T("显示名（可留空，默认同槽位名）"))}
-            <input id="nmLabel" placeholder="${esc(T("例如 千问3.8"))}">
+            <input id="nmLabel" type="text" placeholder="${esc(T("例如 千问3.8"))}">
           </label>
           <label>${esc(T("模型文件"))}
             <select id="nmFile">
@@ -136,7 +136,7 @@
             </select>
           </label>
           <label>${esc(T("或手动填路径（相对仓库根，或绝对路径）"))}
-            <input id="nmPath" placeholder="C:\\Temp\\Qwen4-35B-A3B\\xxx-00001-of-00002.gguf">
+            <input id="nmPath" type="text" placeholder="C:\\Temp\\Qwen4-35B-A3B\\xxx-00001-of-00002.gguf">
           </label>
           <div class="hint" style="margin:-4px 0 2px">${esc(T("支持绝对路径；文件放在 models 目录之外也可以"))}</div>
           <label>${esc(T("视觉投影（自动匹配；可手动改，不匹配会警告）"))}
