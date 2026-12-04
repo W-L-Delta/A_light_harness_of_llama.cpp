@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel"))
@@ -134,6 +135,46 @@ class SplitRouteGuardTest(unittest.TestCase):
             H(), "/api/models/new", {"key": "qwen4b", "file": str(shard2)}, A)
         self.assertEqual(code, 400)
         self.assertIn("第 2/2 片", body)
+
+
+class MmprojDimensionTest(unittest.TestCase):
+    """通用命名投影靠 GGUF 里的 projection_dim == embedding_length 判断兼容。"""
+
+    def test_dim_ok_helper(self):
+        self.assertTrue(models.mmproj_dim_ok({"embd": 2048}, {"proj_dim": 2048}))
+        self.assertFalse(models.mmproj_dim_ok({"embd": 2048}, {"proj_dim": 4096}))
+        self.assertIsNone(models.mmproj_dim_ok({}, {"proj_dim": 4096}))
+        self.assertIsNone(models.mmproj_dim_ok({"embd": 2048}, {}))
+
+    def test_build_models_rejects_dim_mismatch(self):
+        with mock.patch.object(modelcards, "gguf_meta",
+                               side_effect=lambda p: ({"embd": 2048} if p.endswith("model.gguf")
+                                                      else {"proj_dim": 4096})):
+            d = Path(tempfile.mkdtemp(prefix="panel-dim-"))
+            self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+            model = d / "model.gguf"
+            mm = d / "mmproj-F16.gguf"
+            model.write_bytes(b"x")
+            mm.write_bytes(b"y")
+            values = {"model": {"model": str(model)}, "gpu": {"mmproj": str(mm)}}
+            info = models.build_models(values)["base"]
+            self.assertFalse(info["vision_ok"])
+            self.assertIn("维度", info["vision_reason"])
+
+    def test_build_models_accepts_dim_match(self):
+        with mock.patch.object(modelcards, "gguf_meta",
+                               side_effect=lambda p: ({"embd": 2048} if p.endswith("model.gguf")
+                                                      else {"proj_dim": 2048})):
+            d = Path(tempfile.mkdtemp(prefix="panel-dim2-"))
+            self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+            model = d / "model.gguf"
+            mm = d / "mmproj-F16.gguf"
+            model.write_bytes(b"x")
+            mm.write_bytes(b"y")
+            values = {"model": {"model": str(model)}, "gpu": {"mmproj": str(mm)}}
+            info = models.build_models(values)["base"]
+            self.assertTrue(info["vision_ok"], info["vision_reason"])
+            self.assertIn("维度匹配", info["vision_reason"])
 
 
 class AutoMmprojTest(unittest.TestCase):

@@ -20,7 +20,10 @@ def gguf_meta(path_str: str) -> dict:
     读失败返回空结构，调用方退回经验公式。
     """
     empty = {"ok": False, "arch": "", "layers": 0, "heads": 0, "heads_kv": 0,
-             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0, "has_tools": False}
+             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0, "has_tools": False,
+             # 投影/模型匹配用：名字 + 视觉投影输出维度
+             "name": "", "basename": "", "size_label": "", "type": "",
+             "proj_dim": 0, "clip_embd": 0}
     if not path_str:
         return empty
     try:
@@ -33,7 +36,10 @@ def gguf_meta(path_str: str) -> dict:
         return empty
 
     out = dict(empty)
-    wanted = ("general.architecture", "general.file_type", "tokenizer.chat_template")
+    wanted = ("general.architecture", "general.file_type", "general.name",
+              "general.basename", "general.size_label", "general.type",
+              "clip.vision.projection_dim", "clip.vision.embedding_length",
+              "tokenizer.chat_template")
     wanted_suffix = (".block_count", ".head_count_kv", ".head_count",
                      ".embedding_length", ".context_length", ".expert_count")
 
@@ -54,10 +60,37 @@ def gguf_meta(path_str: str) -> dict:
         if vtype == 9:
             atype, = struct.unpack("<I", fh.read(4))
             n, = struct.unpack("<Q", fh.read(8))
-            if int(n) > 2_000_000:
+            count = int(n)
+            if count > 2_000_000:
                 raise ValueError("array too big")
-            for _ in range(int(n)):
-                skip_val(fh, atype)
+            fmt = GGUF_TYPES.get(atype)
+            if fmt:
+                # 定长元素：直接 seek，省掉逐条循环
+                fh.seek(struct.calcsize("<" + fmt) * count, 1)
+            elif atype == 8:
+                # 字符串数组（词表 15 万条）：[len][bytes] 交错，必须顺序解析；
+                # 用 64KB 缓冲批量读，避免十几万次 read() 调用拖慢 /api/state
+                buf, pos, left = b"", 0, count
+                while left:
+                    if len(buf) - pos < 8:
+                        buf = buf[pos:] + fh.read(262144)
+                        pos = 0
+                        if len(buf) < 8:
+                            raise ValueError("truncated array")
+                    need = 8 + struct.unpack_from("<Q", buf, pos)[0]
+                    if len(buf) - pos < need:
+                        buf = buf[pos:] + fh.read(max(262144, need - (len(buf) - pos)))
+                        pos = 0
+                        if len(buf) < need:
+                            raise ValueError("truncated array")
+                        continue
+                    pos += need
+                    left -= 1
+                # 缓冲区里还没消费的是数组后面的数据，把文件指针退回去对齐
+                fh.seek(-(len(buf) - pos), 1)
+            else:
+                for _ in range(count):
+                    skip_val(fh, atype)
             return
         fmt = GGUF_TYPES.get(vtype)
         if not fmt:
@@ -100,6 +133,18 @@ def gguf_meta(path_str: str) -> dict:
                 val = read_val(fh, vtype)
                 if name == "general.architecture" and isinstance(val, str):
                     out["arch"] = val
+                elif name == "general.name" and isinstance(val, str):
+                    out["name"] = val
+                elif name == "general.basename" and isinstance(val, str):
+                    out["basename"] = val
+                elif name == "general.size_label" and isinstance(val, str):
+                    out["size_label"] = val
+                elif name == "general.type" and isinstance(val, str):
+                    out["type"] = val
+                elif name == "clip.vision.projection_dim":
+                    out["proj_dim"] = int(val or 0)
+                elif name == "clip.vision.embedding_length":
+                    out["clip_embd"] = int(val or 0)
                 elif name == "general.file_type":
                     out["file_type"] = int(val or 0)
                 elif name == "tokenizer.chat_template" and isinstance(val, str):

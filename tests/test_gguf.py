@@ -69,6 +69,21 @@ class GgufMetaTest(unittest.TestCase):
         self.assertEqual(meta["experts"], 0)
         self.assertTrue(meta["has_tools"])
 
+    def test_parses_projector_metadata(self):
+        path = self._write(_build([
+            _kv_str("general.architecture", "clip"),
+            _kv_str("general.type", "mmproj"),
+            _kv_str("general.name", "Qwen4-35B-A3B"),
+            _kv_u32("clip.vision.projection_dim", 2048),
+            _kv_u32("clip.vision.embedding_length", 1152),
+            _kv_u32("clip.vision.block_count", 27),
+        ]))
+        meta = gguf_meta(path)
+        self.assertEqual(meta["type"], "mmproj")
+        self.assertEqual(meta["name"], "Qwen4-35B-A3B")
+        self.assertEqual(meta["proj_dim"], 2048)
+        self.assertEqual(meta["clip_embd"], 1152)
+
     def test_skips_large_token_array(self):
         path = self._write(_build([
             _kv_str_array("tokenizer.ggml.tokens", ["a", "bb", "ccc"]),

@@ -89,6 +89,22 @@ def model_base_name(filename: str) -> str:
     return strip_quant(strip_split(Path(str(filename or "")).stem))
 
 
+def mmproj_dim_ok(model_meta: dict, mmproj_meta: dict):
+    """投影输出维度是否等于模型隐藏层：True/False；任一方没读到返回 None。
+
+    qwen 系的 mmproj 都带 clip.vision.projection_dim，刚好等于主模型的
+    <arch>.embedding_length；这是判断「通用命名的投影到底配不配」最硬的凭据。
+    """
+    try:
+        pd = int((mmproj_meta or {}).get("proj_dim") or 0)
+        emb = int((model_meta or {}).get("embd") or 0)
+    except (TypeError, ValueError):
+        return None
+    if pd and emb:
+        return pd == emb
+    return None
+
+
 def mmproj_identity(mmproj_file: str) -> str:
     """投影名里的模型身份：去掉 mmproj/projector、量化、分片后缀后的名字。
 

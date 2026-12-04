@@ -12,7 +12,9 @@ from config import (CONF, CONF_LOCK, HEADER_RE, KV_RE, ROOT, cfg_get,
                     resolve_path, write_conf_bytes)
 from trust import trust_policy
 
-from modelnames import (base_family_of, family_of, image_size, mmproj_matches, quant_of, strip_quant, split_of, split_files)
+from core.gguf import gguf_meta
+from modelnames import (base_family_of, family_of, image_size, mmproj_dim_ok, mmproj_matches,
+                        quant_of, strip_quant, split_of, split_files)
 # DATA_DIR 定义在 modelsidecar（文件路径常量在那里生成），这里导入保持 modelcards.DATA_DIR 可导出
 from modelsidecar import (DATA_DIR, load_avatars, load_names, load_prompts,  # noqa: F401
                           load_vision)
@@ -265,6 +267,13 @@ def build_models(values: dict) -> dict:
         # 不再按「家族」一刀切：只要该槽位配了 mmproj 且文件存在，就允许开启。
         # （用户可能给非 Qwen 模型强行配投影；能不能真的看图由模型本身决定，
         #   这里只负责不挡路，并在提示里说明风险）
+        # 读模型/投影的 GGUF 元数据：projection_dim 必须等于 embedding_length。
+        # 只在真配了投影时才读（没配投影的卡不需要，避免每次 state 都扫一遍大模型头）
+        model_meta, mm_meta, dim_ok = {}, {}, None
+        if mmproj_ok:
+            model_meta = gguf_meta(str(path)) if path else {}
+            mm_meta = gguf_meta(str(mmproj_path))
+            dim_ok = mmproj_dim_ok(model_meta, mm_meta)
         if not mmproj_rel:
             vision_ok, vision_reason = False, "没有与模型匹配的投影文件（新建卡时会自动配对）"
         elif not mmproj_ok:
@@ -273,9 +282,16 @@ def build_models(values: dict) -> dict:
             # 交叉配置一律禁用：投影的隐层维度对不上，启动必失败
             vision_ok, vision_reason = False, ("投影与模型名不匹配，已禁用："
                                                + os.path.basename(mmproj_rel))
+        elif dim_ok is False:
+            # 名字可能对得上（尤其通用投影），但维度是硬约束：配错启动必失败
+            vision_ok, vision_reason = False, (
+                "投影维度与模型不匹配（%d ≠ %d），已禁用：%s"
+                % (int(mm_meta.get("proj_dim") or 0), int(model_meta.get("embd") or 0),
+                   os.path.basename(mmproj_rel)))
         else:
             vision_ok = True
-            vision_reason = "视觉可用（" + os.path.basename(mmproj_rel) + "）"
+            vision_reason = ("视觉可用（" + os.path.basename(mmproj_rel)
+                             + ("，维度匹配）" if dim_ok else "）"))
         # MTP 投机解码（Qwen4 等）：草稿文件可选；配了但不存在就当作关闭
         mtp_rel = str(cfg_get(values, section, "mtp_model", "") or "").strip()
         mtp_path = resolve_path(mtp_rel) if mtp_rel else None

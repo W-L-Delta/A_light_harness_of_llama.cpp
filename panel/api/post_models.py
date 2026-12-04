@@ -3,6 +3,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+def _mmproj_dim_error(model_path: Path, mm_path: Path, A) -> str:
+    """投影的 projection_dim 必须等于模型 hidden size；读不到就不拦（返回空串）。"""
+    try:
+        dim = A.mmproj_dim_ok(A.gguf_meta(str(model_path)), A.gguf_meta(str(mm_path)))
+    except Exception:  # noqa: BLE001
+        return ""
+    if dim is False:
+        pd = int(A.gguf_meta(str(mm_path)).get("proj_dim") or 0)
+        emb = int(A.gguf_meta(str(model_path)).get("embd") or 0)
+        return "投影维度与模型不匹配（%d ≠ %d）：请换与模型配套的投影" % (pd, emb)
+    return ""
+
+
 def post_3_models_scan(h, path, payload, A):
     return h._json(A.scan_models(A.parse_conf()))
 
@@ -112,6 +125,9 @@ def post_7_models_new(h, path, payload, A):
             return h._error("投影文件不存在：" + mm_rel_in, 400)
         mm_norm = str(mm_rel_in).replace("/", A.os.sep).replace("\\", A.os.sep)
         updates[key]["mmproj"] = mm_norm
+        err = _mmproj_dim_error(target, mm_target, A)
+        if err:
+            return h._error(err, 400)
         if not A.mmproj_matches(str(rel), mm_rel_in):
             A.log(f"WARN mmproj mismatch for {key}: {mm_rel_in}")
     A.backup_conf()
@@ -158,6 +174,11 @@ def post_8_models_assign(h, path, payload, A):
         if not mm_target.exists():
             return h._error("投影文件不存在：" + mm_rel, 400)
         section = "gpu" if role == "base" else role
+        model_t = A.resolve_path(rel) if rel else Path(str((A.build_models(A.parse_conf()).get(role) or {}).get("path") or ""))
+        if model_t.is_file():
+            err = _mmproj_dim_error(model_t, mm_target, A)
+            if err:
+                return h._error(err, 400)
         updates[section] = dict(updates.get(section) or {})
         updates[section]["mmproj"] = mm_rel.replace("/", A.os.sep).replace("\\", A.os.sep)
     A.backup_conf()
@@ -231,7 +252,11 @@ def post_model_background(h, path, payload, A):
 
 
 def post_9_model_auto_mmproj(h, path, payload, A):
-    """给现有模型卡自动配对视觉投影：先看模型同目录，再看 models/。"""
+    """给现有模型卡自动配对视觉投影。
+
+    搜索顺序：模型所在目录 → ROOT/models。候选必须通过 GGUF 元数据校验
+    （clip.vision.projection_dim == 模型 embedding_length）；命名匹配只用来排序。
+    """
     role = str(payload.get("role") or "").strip().lower()
     values = A.parse_conf()
     if role not in A.all_roles(values):
@@ -240,26 +265,35 @@ def post_9_model_auto_mmproj(h, path, payload, A):
     model_path = Path(str(info.get("path") or ""))
     if not model_path.is_file():
         return h._error("模型文件不存在：" + str(model_path), 400)
-    dirs = [model_path.parent, Path(A.ROOT) / "models"]
-    cands, seen = [], set()
-    for d in dirs:
-        if not d.is_dir():
-            continue
-        for p in sorted(d.glob("*.gguf")):
+    model_meta = A.gguf_meta(str(model_path))
+
+    def collect(folder: Path):
+        out = []
+        if not folder.is_dir():
+            return out
+        for p in sorted(folder.glob("*.gguf")):
             low = p.name.lower()
             if not (("mmproj" in low) or ("projector" in low) or (".mmproj." in low)):
                 continue
+            dim = A.mmproj_dim_ok(model_meta, A.gguf_meta(str(p)))
+            if dim is False:          # 维度对不上，直接淘汰（名字再像也不用）
+                continue
             if not A.mmproj_matches(model_path.name, p.name):
                 continue
-            key = str(p.resolve()).lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            cands.append(p)
+            out.append({"path": p, "dim_ok": dim, "identity": A.mmproj_identity(p.name)})
+        return out
+
+    # 同目录优先：只有同目录一个可用候选都没有时才去 models/ 找
+    cands = collect(model_path.parent)
+    source = str(model_path.parent)
+    if not cands:
+        cands = collect(Path(A.ROOT) / "models")
+        source = str(Path(A.ROOT) / "models")
     if not cands:
         return h._error("没有找到与模型匹配的视觉投影（同目录或 models/ 下）", 404)
-    named = [p for p in cands if A.mmproj_identity(p.name)]
-    generic = [p for p in cands if not A.mmproj_identity(p.name)]
+
+    named = [c for c in cands if c["identity"]]
+    generic = [c for c in cands if not c["identity"]]
     if len(named) == 1:
         pick = named[0]
     elif not named and len(generic) == 1:
@@ -267,10 +301,12 @@ def post_9_model_auto_mmproj(h, path, payload, A):
     elif len(cands) == 1:
         pick = cands[0]
     else:
-        return h._error("找到多个候选投影，请手动指定：" + "、".join(p.name for p in cands), 409)
-    rel = str(pick)
+        return h._error("找到多个候选投影，请手动指定：" + "、".join(c["path"].name for c in cands), 409)
+
+    chosen = pick["path"]
+    rel = str(chosen)
     try:
-        rel = str(pick.relative_to(A.ROOT))
+        rel = str(chosen.relative_to(A.ROOT))
     except ValueError:
         pass
     section = "gpu" if role == "base" else role
@@ -279,9 +315,12 @@ def post_9_model_auto_mmproj(h, path, payload, A):
         A.update_conf({section: {"mmproj": rel.replace("/", A.os.sep).replace("\\", A.os.sep)}})
     except ValueError as exc:
         return h._error(str(exc), 400)
-    A.log(f"auto mmproj for {role}: {rel}")
-    return h._json({"ok": True, "mmproj": rel, "vision_ok": True,
-                    "candidates": [p.name for p in cands]})
+    A.log(f"auto mmproj for {role}: {rel} (source={source})")
+    return h._json({
+        "ok": True, "mmproj": rel, "vision_ok": True, "source": source,
+        "dim_ok": pick["dim_ok"],
+        "candidates": [c["path"].name for c in cands],
+    })
 
 
 ROUTES = {

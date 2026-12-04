@@ -356,6 +356,21 @@ class MtpUiTest(unittest.TestCase):
         self.assertIn("!f.mmproj && !f.mtp", js)
 
 
+class MmprojMetadataGuardTest(unittest.TestCase):
+    """自动配对必须读 GGUF 元数据校验维度，并且同目录优先。"""
+
+    def test_route_checks_dimension_and_dir_priority(self):
+        src = (ROOT / "panel/api/post_models.py").read_text(encoding="utf-8")
+        self.assertIn("投影维度与模型不匹配", src)
+        self.assertIn("同目录优先", src)
+        self.assertIn("mmproj_dim_ok", src)
+
+    def test_build_models_reports_dim_reason(self):
+        src = (ROOT / "panel/modelcards.py").read_text(encoding="utf-8")
+        self.assertIn("mmproj_dim_ok", src)
+        self.assertIn("维度匹配", src)
+
+
 class AutoMmprojUiTest(unittest.TestCase):
     """视觉投影自动配对：按钮、接口、新建卡手填路径先扫同目录。"""
 
