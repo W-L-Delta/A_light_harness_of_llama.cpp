@@ -223,7 +223,7 @@ Linux 上没有 WinForms 外壳。安装脚本装的是 **浏览器入口 + syst
 最省事：一条命令完成 clone + setup（参数会透传，例如 `| bash -s -- --backend vulkan`）：
 
 ```bash
-curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/llama-local-chat/linux/scripts/install-linux.sh | bash
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/llama-local-light-harness/linux/scripts/install-linux.sh | bash
 ```
 
 > 这条命令会执行远端脚本。想更稳就先下载、看一眼再运行：
@@ -232,7 +232,7 @@ curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delt
 也可以手动 clone 后跑 `setup-linux.sh`：
 
 ```bash
-git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-chat.git ~/llama-local \
+git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-light-harness.git ~/llama-local \
   && bash ~/llama-local/scripts/setup-linux.sh
 ```
 
@@ -246,14 +246,14 @@ git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-chat.git ~
 
 ```bash
 # 全新安装：仓库走镜像
-LLAMA_REPO="https://gh-proxy.com/https://github.com/W-L-Delta/llama-local-chat.git" \
+LLAMA_REPO="https://gh-proxy.com/https://github.com/W-L-Delta/llama-local-light-harness.git" \
   bash <(curl -fsSL --proto '=https' --tlsv1.2 \
-    https://gh-proxy.com/https://raw.githubusercontent.com/W-L-Delta/llama-local-chat/linux/scripts/install-linux.sh)
+    https://gh-proxy.com/https://raw.githubusercontent.com/W-L-Delta/llama-local-light-harness/linux/scripts/install-linux.sh)
 
 # 已有安装：同步到最新的 push（不是 release）
 cd ~/llama-local
 git remote remove mirror 2>/dev/null || true
-git remote add mirror https://gh-proxy.com/https://github.com/W-L-Delta/llama-local-chat.git
+git remote add mirror https://gh-proxy.com/https://github.com/W-L-Delta/llama-local-light-harness.git
 git fetch --depth 1 mirror linux
 git checkout -B linux FETCH_HEAD
 
@@ -275,7 +275,7 @@ pkill -f 'panel/app.py' 2>/dev/null || true
 ```bash
 tmp=$(mktemp -d)
 curl -fL --retry 3 -o "$tmp/repo.tar.gz" \
-  "https://gh-proxy.com/https://codeload.github.com/W-L-Delta/llama-local-chat/tar.gz/refs/heads/linux"
+  "https://gh-proxy.com/https://codeload.github.com/W-L-Delta/llama-local-light-harness/tar.gz/refs/heads/linux"
 tar -xzf "$tmp/repo.tar.gz" -C "$tmp"
 cp -a "$tmp"/*/. ~/llama-local/
 ```
