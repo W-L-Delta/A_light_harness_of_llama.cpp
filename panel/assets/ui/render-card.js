@@ -136,8 +136,9 @@
             </select>
           </label>
           <label>${esc(T("或手动填路径（相对仓库根，或绝对路径）"))}
-            <input id="nmPath" placeholder="models/MyModel-Q4_K_M.gguf" style="width:100%;margin-top:3px">
+            <input id="nmPath" placeholder="C:\\Temp\\Qwen4-35B-A3B\\xxx-00001-of-00002.gguf" style="width:100%;margin-top:3px">
           </label>
+          <div class="hint" style="margin:-4px 0 2px">${esc(T("支持绝对路径；文件放在 models 目录之外也可以"))}</div>
           <label>${esc(T("视觉投影（自动匹配；可手动改，不匹配会警告）"))}
             <select id="nmMmproj" style="width:100%;margin-top:3px">${mmOpts}</select>
           </label>
@@ -190,7 +191,9 @@
     const softSlug = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9_]+/g, "_");
     const hardSlug = (t) => softSlug(t).replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 32);
 
-    const currentModel = () => pathInput.value.trim() || fileSel.value || "";
+    // 手填路径：允许直接粘贴带引号的绝对路径（资源管理器「复制为路径」会带引号）
+    const currentModel = () => String(pathInput.value || "").trim()
+      .replace(/^["']|["']$/g, "") || fileSel.value || "";
 
     const syncKeyHint = () => {
       const v = keyInput.value.trim();
