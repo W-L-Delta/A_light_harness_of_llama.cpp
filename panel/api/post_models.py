@@ -71,6 +71,12 @@ def post_7_models_new(h, path, payload, A):
     low = target.name.lower()
     if "mmproj" in low or "projector" in low:
         return h._error("这是视觉投影文件，不能当主模型", 400)
+    sp = A.split_of(target.name)
+    if sp and sp[0] != 1:
+        return h._error(
+            "这是分片文件（第 %d/%d 片），请选第 1 片：*-%05d-of-%05d.gguf"
+            % (sp[0], sp[1], 1, sp[1]), 400)
+
     norm = str(rel).replace("/", A.os.sep).replace("\\", A.os.sep)
     # 信任等级：没传就按模型能力自动判定（建卡时前端也会显示这个值）
     suggestion = A.trust_from_file(rel)
@@ -130,6 +136,12 @@ def post_8_models_assign(h, path, payload, A):
             return h._error("文件不存在或不是 .gguf：" + rel, 400)
         if "mmproj" in target.name.lower() or "projector" in target.name.lower():
             return h._error("这是视觉投影文件，不能当主模型", 400)
+        sp = A.split_of(target.name)
+        if sp and sp[0] != 1:
+            return h._error(
+                "这是分片文件（第 %d/%d 片），请选第 1 片：*-%05d-of-%05d.gguf"
+                % (sp[0], sp[1], 1, sp[1]), 400)
+
         updates["model"] = {_ri.get("file_key", role):
                             rel.replace("/", A.os.sep).replace("\\", A.os.sep)}
     if mm_rel:

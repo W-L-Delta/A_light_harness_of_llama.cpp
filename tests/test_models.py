@@ -11,7 +11,7 @@ import modelcards  # noqa: E402
 import models  # noqa: E402
 import modelsidecar  # noqa: E402
 from models import (all_roles, base_family_of, family_of, mmproj_matches,
-                    model_base_name, strip_quant)  # noqa: E402
+                    model_base_name, split_of, strip_quant, strip_split)  # noqa: E402
 
 
 class NamingTest(unittest.TestCase):
@@ -33,6 +33,107 @@ class NamingTest(unittest.TestCase):
         self.assertTrue(mmproj_matches("Qwen3.5-9B-Q4_K_M.gguf", "Qwen3.5-9B-UD-mmproj.gguf"))
         self.assertFalse(mmproj_matches("Qwen3.5-9B-Q4_K_M.gguf",
                                         "DeepSeek-V4-Pro-Qwen3.5-9B-mmproj.gguf"))
+
+
+class SplitGgufTest(unittest.TestCase):
+    """分片 GGUF：只认第一片，名字/尺寸/投影匹配都要按整组看。"""
+
+    def test_split_naming(self):
+        shard1 = "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+        shard2 = "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+        self.assertEqual(split_of(shard1), (1, 2))
+        self.assertEqual(split_of(shard2), (2, 2))
+        self.assertIsNone(split_of("Qwen3.5-9B-Q4_K_M.gguf"))
+        self.assertEqual(strip_split(shard1), "Qwen4-35B-A3B-UD-Q4_K_M")
+        self.assertEqual(model_base_name(shard1), "Qwen4-35B-A3B-UD")
+        self.assertEqual(model_base_name(shard2), "Qwen4-35B-A3B-UD")
+
+    def test_mmproj_matching_with_split_and_generic(self):
+        shard1 = "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+        # 通用投影名（Unsloth 的 mmproj-F16.gguf）没有模型信息：显式选中就认
+        self.assertTrue(mmproj_matches(shard1, "mmproj-F16.gguf"))
+        self.assertTrue(mmproj_matches(shard1, "mmproj-BF16.gguf"))
+        # 带模型名的投影仍旧按名字匹配（跨模型的仍拒绝）
+        self.assertTrue(mmproj_matches(shard1, "Qwen4-35B-A3B-UD-mmproj-F16.gguf"))
+        self.assertFalse(mmproj_matches(shard1, "Qwen3.5-9B-mmproj-F16.gguf"))
+
+
+class SplitScanTest(unittest.TestCase):
+    """扫描页/模型卡：分片只展示第一片，尺寸按整组求和。"""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="panel-split-"))
+        self.addCleanup(lambda: shutil.rmtree(self.dir, ignore_errors=True))
+        self.models_dir = self.dir / "models"
+        self.models_dir.mkdir()
+        self.shard1 = self.models_dir / "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+        self.shard2 = self.models_dir / "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+        self.mm = self.models_dir / "mmproj-F16.gguf"
+        self.shard1.write_bytes(b"x" * 100)
+        self.shard2.write_bytes(b"x" * 50)
+        self.mm.write_bytes(b"x" * 10)
+        self._saved = {name: getattr(modelsidecar, name) for name in
+                       ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE")}
+        self._saved_root = modelcards.ROOT
+        modelcards.ROOT = self.dir
+        for name in ("PROMPTS_FILE", "NAMES_FILE", "VISION_FILE", "AVATARS_FILE"):
+            setattr(modelsidecar, name, self.dir / f"{name.lower()}.json")
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        modelcards.ROOT = self._saved_root
+        for name, value in self._saved.items():
+            setattr(modelsidecar, name, value)
+
+    def test_scan_marks_split_parts(self):
+        values = {"model": {"model": str(self.shard1)}, "gpu": {"mmproj": str(self.mm)}}
+        scan = modelcards.scan_models(values)
+        by_name = {f["name"]: f for f in scan["files"]}
+        self.assertTrue(by_name[self.shard1.name]["split_primary"])
+        self.assertEqual(by_name[self.shard1.name]["split_total"], 2)
+        self.assertFalse(by_name[self.shard2.name]["split_primary"])
+        self.assertEqual(by_name[self.shard2.name]["split_no"], 2)
+        # 第一片的尺寸按整组求和
+        self.assertEqual(by_name[self.shard1.name]["size"], 150)
+
+    def test_build_models_size_sums_shards(self):
+        values = {"model": {"model": str(self.shard1)}, "gpu": {"mmproj": str(self.mm)}}
+        info = models.build_models(values)["base"]
+        self.assertEqual(info["size"], 150)
+        self.assertTrue(info["vision_ok"], info["vision_reason"])
+
+
+class SplitRouteGuardTest(unittest.TestCase):
+    """新建模型卡时，第 2..N 片必须被拒绝（llama.cpp 只认第一片）。"""
+
+    def test_second_shard_rejected(self):
+        import os as _os
+        import re
+        from api import post_models
+
+        d = Path(tempfile.mkdtemp(prefix="panel-split-route-"))
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        shard2 = d / "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+        shard2.write_bytes(b"x")
+
+        class H:
+            def _error(self, msg, code):
+                return code, msg
+
+        class A:
+            ROLE_KEY_RE = re.compile(r"^[a-z0-9_]{2,32}$")
+            RESERVED_SECTIONS = set()
+            os = _os
+            as_int = staticmethod(models.as_int)
+            parse_conf = staticmethod(lambda: {})
+            all_roles = staticmethod(lambda values: {})
+            resolve_path = staticmethod(lambda rel: Path(rel))
+            split_of = staticmethod(models.split_of)
+
+        code, body = post_models.post_7_models_new(
+            H(), "/api/models/new", {"key": "qwen4b", "file": str(shard2)}, A)
+        self.assertEqual(code, 400)
+        self.assertIn("第 2/2 片", body)
 
 
 class RolesTest(unittest.TestCase):
