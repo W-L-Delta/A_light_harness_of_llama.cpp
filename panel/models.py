@@ -17,7 +17,10 @@ from modelnames import (
     mmproj_matches,
     model_base_name,
     quant_of,
+    split_files,
+    split_of,
     strip_quant,
+    strip_split,
 )
 from modelsidecar import (
     drop_role_data,
@@ -49,6 +52,9 @@ __all__ = [
     "family_of",
     "image_size",
     "mmproj_matches",
+    "split_files",
+    "split_of",
+    "strip_split",
     "model_base_name",
     "quant_of",
     "strip_quant",

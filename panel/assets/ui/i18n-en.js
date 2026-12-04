@@ -188,6 +188,8 @@ window.UI_I18N_EN = {
   "面板已关闭（模型仍在后台运行）。可以关闭此标签页了。": "Panel closed (the model keeps running in the background). You can close this tab.",
   "未设置（默认白）": "Not set (white by default)",
   "未设置（默认蓝）": "Not set (blue by default)",
+  "分片 {n}/{total}": "part {n}/{total}",
+  "通用投影（名字里没有模型信息），加载时由 llama-server 校验维度": "Generic projector (no model name in the file); llama-server validates its dimensions on load",
   "跟随设置里的默认强调色": "Follows the default accent colour in settings",
   "模型外观": "Model appearance",
   "只影响这一个模型卡在对话页的显示": "Affects only how this model card appears in the chat page",

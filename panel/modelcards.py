@@ -12,8 +12,7 @@ from config import (CONF, CONF_LOCK, HEADER_RE, KV_RE, ROOT, cfg_get,
                     resolve_path, write_conf_bytes)
 from trust import trust_policy
 
-from modelnames import (base_family_of, family_of, image_size, mmproj_matches,
-                        quant_of, strip_quant)
+from modelnames import (base_family_of, family_of, image_size, mmproj_matches, quant_of, strip_quant, split_of, split_files)
 # DATA_DIR 定义在 modelsidecar（文件路径常量在那里生成），这里导入保持 modelcards.DATA_DIR 可导出
 from modelsidecar import (DATA_DIR, load_avatars, load_names, load_prompts,  # noqa: F401
                           load_vision)
@@ -201,11 +200,19 @@ def scan_models(values: dict) -> dict:
             low = item.name.lower()
             is_mm = ("mmproj" in low) or ("projector" in low) or (".mmproj." in low)
             configured_as = configured.get(str(item.resolve()).lower(), "")
+            sp = split_of(item.name)
+            size = image_size(item)
+            if sp and sp[0] == 1:
+                size = sum(image_size(p) for p in split_files(item))
             files.append({
                 "name": item.name,
                 "rel": rel,
-                "size": image_size(item),
+                "size": size,
                 "mmproj": is_mm,
+                # 分片：llama.cpp 只认第一片（其余按命名自动加载），前端据此只展示第一片
+                "split_no": sp[0] if sp else 0,
+                "split_total": sp[1] if sp else 0,
+                "split_primary": (not sp) or sp[0] == 1,
                 "quant": quant_of(item.name),
                 "family": family_of(item.name),
                 "base_family": base_family_of(item.name),
@@ -278,6 +285,12 @@ def build_models(values: dict) -> dict:
         fa_card = cfg_get(values, section, "flash_attn",
                           cfg_get(values, "gpu", "flash_attn", "on")).strip().lower()
         tp = trust_policy(values, role)
+        # 分片 GGUF：模型卡尺寸按整组求和（只看第一片会把 33GB 的模型报成 22GB，
+        # 一键推荐/显存估算会因此过于乐观）
+        size = image_size(path) if (path and path.exists()) else 0
+        sp = split_of(rel) if rel else None
+        if sp and sp[0] == 1 and path:
+            size = sum(image_size(p) for p in split_files(path))
         models[role] = {
             "role": role,
             "builtin": bool(_info.get("builtin", True)),
@@ -292,7 +305,7 @@ def build_models(values: dict) -> dict:
             "path": str(path) if path else "",
             "exists": bool(path and path.exists()),
             "empty": not str(rel or "").strip(),
-            "size": image_size(path) if (path and path.exists()) else 0,
+            "size": size,
             "alias": cfg_get(values, "server", _info["alias_key"], "") or role,
             "section": section,
             "ngl": as_int(cfg_get(values, section, "n_gpu_layers", gpu_defaults["ngl"]), gpu_defaults["ngl"]),

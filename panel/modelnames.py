@@ -35,6 +35,44 @@ def base_family_of(name: str) -> str:
     return "other"
 
 
+# 分片 GGUF：foo-00001-of-00002.gguf（llama.cpp 的标准拆分命名；只认第一片当模型）
+SPLIT_RE = re.compile(r"[-_.](\d{5})-of-(\d{5})$", re.I)
+
+
+def split_of(filename: str):
+    """分片序号 (no, total)，1-based；不是分片返回 None。"""
+    stem = Path(str(filename or "")).stem
+    m = SPLIT_RE.search(stem)
+    if not m:
+        return None
+    no, total = int(m.group(1)), int(m.group(2))
+    if total < 2 or no < 1 or no > total:
+        return None
+    return no, total
+
+
+def strip_split(name: str) -> str:
+    """去掉 -00001-of-00002 后缀（传文件名或 stem 都可以）。"""
+    t = str(name or "")
+    if t.lower().endswith(".gguf"):
+        t = Path(t).stem
+    return SPLIT_RE.sub("", t)
+
+
+def split_files(path: Path) -> list:
+    """同一组分片的全部文件（按序号；缺失的片不返回）。"""
+    info = split_of(path.name)
+    if not info:
+        return [path]
+    _no, total = info
+    base = SPLIT_RE.sub("", path.stem)
+    out = []
+    for i in range(1, total + 1):
+        p = path.with_name("%s-%05d-of-%05d.gguf" % (base, i, total))
+        if p.exists():
+            out.append(p)
+    return out
+
 QUANT_RE = re.compile(r"[._\-]?(I?Q\d[\w]*|F16|F32|BF16|F8|MXFP4)$", re.I)
 
 
@@ -48,7 +86,7 @@ def model_base_name(filename: str) -> str:
     DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.Q4_K_M.gguf
         -> DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic
     """
-    return strip_quant(Path(str(filename or "")).stem)
+    return strip_quant(strip_split(Path(str(filename or "")).stem))
 
 
 def mmproj_matches(model_file: str, mmproj_file: str) -> bool:
@@ -61,10 +99,13 @@ def mmproj_matches(model_file: str, mmproj_file: str) -> bool:
     base = _norm_name(model_base_name(model_file))
     if not base:
         return False
-    mm_stem = re.sub(r"mmproj|projector", "", Path(str(mmproj_file or "")).stem, flags=re.I)
+    mm_stem = re.sub(r"mmproj|projector", "",
+                     strip_split(Path(str(mmproj_file or "")).stem), flags=re.I)
     mm = _norm_name(strip_quant(mm_stem))
     if not mm:
-        return False
+        # 通用投影名（mmproj-F16.gguf / mmproj-BF16.gguf）：Unsloth 的 Qwen4 就是这样，
+        # 名字里没有模型信息。用户显式选中就认，靠 llama-server 自己校验维度。
+        return True
     if base == mm:
         return True
     if mm.startswith(base):                      # 投影名多带了后缀

@@ -25,7 +25,7 @@
     const box = $("#scanBox");
     const slots = (j.slots || []).map((s) => `<option value="${esc(s.role)}">${esc(s.label)}</option>`).join("");
     // 只列主模型；投影文件由「新建模型卡」自动配对，不在这里出现
-    const files = (j.files || []).filter((f) => !f.mmproj)
+    const files = (j.files || []).filter((f) => !f.mmproj && f.split_primary !== false)
       .slice().sort((a, b) => (a.configured_as ? 1 : 0) - (b.configured_as ? 1 : 0) || b.size - a.size);
     if (!files.length) {
       box.innerHTML = '<div class="hint">' + esc(T("目录里没有 gguf 文件")) + "</div>";
@@ -34,7 +34,8 @@
     }
     box.innerHTML = files.map((f, i) => {
       const done = !!f.configured_as;
-      const tag = `<span class="scan-tag">${esc(f.quant || "?")}</span>`;
+      const tag = `<span class="scan-tag">${esc(f.quant || "?")}</span>`
+        + (f.split_total > 1 ? `<span class="scan-tag">${esc(T("分片 {n}/{total}", { n: f.split_no || 1, total: f.split_total }))}</span>` : "");
       const state = done
         ? `<span class="scan-tag ok">${esc(T("已配置 → {label}", { label: f.role_label || f.configured_as }))}</span>`
         : `<select data-slot="${i}">${slots}</select>
@@ -91,17 +92,26 @@
       const j = await r.json();
       if (r.ok) files = j.files || [];
     } catch (e) {}
-    const models = files.filter((f) => !f.mmproj);
+    const models = files.filter((f) => !f.mmproj && f.split_primary !== false);
     const mmprojs = files.filter((f) => f.mmproj);
 
     // 与后端一致的「名字+版本」规范化，用于自动配对投影
     const nrm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
     const baseName = (name) => String(name || "").replace(/\.gguf$/i, "")
+      .replace(/-\d{5}-of-\d{5}$/i, "")
       .replace(/[._-]?(I?Q\d[\w]*|F16|F32|BF16|F8|MXFP4)$/i, "");
+    // 投影名里的模型身份（去掉 mmproj/量化/扩展名后剩余的部分）；
+    // 通用投影（mmproj-F16.gguf）这项为空，靠 llama-server 启动时校验维度
+    const mmIdentity = (name) => nrm(String(name || "").replace(/\.gguf$/i, "")
+      .replace(/-\d{5}-of-\d{5}$/i, "")
+      .replace(/mmproj|projector/gi, "")
+      .replace(/[._-]?(I?Q\d[\w]*|F16|F32|BF16|F8|MXFP4)$/i, ""));
     const mmMatches = (modelFile, mmFile) => {
       const b = nrm(baseName(modelFile));
-      const m = nrm(String(mmFile || "").replace(/mmproj|projector/gi, ""));
-      return !!b && !!m && (m.indexOf(b) >= 0 || b.indexOf(m) >= 0);
+      const m = mmIdentity(mmFile);
+      if (!b) return false;
+      if (!m) return true;                 // 通用投影
+      return m.indexOf(b) >= 0 || b.indexOf(m) >= 0;
     };
 
     const mask = document.createElement("div");
@@ -193,7 +203,9 @@
     const autoPickMm = () => {
       const mf = currentModel();
       if (!mf) return;
-      const hit = mmprojs.find((f) => mmMatches(mf, f.name));
+      const generic = mmprojs.filter((f) => !mmIdentity(f.name));
+      const hit = mmprojs.find((f) => mmIdentity(f.name) && mmMatches(mf, f.name))
+        || (generic.length === 1 ? generic[0] : null);
       mmSel.value = hit ? hit.rel : "";
       syncMmHint();
     };
@@ -207,6 +219,11 @@
         return;
       }
       const mmFile = (mmprojs.find((f) => f.rel === mm) || {}).name || mm;
+      if (!mmIdentity(mmFile || mm)) {
+        mmHint.style.color = "var(--green)";
+        mmHint.textContent = T("通用投影（名字里没有模型信息），加载时由 llama-server 校验维度");
+        return;
+      }
       if (mf && !mmMatches(mf, mmFile || mm)) {
         mmHint.style.color = "var(--red)";
         mmHint.textContent = T("⚠ 该投影与模型名不匹配，加载很可能失败（确认后仍会写入）");
