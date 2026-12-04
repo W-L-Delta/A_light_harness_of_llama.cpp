@@ -223,7 +223,7 @@ There is no WinForms shell on Linux. The installer sets up a **browser entry poi
 Easiest: one command does clone + setup (arguments pass through, e.g. `| bash -s -- --backend vulkan`):
 
 ```bash
-curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/llama-local-chat/linux/scripts/install-linux.sh | bash
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/llama-local-light-harness/linux/scripts/install-linux.sh | bash
 ```
 
 > This command executes a remote script. If you want to be safer, download it, take a look, then run it:
@@ -232,7 +232,7 @@ curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delt
 You can also clone manually and run `setup-linux.sh`:
 
 ```bash
-git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-chat.git ~/llama-local \
+git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-light-harness.git ~/llama-local \
   && bash ~/llama-local/scripts/setup-linux.sh
 ```
 
