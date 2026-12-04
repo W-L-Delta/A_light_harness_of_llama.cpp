@@ -181,8 +181,9 @@ def login_html(message: str = "面板设置了访问口令") -> str:
   <h1>{msg}</h1>
   <p>在下面输入 <code>[panel] token</code>，或者直接访问
      <code>/?token=你的口令</code>。</p>
-  <form onsubmit="location.href='/?token='+encodeURIComponent(this.t.value);return false">
-    <input name="t" type="password" autocomplete="current-password" autofocus placeholder="访问口令">
+  <!-- 必须是普通 GET 表单：CSP 是 script-src 'self'，内联 onsubmit 会被浏览器拦掉 -->
+  <form method="get" action="/">
+    <input name="token" type="password" autocomplete="current-password" autofocus placeholder="访问口令">
     <button type="submit">进入</button>
   </form>
   <div class="hint">脚本/其它程序调用请带 <code>X-Panel-Token</code> 或

@@ -86,9 +86,9 @@ llama.cpp 支持把一个大模型拆成 *-00001-of-00002.gguf / *-00002-of-0000
 - 路径：`resolve()` 后必须落在 `[tools] workspace` 内
 - 审批：**判定在后端**（[approval.py](../panel/core/approval.py)），前端只负责画弹窗：
   - `POST /api/tools/check` 按工具种类 + 权限级别 + 这张卡的信任策略算出「要不要问人」
-  - 要问时 `POST /api/tools/confirm/request` 签一张**一次性票据**（绑定会话 + 工具 + 参数哈希 + 级别），
+  - 要问时 `POST /api/tools/confirm/request` 签一张**一次性票据**（绑定会话 + 工具 + 参数哈希 + 级别 + 模型卡 + 工作区），
     用户点允许后 `POST /api/tools/confirm/decide` 回填
-  - `POST /api/tools/exec` 只认票据：没票 / 过期（5 分钟）/ 被拒 / 参数被改过，一律拒绝执行
+  - `POST /api/tools/exec` 只认票据：没票 / 过期（5 分钟）/ 被拒 / 参数、工作区、级别或模型卡被改过，一律拒绝执行；工作区按 realpath+normcase 归一化后比对（末尾斜杠、大小写不误伤，真的换目录一定拒绝）
   - 「本会话始终允许」（`confirm/grant` 与 `confirm/revoke`）和「同类已问过」存在服务端
     `panel/data/approval-state.json`，不再混在客户端可整体覆盖的会话快照里
   - 全程写 `panel/data/approval.log`（asked / decided / consumed / refused / grant / revoke，JSONL + 轮转）
@@ -182,6 +182,8 @@ Permissions-Policy: camera=(), microphone=(), geolocation=()
   要收紧得先把它们改成 class，暂时不做。
 - 守卫：`tests/test_security_headers.py` 禁止内联脚本/事件处理器出现，并校验策略本身；
   `tests/test_api_smoke.py` / `tests/test_auth.py` 校验 `/`、`/chat`、401 登录页都真的带上了头。
+  登录页是动态生成的，同样不能有内联脚本或 `on*` 处理器（用普通 GET 表单提交 `/?token=` 再种 cookie），
+  由 `tests/test_security_headers.py` 的 `LoginPageCspTest` 覆盖——静态页扫描漏掉它正是这次的教训。
 
 ### 无窗口启动
 

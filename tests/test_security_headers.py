@@ -81,3 +81,25 @@ class CspPolicyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoginPageCspTest(unittest.TestCase):
+    """登录页是动态生成的，也必须遵守 script-src 'self'（不能有内联脚本/on* 处理器）。"""
+
+    def test_login_page_has_no_inline_script_or_handlers(self):
+        from core import authguard
+
+        page = authguard.login_html()
+        self.assertNotIn("<script", page.lower())
+        self.assertNotRegex(page, r"\son[a-z]+\s*=")
+        # 用普通 GET 表单提交到 /?token=，让浏览器引导流程种 cookie
+        self.assertIn('method="get"', page)
+        self.assertIn('action="/"', page)
+        self.assertIn('name="token"', page)
+
+    def test_login_page_still_explains_both_paths(self):
+        from core import authguard
+
+        page = authguard.login_html()
+        self.assertIn("/?token=", page)
+        self.assertIn("X-Panel-Token", page)
