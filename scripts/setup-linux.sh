@@ -14,6 +14,8 @@
 #     ./scripts/setup-linux.sh --backend vulkan|cpu|rocm
 #     ./scripts/setup-linux.sh --no-service  不动 systemd
 #     ./scripts/setup-linux.sh --dry-run     只打印计划
+#     ./scripts/setup-linux.sh --mirror-first  GitHub 连不上时镜像优先（API 也走镜像）
+#     也可用环境变量 LLAMA_MIRROR_FIRST=1 + LLAMA_MIRROR=https://gh-proxy.com/
 # ============================================================
 set -euo pipefail
 
@@ -23,6 +25,8 @@ BACKEND="auto"
 INSTALL_SERVICE=1
 DRY=0
 MIRROR="${LLAMA_MIRROR:-https://gh-proxy.com/}"
+# 国内直连 GitHub 不通时用：镜像优先（release 元数据 API 也走镜像）
+MIRROR_FIRST="${LLAMA_MIRROR_FIRST:-0}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -30,6 +34,7 @@ while [ $# -gt 0 ]; do
     --no-service) INSTALL_SERVICE=0; shift ;;
     --dry-run) DRY=1; shift ;;
     --mirror) MIRROR="${2:-}"; shift 2 ;;
+    --mirror-first) MIRROR_FIRST=1; shift ;;
     -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
@@ -94,6 +99,9 @@ PY
   ) || die "读取 scripts/llama-assets.json 失败"
   # release 元数据也走镜像：只镜像资产 URL 的话，被墙时脚本会在查版本这一步静默中止
   API_URL="${LLAMA_API:-$API}"
+  if [ -z "${LLAMA_API:-}" ] && [ "$MIRROR_FIRST" = "1" ] && [ -n "$MIRROR" ]; then
+    API_URL="${MIRROR%/}/$API"
+  fi
   JSON="$( [ "$DRY" = "1" ] && echo '' || curl -fsSL --max-time 40 -H 'User-Agent: llama-local-setup' "$API_URL" )" \
     || die "查询版本失败：$API_URL（可用 LLAMA_API=... 指定镜像）"
 
@@ -123,7 +131,9 @@ PY
 trap 'rm -rf "$TMP"' EXIT INT TERM
     fetch() {
       local url="$1" out="$2" p
-      for p in "" "$MIRROR"; do
+      local order=("$MIRROR" "")
+      [ "$MIRROR_FIRST" = "1" ] || order=("" "$MIRROR")
+      for p in "${order[@]}"; do
         local u="$url"; [ -n "$p" ] && u="${p%/}/$url"
         say "    下载 $(basename "$out")（${p:-直连}）…"
         if curl -fL --max-time 1800 -o "$out" "$u"; then return 0; fi
