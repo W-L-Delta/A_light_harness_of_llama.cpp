@@ -191,6 +191,8 @@ window.UI_I18N_EN = {
   "分片 {n}/{total}": "part {n}/{total}",
   "支持绝对路径；文件放在 models 目录之外也可以": "Absolute paths are fine; the file does not have to live under models",
   "MTP 投机解码": "MTP speculative decoding",
+  "自动配对投影": "Auto-match projector",
+  "已配对视觉投影：{file}": "Projector matched: {file}",
   "MTP 草稿文件": "MTP draft file",
   "额外启动参数": "Extra launch args",
   "使用模型内置 MTP 头": "Uses the model's built-in MTP head",

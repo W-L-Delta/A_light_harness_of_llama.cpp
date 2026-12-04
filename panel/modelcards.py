@@ -137,7 +137,7 @@ def as_int(value, default: int) -> int:
         return default
 
 
-def scan_models(values: dict) -> dict:
+def scan_models(values: dict, extra_dirs=None) -> dict:
     """扫描 models/ 目录（含子目录），列出所有 gguf 及它们是否已配置。
 
     归属判定只走 build_models/effective_mmproj 这一套逻辑，
@@ -166,6 +166,14 @@ def scan_models(values: dict) -> dict:
     scan_dirs = []
     if models_dir.is_dir():
         scan_dirs.append(models_dir)
+    # 调用方额外指定的目录（新建卡手填绝对路径时，先扫模型所在目录找投影）
+    for extra in list(extra_dirs or []):
+        try:
+            p = Path(str(extra))
+            if p.is_absolute() and p.is_dir() and p not in scan_dirs:
+                scan_dirs.append(p)
+        except OSError:
+            continue
     for _role, _info in models_info.items():
         dirs_for_role = []
         _path = str(_info.get("path") or "")

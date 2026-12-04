@@ -120,6 +120,7 @@ from trust import (
 from models import (
     ROLE_KEY_RE,
     RESERVED_SECTIONS,
+    mmproj_identity,
     mmproj_matches,
     split_of,
     conf_delete,

@@ -136,6 +136,30 @@ class SplitRouteGuardTest(unittest.TestCase):
         self.assertIn("第 2/2 片", body)
 
 
+class AutoMmprojTest(unittest.TestCase):
+    """手填绝对路径建的卡：扫描可以额外指定目录，投影身份能区分通用/具名。"""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="panel-amm-"))
+        self.addCleanup(lambda: shutil.rmtree(self.dir, ignore_errors=True))
+        self.model = self.dir / "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+        self.mm = self.dir / "mmproj-F16.gguf"
+        self.model.write_bytes(b"x")
+        self.mm.write_bytes(b"y")
+
+    def test_mmproj_identity(self):
+        self.assertEqual(models.mmproj_identity("mmproj-F16.gguf"), "")
+        self.assertEqual(models.mmproj_identity("Qwen3.6-35B-A3B-mmproj-F16.gguf"),
+                         "qwen3635ba3b")
+
+    def test_scan_extra_dirs_includes_projector(self):
+        values = {"model": {"model": str(self.model)}}
+        scan = modelcards.scan_models(values, extra_dirs=[str(self.dir)])
+        names = {f["name"]: f for f in scan["files"]}
+        self.assertIn(self.mm.name, names)
+        self.assertTrue(names[self.mm.name]["mmproj"])
+
+
 class MtpCardTest(unittest.TestCase):
     """模型卡的 MTP 开关：build_models 要读出开关/草稿文件/大小，扫描页要标记 mtp 文件。"""
 

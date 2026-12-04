@@ -356,6 +356,21 @@ class MtpUiTest(unittest.TestCase):
         self.assertIn("!f.mmproj && !f.mtp", js)
 
 
+class AutoMmprojUiTest(unittest.TestCase):
+    """视觉投影自动配对：按钮、接口、新建卡手填路径先扫同目录。"""
+
+    def test_button_and_api(self):
+        ui = (ROOT / "panel/ui.html").read_text(encoding="utf-8")
+        self.assertIn('id="btnAutoMmproj"', ui)
+        js = (ROOT / "panel/assets/ui/actions.js").read_text(encoding="utf-8")
+        self.assertIn("/api/model-auto-mmproj", js)
+
+    def test_new_card_scans_typed_dir(self):
+        js = (ROOT / "panel/assets/ui/render-card.js").read_text(encoding="utf-8")
+        self.assertIn("scanNearPath", js)
+        self.assertIn("/api/models/scan?dir=", js)
+
+
 class CardModalThemeTest(unittest.TestCase):
     """新建模型卡弹窗必须跟主题走：不能用写死的深色，也不能在浅色主题下变黑块。"""
 
