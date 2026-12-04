@@ -323,5 +323,14 @@ class ConsoleSectionOrderTest(unittest.TestCase):
         self.assertLess(audit, logs, "命令审计应在运行日志之前")
 
 
+class NewCardManualPathTest(unittest.TestCase):
+    "新建模型卡的手填路径：支持绝对路径、去掉粘贴带来的引号。"
+
+    def test_manual_path_hint_and_quote_strip(self):
+        js = (ROOT / "panel/assets/ui/render-card.js").read_text(encoding="utf-8")
+        self.assertIn("支持绝对路径", js)
+        self.assertIn("复制为路径", js)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -189,6 +189,7 @@ window.UI_I18N_EN = {
   "未设置（默认白）": "Not set (white by default)",
   "未设置（默认蓝）": "Not set (blue by default)",
   "分片 {n}/{total}": "part {n}/{total}",
+  "支持绝对路径；文件放在 models 目录之外也可以": "Absolute paths are fine; the file does not have to live under models",
   "通用投影（名字里没有模型信息），加载时由 llama-server 校验维度": "Generic projector (no model name in the file); llama-server validates its dimensions on load",
   "跟随设置里的默认强调色": "Follows the default accent colour in settings",
   "模型外观": "Model appearance",
