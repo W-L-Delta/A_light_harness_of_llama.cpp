@@ -21,6 +21,8 @@ def gguf_meta(path_str: str) -> dict:
     """
     empty = {"ok": False, "arch": "", "layers": 0, "heads": 0, "heads_kv": 0,
              "embd": 0, "ctx_train": 0, "experts": 0, "experts_used": 0, "file_type": 0, "has_tools": False,
+             # KV 估算用：每头 K/V 维度（有的模型 ≠ embd/heads）、每隔几层才有一个全注意力层
+             "key_len": 0, "value_len": 0, "full_attn_interval": 0,
              # 投影/模型匹配用：名字 + 视觉投影输出维度
              "name": "", "basename": "", "size_label": "", "type": "",
              "proj_dim": 0, "clip_embd": 0}
@@ -41,7 +43,8 @@ def gguf_meta(path_str: str) -> dict:
               "clip.vision.projection_dim", "clip.vision.embedding_length",
               "tokenizer.chat_template")
     wanted_suffix = (".block_count", ".head_count_kv", ".head_count",
-                     ".embedding_length", ".context_length", ".expert_count", ".expert_used_count")
+                     ".embedding_length", ".context_length", ".expert_count", ".expert_used_count",
+                     ".attention.key_length", ".attention.value_length", ".full_attention_interval")
 
     def is_wanted(name: str) -> bool:
         return name in wanted or name.endswith(wanted_suffix)
@@ -165,6 +168,13 @@ def gguf_meta(path_str: str) -> dict:
                 elif name.endswith(".expert_used_count"):
                     # MoE 每 token 激活几个专家：速度估算要用它算「激活权重」
                     out["experts_used"] = int(val or 0)
+                elif name.endswith(".attention.key_length"):
+                    out["key_len"] = int(val or 0)
+                elif name.endswith(".attention.value_length"):
+                    out["value_len"] = int(val or 0)
+                elif name.endswith(".full_attention_interval"):
+                    # 混合注意力（线性/SSM 层不存 KV）：每隔 N 层才有一个全注意力层
+                    out["full_attn_interval"] = int(val or 0)
         out["ok"] = out["layers"] > 0
     except Exception:  # noqa: BLE001
         out = dict(empty)

@@ -13,7 +13,14 @@ QUANT_BPP = (("q2", 0.36), ("q3", 0.45), ("q4", 0.58), ("q5", 0.72),
 
 
 def kv_cache_mb(meta: dict, ctx: int, ctk: str, ctv: str) -> float:
-    """KV cache 显存：ctx × 层数 × KV头 × 头维 × (K字节 + V字节)。"""
+    """KV cache 显存：ctx × KV 层数 × KV 头 × 每头维度 × (K字节 + V字节)。
+
+    两个容易估错的地方（2026-12-05 用 llama.cpp 实测校准）：
+    * 每头维度不一定是 embd/heads——Qwen3.5/3.6 的 attention.key_length 是 256，
+      而 embd/heads 只有 128；有 key_length/value_length 时优先用它们；
+    * 混合注意力模型（如 qwen35moe，full_attention_interval=4）只有每 N 层里的一层
+      存 KV，其余是线性/SSM 层。按全层算会把 KV 放大好几倍。
+    """
     layers = int(meta.get("layers") or 0)
     heads = int(meta.get("heads") or 0)
     embd = int(meta.get("embd") or 0)
@@ -21,9 +28,12 @@ def kv_cache_mb(meta: dict, ctx: int, ctk: str, ctv: str) -> float:
     if not (layers and heads and embd):
         # 退回经验公式：0.45 MiB /（1024 ctx × 1 层）
         return (ctx / 1024.0) * max(1, layers or 32) * 0.45
-    head_dim = embd / heads
-    per_token = hkv * head_dim * (KV_BYTES.get(ctk, 1.0) + KV_BYTES.get(ctv, 1.0))
-    return ctx * layers * per_token / (1024 * 1024)
+    k_dim = int(meta.get("key_len") or 0) or max(1, round(embd / heads))
+    v_dim = int(meta.get("value_len") or 0) or k_dim
+    interval = int(meta.get("full_attn_interval") or 0)
+    kv_layers = max(1, layers // interval) if interval > 1 else layers
+    per_token = hkv * (k_dim * KV_BYTES.get(ctk, 1.0) + v_dim * KV_BYTES.get(ctv, 1.0))
+    return ctx * kv_layers * per_token / (1024 * 1024)
 
 
 def compute_buffer_mb(ctx: int) -> float:
