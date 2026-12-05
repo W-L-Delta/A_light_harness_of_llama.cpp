@@ -24,6 +24,8 @@ scripts/llama.conf.ini
 panel/data/
 panel/sessions/
 *.tmp
+# GTK 外壳的单实例锁（运行时产物）
+shell/shell.lock
 # 编译用的 WebView2 托管 DLL（从本机安装目录拷进来，不入库）
 chat-app/lib/*.dll
 # 面板自动备份的 conf（运行时产物）
