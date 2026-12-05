@@ -156,7 +156,7 @@
       : ka.exists === false ? T("未注册") : !kaKnown ? T("无法查询") : (ka.enabled ? T("已启用") : T("已关闭"));
     $("#fNextRun").textContent = (kaKnown && ka.exists && ka.nextRun) ? ka.nextRun : "—";
     $("#kaWrap").title = ka.exists === false
-      ? T("计划任务 llama-keepalive 未注册")
+      ? T("计划任务 tlh-keepalive 未注册")
       : T("保活：每 3 分钟检查一次 llama-server")
         + (ka.lastRun ? T("\n上次：{time}", { time: ka.lastRun }) : "")
         + (ka.nextRun ? T("\n下次：{time}", { time: ka.nextRun }) : "");

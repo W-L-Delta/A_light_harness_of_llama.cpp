@@ -101,7 +101,7 @@ namespace LlamaChat
                     try
                     {
                         var psi = new ProcessStartInfo("schtasks",
-                            "/Change /TN llama-keepalive /DISABLE")
+                            "/Change /TN tlh-keepalive /DISABLE")
                         {
                             UseShellExecute = false,
                             CreateNoWindow = true,

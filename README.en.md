@@ -7,7 +7,7 @@
 
 LM Studio is too bulky, and llama.cpp's built-in frontend isn't pleasant to use. So I built this: a lightweight, ready-to-use local chat client that still lets you tune parameters in depth.
 
-On Windows it runs as a native window (WinForms + WebView2); **on Linux the default entry point is the browser** (`open-panel.sh` opens `127.0.0.1:8090/chat`), and the repo also ships an **optional GTK3 + WebKit2 shell** (`shell/llama_chat.py`; you install the GTK/WebKit dependencies yourself, and it is not part of the default setup flow). Chat, console, tool approvals and trust levels all share the same panel and frontend. The Linux build lives on the `linux` branch and is installed differently from Windows (`install-linux.sh` / `setup-linux.sh` + a systemd user service); see [Linux](#linux-linux-branch) below. Everything runs on your machine: no account, no cloud connection.
+On Windows it runs as a native window (WinForms + WebView2); **on Linux the default entry point is the browser** (`open-panel.sh` opens `127.0.0.1:8090/chat`), and the repo also ships an **optional GTK3 + WebKit2 shell** (`shell/tlh_shell.py`; you install the GTK/WebKit dependencies yourself, and it is not part of the default setup flow). Chat, console, tool approvals and trust levels all share the same panel and frontend. The Linux build lives on the `linux` branch and is installed differently from Windows (`install-linux.sh` / `setup-linux.sh` + a systemd user service); see [Linux](#linux-linux-branch) below. Everything runs on your machine: no account, no cloud connection.
 
 > Current version **v0.2.4** · Aimed at **everyone running LLMs locally with llama.cpp**: a single GPU with little VRAM, multiple GPUs with plenty of VRAM, and MoE setups are all supported.
 > v0.2.4: **new default appearance — white theme + blue accent** (old accent-colour semantics are migrated once); each model card can set its own display name / avatar / chat background / theme colour / accent colour in the console's "Model appearance"; the floating console's title bar follows the theme, and native menus / window titles follow the UI language; pre-release audit fixes (shell timeout, non-ASCII token, theme variables, workspace-confirmation bypass, etc.); internal modularisation refactor (no behaviour change).
@@ -43,7 +43,7 @@ and unconfigured cards fall back to "Settings → default theme / default accent
 
 ## At a glance
 
-- **Native window on Windows; browser entry point on Linux** (plus an optional GTK shell): Windows uses WinForms + WebView2; on Linux you open `127.0.0.1:8090/chat` in a browser, and the optional GTK3 + WebKit2 shell is at `shell/llama_chat.py` (install dependencies manually; it is not the installer's default entry point)
+- **Native window on Windows; browser entry point on Linux** (plus an optional GTK shell): Windows uses WinForms + WebView2; on Linux you open `127.0.0.1:8090/chat` in a browser, and the optional GTK3 + WebKit2 shell is at `shell/tlh_shell.py` (install dependencies manually; it is not the installer's default entry point)
 - **Chat / console dual panels**: switch with one click in the top bar, and **float the console out into its own window**; opened in a browser it is an ordinary web page (clicking "Console" opens a new tab)
 - **One parameter set per model card**: GPU layers, context, KV quantization, Flash Attn, vision, web access, tool limit, concurrency
 - **One-click recommendation**: reads the GGUF header + current VRAM and does the math for a single small-VRAM GPU / multiple GPUs / MoE against the real budget; a short questionnaire produces a suggested parameter set, and after a preview it writes to this card only
@@ -165,7 +165,7 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
 > Without Python the installer says so clearly, but the UI cannot start.
 
 It checks the environment (PowerShell / Python / C# compiler / WebView2 / GPU) → downloads the llama.cpp binaries
-(automatically falling back to mirrors if GitHub fails) → downloads the WebView2 managed libraries → builds `llama-chat.exe` → generates the config → runs self-checks.
+(automatically falling back to mirrors if GitHub fails) → downloads the WebView2 managed libraries → builds `tlh.exe` → generates the config → runs self-checks.
 
 Common parameters:
 
@@ -184,7 +184,7 @@ After installing, put your models in place, then:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start-llama.ps1
-.\chat-app\llama-chat.exe
+.\chat-app\tlh.exe
 ```
 
 ### Manual steps
@@ -262,12 +262,12 @@ cd ~/llama-local
 ./scripts/start-llama.sh          # start the inference service
 ./scripts/open-panel.sh           # open the UI (makes sure the panel is running)
 ./scripts/start-llama.sh --status # status
-systemctl --user status llama-server
+systemctl --user status tlh-server
 ```
 
 Linux still keeps: tool approvals, trust levels, theming / chat backgrounds, Markdown / KaTeX, image paste (browser capabilities).
 The default browser entry point has no native-window chrome (dark title bar, window-size memory); if you want a window, run the optional GTK shell manually
-(`shell/llama_chat.py` — install the GTK3 / WebKit2 Python dependencies first; the layout notes inside the script are authoritative).
+(`shell/tlh_shell.py` — install the GTK3 / WebKit2 Python dependencies first; the layout notes inside the script are authoritative).
 
 ## Configuration reference
 
@@ -340,7 +340,7 @@ to the left of the input box wraps the selected text in a code block.
 llama-local/
 ├── chat-app/            native shell (C# WinForms + WebView2)
 │   ├── src/*.cs         split by class: Program / MainForm / ConsoleForm / Dwm / WindowMemory / DarkMenuRenderer
-│   ├── build.ps1        compiles src/*.cs → llama-chat.exe
+│   ├── build.ps1        compiles src/*.cs → tlh.exe
 │   └── lib/             WebView2 managed libraries for building (not committed)
 ├── panel/               console (Python standard library, no third-party dependencies)
 │   ├── app.py           entry: routing (do_GET / do_POST) + main()

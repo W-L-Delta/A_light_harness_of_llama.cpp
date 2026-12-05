@@ -9,7 +9,7 @@
 #     1. 检查环境（PowerShell / .NET 编译器 / 显卡）
 #     2. 下载 llama.cpp 二进制（GitHub，失败自动换镜像）
 #     3. 下载 WebView2 托管库（NuGet）
-#     4. 编译 chat-app\llama-chat.exe 和 bin\windowless-runner.exe（保活启动器）
+#     4. 编译 chat-app\tlh.exe 和 bin\windowless-runner.exe（保活启动器）
 #     5. 生成 scripts\llama.conf.ini
 #     6. 自检（二进制、配置、外壳、保活启动器）
 # ============================================================
@@ -268,11 +268,11 @@ if (-not $needWv) {
 # ------------------------------------------------------------ 4. 编译外壳
 Step 4 "编译对话程序"
 
-$exe = Join-Path $Root 'chat-app\llama-chat.exe'
+$exe = Join-Path $Root 'chat-app\tlh.exe'
 if ($SkipBuild -or $DryRun -or (Test-Path $exe)) {
-    if (Test-Path $exe) { Ok "已存在：chat-app\llama-chat.exe" } else { Say "    （跳过编译）" }
+    if (Test-Path $exe) { Ok "已存在：chat-app\tlh.exe" } else { Say "    （跳过编译）" }
 } else {
-    if (Get-Process llama-chat -ErrorAction SilentlyContinue) { Die "llama-chat.exe 正在运行，请先退出" }
+    if (Get-Process tlh -ErrorAction SilentlyContinue) { Die "tlh.exe 正在运行，请先退出" }
     & (Join-Path $Root 'chat-app\build.ps1')
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { Die "编译失败" }
     Ok "已编译：$exe"
@@ -368,7 +368,7 @@ if (Test-Path $serverExe) {
     } else { Ok "llama-server.exe 已就位" }
 } else { Warn "缺 llama-server.exe"; $fail++ }
 
-if (Test-Path $exe) { Ok "llama-chat.exe 就绪" } else { Warn "缺 llama-chat.exe"; $fail++ }
+if (Test-Path $exe) { Ok "tlh.exe 就绪" } else { Warn "缺 tlh.exe"; $fail++ }
 if (Test-Path $conf) { Ok "配置文件就绪" } else { Warn "缺配置文件"; $fail++ }
 
 # WebView2 三件套（编译要 Core + WinForms，运行时还要 Loader）
@@ -396,7 +396,7 @@ if ($fail -eq 0) {
     Say "安装完成。" 'Green'
     Say ""
     Say "  启动服务：powershell -ExecutionPolicy Bypass -File scripts\start-llama.ps1"
-    Say "  打开界面：.\chat-app\llama-chat.exe"
+    Say "  打开界面：.\chat-app\tlh.exe"
     if ($DryRun) {
         Say "  后台保活：setup 会编译 bin\windowless-runner.exe 后可用"
     } elseif (Test-Path $runnerExe) {

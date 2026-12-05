@@ -79,7 +79,7 @@ def systemd_scope() -> str:
         env = dict(os.environ)
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         try:
-            done = subprocess.run(["systemctl", "--user", "is-enabled", "llama-server"],
+            done = subprocess.run(["systemctl", "--user", "is-enabled", "tlh-server"],
                                   capture_output=True, text=True, timeout=5, env=env)
             state = (done.stdout or "").strip()
             if state and "not-found" not in state:

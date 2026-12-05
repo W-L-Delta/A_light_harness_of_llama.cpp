@@ -370,7 +370,7 @@ window.UI_I18N_EN = {
   "无法查询": "unavailable",
   "已启用": "Enabled",
   "已关闭": "Disabled",
-  "计划任务 llama-keepalive 未注册": "Scheduled task llama-keepalive is not registered",
+  "计划任务 tlh-keepalive 未注册": "Scheduled task tlh-keepalive is not registered",
   "保活：每 3 分钟检查一次 llama-server": "Keep-alive: checks llama-server every 3 minutes",
   "\n上次：{time}": "\nLast: {time}",
   "\n下次：{time}": "\nNext: {time}",

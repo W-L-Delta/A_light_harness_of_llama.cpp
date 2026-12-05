@@ -11,11 +11,11 @@ def post_0_open_app(h, path, payload, A):
         return h._json({"ok": True, "started": True, "file": url})
     exe = str(A.APP_EXE)
     if not A.APP_EXE.exists():
-        return h._error("找不到 chat-app\\llama-chat.exe", 500)
+        return h._error("找不到 chat-app\\tlh.exe", 500)
     try:
-        out = A.subprocess.run(["tasklist", "/FI", "IMAGENAME eq llama-chat.exe", "/NH"],
+        out = A.subprocess.run(["tasklist", "/FI", "IMAGENAME eq tlh.exe", "/NH"],
                              capture_output=True, timeout=8, creationflags=A.CREATE_NO_WINDOW)
-        running = b"llama-chat.exe" in (out.stdout or b"")
+        running = b"tlh.exe" in (out.stdout or b"")
     except Exception:
         running = False
     if not running:

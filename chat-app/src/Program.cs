@@ -121,7 +121,7 @@ namespace LlamaChat
             {
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "llama-chat");
+                    "tlh");
                 Directory.CreateDirectory(dir);
                 return dir;
             }

@@ -7,7 +7,7 @@
 
 因为LM studio体量太大，而llama.cpp的原生前端又不好用。所以我做了这个：一个轻量、开箱即用、又能深度调参的本地对话客户端。
 
-Windows 上是原生窗口（WinForms + WebView2）；**Linux 上默认走浏览器入口**（`open-panel.sh` 打开 `127.0.0.1:8090/chat`），仓库里另带一个**可选的 GTK3 + WebKit2 外壳**（`shell/llama_chat.py`，需要自己装 GTK/WebKit 依赖，不属于 setup 默认流程）。对话、控制台、工具审批、信任等级都是同一套面板和前端。Linux 版在 `linux` 分支，安装方式与 Windows 不同（`install-linux.sh` / `setup-linux.sh` + systemd 用户服务），详见下方「[Linux](#linuxlinux-分支)」一节。全部跑在本机，不需要账号，不连云端。
+Windows 上是原生窗口（WinForms + WebView2）；**Linux 上默认走浏览器入口**（`open-panel.sh` 打开 `127.0.0.1:8090/chat`），仓库里另带一个**可选的 GTK3 + WebKit2 外壳**（`shell/tlh_shell.py`，需要自己装 GTK/WebKit 依赖，不属于 setup 默认流程）。对话、控制台、工具审批、信任等级都是同一套面板和前端。Linux 版在 `linux` 分支，安装方式与 Windows 不同（`install-linux.sh` / `setup-linux.sh` + systemd 用户服务），详见下方「[Linux](#linuxlinux-分支)」一节。全部跑在本机，不需要账号，不连云端。
 
 > 当前版本 **v0.2.4** · 面向**所有用 llama.cpp 本地跑 LLM 的用户**：单卡小显存、多卡大显存、MoE 都适用。
 > v0.2.4：**默认外观改为白色主题 + 蓝色强调色**（旧版强调色语义一次性迁移）；每张模型卡可单独设显示名 / 头像 / 聊天背景 / 主题色 / 强调色（控制台「模型外观」）；浮出控制台的标题栏跟随主题色，切换界面语言时原生菜单与窗口标题同步；发版前审计修复（shell 超时、口令含中文、主题变量、工作区确认绕过等）；内部模块化重构（不改行为）。
@@ -42,7 +42,7 @@ Windows 上是原生窗口（WinForms + WebView2）；**Linux 上默认走浏览
 
 ## 3 秒看懂
 
-- **Windows 原生窗口；Linux 默认浏览器入口**（另带可选 GTK 外壳）：Windows 用 WinForms + WebView2；Linux 用浏览器打开 `127.0.0.1:8090/chat`，可选 GTK3 + WebKit2 外壳见 `shell/llama_chat.py`（需手动装依赖，不是安装脚本默认入口）
+- **Windows 原生窗口；Linux 默认浏览器入口**（另带可选 GTK 外壳）：Windows 用 WinForms + WebView2；Linux 用浏览器打开 `127.0.0.1:8090/chat`，可选 GTK3 + WebKit2 外壳见 `shell/tlh_shell.py`（需手动装依赖，不是安装脚本默认入口）
 - **对话 / 控制台双面板**：顶栏一键切换，可以把控制台**浮出成独立窗口**；用浏览器打开时则是普通网页（点「控制台」开新标签）
 - **每张模型卡一套参数**：GPU 层数、上下文、KV 量化、Flash Attn、视觉、联网、工具上限、并发
 - **一键推荐**：读 GGUF 头 + 当前显存，单卡小显存 / 多卡 / MoE 都按实际预算算；问卷问完给一套建议参数，预览后只写这张卡
@@ -165,7 +165,7 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
 > 没有 Python 时安装脚本会明确提示，但界面无法启动。
 
 它会检查环境（PowerShell / Python / C# 编译器 / WebView2 / 显卡）→ 下载 llama.cpp 二进制
-（GitHub 失败自动换镜像）→ 下载 WebView2 托管库 → 编译 `llama-chat.exe` → 生成配置 → 自检。
+（GitHub 失败自动换镜像）→ 下载 WebView2 托管库 → 编译 `tlh.exe` → 生成配置 → 自检。
 
 常用参数：
 
@@ -184,7 +184,7 @@ setup.ps1 -DryRun
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start-llama.ps1
-.\chat-app\llama-chat.exe
+.\chat-app\tlh.exe
 ```
 
 ### 手动步骤
@@ -265,7 +265,7 @@ BACKEND=cuda   # 按实际后端改：cuda / vulkan / rocm / cpu
 if [ -d "bin/$BACKEND" ]; then mv "bin/$BACKEND" "bin/$BACKEND.old-$(date +%Y%m%d-%H%M%S)"; fi
 ./scripts/setup-linux.sh --backend "$BACKEND" --mirror-first
 systemctl --user daemon-reload
-systemctl --user restart llama-server
+systemctl --user restart tlh-server
 pkill -f 'panel/app.py' 2>/dev/null || true
 ./scripts/open-panel.sh
 ```
@@ -304,12 +304,12 @@ cd ~/llama-local
 ./scripts/start-llama.sh          # 起推理服务
 ./scripts/open-panel.sh           # 打开界面（会确保面板在跑）
 ./scripts/start-llama.sh --status # 状态
-systemctl --user status llama-server
+systemctl --user status tlh-server
 ```
 
 Linux 上仍然保留：工具审批、信任等级、主题 / 聊天背景、Markdown / KaTeX、图片粘贴（浏览器能力）。
 默认浏览器入口没有原生窗口外观（暗色标题栏、窗口尺寸记忆）；需要窗口可以手动跑可选 GTK 外壳
-（`shell/llama_chat.py`，先装 GTK3 / WebKit2 的 Python 依赖，具体排版以脚本内说明为准）。
+（`shell/tlh_shell.py`，先装 GTK3 / WebKit2 的 Python 依赖，具体排版以脚本内说明为准）。
 
 ## 配置速查
 
@@ -382,7 +382,7 @@ Linux 上仍然保留：工具审批、信任等级、主题 / 聊天背景、Ma
 llama-local/
 ├── chat-app/            原生外壳（C# WinForms + WebView2）
 │   ├── src/*.cs         按类拆开：Program / MainForm / ConsoleForm / Dwm / WindowMemory / DarkMenuRenderer
-│   ├── build.ps1        编译 src/*.cs → llama-chat.exe
+│   ├── build.ps1        编译 src/*.cs → tlh.exe
 │   └── lib/             编译用的 WebView2 托管库（不入库）
 ├── panel/               控制台（Python 标准库，无第三方依赖）
 │   ├── app.py           入口：路由分发（do_GET / do_POST）+ main()

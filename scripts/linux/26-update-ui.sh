@@ -102,7 +102,7 @@ while IFS= read -r rel; do
 done <<EOF
 $FILES
 EOF
-chmod +x "$DEST/shell/llama_chat.py" "$DEST/scripts/start-llama.sh" 2>/dev/null || true
+chmod +x "$DEST/shell/tlh_shell.py" "$DEST/scripts/start-llama.sh" 2>/dev/null || true
 
 say "3. 清理已不再引用的旧前端产物"
 # 历史版本在部署目录里留下过 chat-1.js / chat-2.js / ui-1.js 之类的
@@ -154,7 +154,7 @@ else
 fi
 
 say "5. 重启外壳与面板"
-pkill -f "$DEST/shell/llama_chat.py" 2>/dev/null && ok "已关闭旧的 GTK 窗口" || true
+pkill -f "$DEST/shell/tlh_shell.py" 2>/dev/null && ok "已关闭旧的 GTK 窗口" || true
 rm -f "$DEST/shell/shell.lock" 2>/dev/null || true
 
 panel_restarted=0

@@ -4,7 +4,7 @@
 
 ```
 ┌─────────────────────────┐        HTTP (127.0.0.1)
-│ chat-app/llama-chat.exe │  ───────────────┐
+│ chat-app/tlh.exe │  ───────────────┐
 │ WinForms + WebView2     │                 │
 │  └─ 加载 /chat 页面      │                 ▼
 └───────────┬─────────────┘      ┌──────────────────────┐
@@ -26,7 +26,7 @@
 
 | 进程 | 角色 |
 |---|---|
-| `llama-chat.exe` | 原生窗口外壳；负责起面板、确保模型在跑、窗口外观（暗色标题栏、图标、窗口位置） |
+| `tlh.exe` | 原生窗口外壳；负责起面板、确保模型在跑、窗口外观（暗色标题栏、图标、窗口位置） |
 | `pythonw app.py` | 控制台后端 + 静态文件服务 + 工具执行；**唯一**读写配置和会话的地方 |
 | `llama-server.exe` | 推理服务，OpenAI 兼容接口 |
 
@@ -152,7 +152,7 @@ extra_args = --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU
 - 控制台同样有一套：`panel/assets/ui/theme-boot.js`（读 `llama-console-palette`）+
   `theme.js` 写回缓存；`ui.css` 的 `:root` 兜底色也改成了新用户默认白/蓝
 - `chat.css` 的 `:root` 兜底色改成「新用户默认」白/蓝（不是旧的深色主题），缓存不可用时也不黑
-- 外壳把上次主题存 `%LOCALAPPDATA%\llama-chat\theme.txt`（bg,fg,accent），
+- 外壳把上次主题存 `%LOCALAPPDATA%\tlh\theme.txt`（bg,fg,accent），
   主窗口和浮出的控制台窗口都用它铺 `BackColor` / `WebView2.DefaultBackgroundColor`，
   收到新主题时同时更新，重启/浮出都不会先闪一下默认深色
 
@@ -224,8 +224,8 @@ Permissions-Policy: camera=(), microphone=(), geolocation=()
 
 | 计划任务 | 作用 |
 |---|---|
-| `llama-keepalive` | 每 3 分钟 `start-llama.ps1 -EnsureRunning`，服务挂了自动拉起 |
-| `llama-chat`（可选） | 让对话程序脱离调用者进程树启动，避免被连带杀掉 |
+| `tlh-keepalive` | 每 3 分钟 `start-llama.ps1 -EnsureRunning`，服务挂了自动拉起 |
+| `tlh`（可选） | 让对话程序脱离调用者进程树启动，避免被连带杀掉 |
 
 ## 看门狗与自愈
 
