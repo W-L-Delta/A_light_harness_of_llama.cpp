@@ -145,6 +145,18 @@ check("splitIndex 非法 keep 按 1 处理", () => {
   assert.strictEqual(P.splitIndex(turns(3), "abc"), 4);
 });
 
+// ---- inNativeShell：决定设置里要不要出现「控制台」入口 ----
+check("inNativeShell 有任一桥就算原生壳", () => {
+  assert.strictEqual(P.inNativeShell(true, false), true);
+  assert.strictEqual(P.inNativeShell(false, true), true);
+  assert.strictEqual(P.inNativeShell(true, true), true);
+});
+check("inNativeShell 纯浏览器为 false", () => {
+  assert.strictEqual(P.inNativeShell(false, false), false);
+  assert.strictEqual(P.inNativeShell(0, null), false);
+  assert.strictEqual(P.inNativeShell(undefined, undefined), false);
+});
+
 if (process.exitCode) {
   console.error(`\n有断言失败（通过 ${passed} 项）`);
 } else {

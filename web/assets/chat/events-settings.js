@@ -68,6 +68,11 @@
       </div>
       <div class="hintx" id="toolHint">—</div>
       <div class="hintx" id="modelPromptHint">—</div>
+      <div class="fld" id="sConsoleRow" hidden>
+        <label data-i18n="控制台">控制台</label>
+        <div class="rowline"><button id="sOpenConsole" type="button" data-i18n="打开控制台">打开控制台</button></div>
+        <div class="hintx" data-i18n="浏览器模式没有外壳工具栏：模型、参数、服务状态都在控制台里。">浏览器模式没有外壳工具栏：模型、参数、服务状态都在控制台里。</div>
+      </div>
     </div>
     <div class="dlg-f">
       <button class="danger" id="sDelete" data-i18n="删除当前工作区">删除当前工作区</button><span class="spacer"></span>
@@ -114,7 +119,21 @@
     $("sUserAvatarImg").src = "/assets/avatars/user.png";
   };
 
-  $("openSettings").addEventListener("click", () => { fillSettings(); setMask.style.display = "flex"; });
+  // 纯浏览器里没有外壳工具栏，把「控制台」入口放进设置。
+  // 每次打开重算：GTK 壳是在页面加载后才注入 __llamaShell，早判会判错。
+  function updateConsoleEntry() {
+    const row = $("sConsoleRow");
+    if (!row) return;
+    const wv = window.chrome && window.chrome.webview;
+    row.hidden = inNativeShell(!!window.__llamaShell, !!wv);
+  }
+  $("sOpenConsole").onclick = () => openConsole();
+
+  $("openSettings").addEventListener("click", () => {
+    fillSettings();
+    updateConsoleEntry();
+    setMask.style.display = "flex";
+  });
 
   // 旧路径工作区迁入入口：复用 migrateDialog，正常保存流程不受影响
   let migrateLegacyBusy = false;

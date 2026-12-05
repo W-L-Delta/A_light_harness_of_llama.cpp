@@ -63,6 +63,12 @@ function looksLikeCode(text) {
     return hit / lines.length >= 0.6;
   }
 
+// 是否跑在原生外壳里：Windows 壳只有 WebView2 桥，GTK 壳注入 __llamaShell。
+// 纯浏览器两者都没有 —— 这种情况下聊天页要把「控制台」入口放进设置里。
+function inNativeShell(hasShellBridge, hasWebView) {
+  return !!(hasShellBridge || hasWebView);
+}
+
 // 一轮 = 一条 user 消息（assistant / tool 都算在同一轮里）
 function countTurns(msgs) {
   return (msgs || []).filter((m) => m.role === "user").length;
@@ -115,4 +121,5 @@ function estimateTokens(convRef, from) {
   window.ctxCut = ctxCut;
   window.countTurns = countTurns;
   window.splitIndex = splitIndex;
+  window.inNativeShell = inNativeShell;
 })();
