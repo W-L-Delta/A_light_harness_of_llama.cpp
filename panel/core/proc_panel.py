@@ -1,14 +1,13 @@
-"""面板进程基础：本地 HTTP JSON 客户端、面板存活探测、PID 存活与 systemd 作用域。"""
+"""面板进程基础：本地 HTTP JSON 客户端、面板存活探测、PID 存活。"""
 from __future__ import annotations
 
 import ctypes
 import json
 import os
-import subprocess
-import time
 import urllib.request
 
 from core.panelpaths import IS_WIN, log
+from core.systemd import systemd_scope, unit_state  # noqa: F401  （兼容旧导入）
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -61,31 +60,3 @@ def pid_alive(pid: int) -> bool:
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
 
-_SYSTEMD_SCOPE = {"value": "", "at": 0.0}
-
-
-def systemd_scope() -> str:
-    """返回 "user" 或 "system"。
-
-    setup-linux.sh 安装的是用户级单元（systemctl --user），而早期步骤脚本装的
-    是系统级单元（需要 sudoers）。这里先探测用户级，探测不到再回落到系统级。
-    """
-    now = time.time()
-    cached = _SYSTEMD_SCOPE.get("value")
-    if cached and now - float(_SYSTEMD_SCOPE.get("at") or 0) < 60:
-        return str(cached)
-    scope = "system"
-    if not IS_WIN:
-        env = dict(os.environ)
-        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-        try:
-            done = subprocess.run(["systemctl", "--user", "is-enabled", "tlh-server"],
-                                  capture_output=True, text=True, timeout=5, env=env)
-            state = (done.stdout or "").strip()
-            if state and "not-found" not in state:
-                scope = "user"
-        except Exception:  # noqa: BLE001
-            scope = "system"
-    _SYSTEMD_SCOPE["value"] = scope
-    _SYSTEMD_SCOPE["at"] = now
-    return scope

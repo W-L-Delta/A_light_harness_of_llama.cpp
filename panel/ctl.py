@@ -26,6 +26,7 @@ from core.panelproc import (CACHE_TYPES, health, keepalive_state, last_eval,
                             loaded_model, pid_alive, pool_cfg,
                             pool_instance_info, server_port)
 from core.panelsess import chat_cfg, tools_state, web_cfg
+from core.systemd import monotonic_uptime, unit_state
 from core.tuning import SAMPLING_KEYS
 from core.workspace import normalize_workspace  # noqa: F401  (保持与 app 原导入一致)
 from models import (
@@ -228,6 +229,29 @@ def load_conf_for_state() -> tuple[dict, str]:
                 "（当前按默认值显示；写配置前请先检查该文件是否损坏）")
 
 
+def resolve_pid_uptime() -> tuple[int, int]:
+    """PID 与已运行秒数。
+
+    先读 PID 文件（脚本手动启动会写）；systemd 前台启动没有文件时直接问单元，
+    否则服务明明在跑，面板却一直显示 PID=0、uptime=0。
+    """
+    try:
+        pid = int(PID_FILE.read_text(encoding="utf-8-sig").strip())
+        already = int(time.time() - PID_FILE.stat().st_mtime)
+        if pid > 0:
+            return pid, max(0, already)
+    except (OSError, ValueError):
+        pass
+    if not IS_WIN:
+        try:
+            state = unit_state()
+        except Exception:  # noqa: BLE001
+            return 0, 0
+        if state.get("active") == "active" and int(state.get("main_pid") or 0) > 0:
+            return int(state["main_pid"]), monotonic_uptime(int(state.get("since_monotonic") or 0))
+    return 0, 0
+
+
 def build_state() -> dict:
     values, warning = load_conf_for_state()
     if warning:
@@ -237,17 +261,7 @@ def build_state() -> dict:
     alive = health(port)
     loaded = loaded_model(port) if alive else None
 
-    pid = 0
-    try:
-        pid = int(PID_FILE.read_text(encoding="utf-8-sig").strip())
-    except (OSError, ValueError):
-        pid = 0
-
-    uptime = 0
-    try:
-        uptime = int(time.time() - PID_FILE.stat().st_mtime)
-    except OSError:
-        pass
+    pid, uptime = resolve_pid_uptime()
 
     models_all = build_models(values)
     # 所有槽位都给前端：没有模型文件的槽位由前端显示成「空卡槽」，

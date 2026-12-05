@@ -10,10 +10,11 @@ from pathlib import Path
 
 from config import cfg_get, parse_conf, update_conf
 from core.panelhwinfo import decode_bytes
-from core.panelpaths import CREATE_NO_WINDOW, IS_WIN, LAUNCHER, LOGS, log
+from core.panelpaths import CREATE_NO_WINDOW, IS_WIN, LAUNCHER, LOGS, SCRIPTS, log
 # http_json / systemd_scope 的实现在 proc_panel；这里 import 回来是给 core.proc_server
 # 的调用方用的（v0.2.5 顺手删掉了没人用的 _OPENER / _SYSTEMD_SCOPE 再导出）。
 from core.proc_panel import http_json, systemd_scope
+from core.systemd import UNIT, unit_state
 from models import all_roles, as_int
 
 CACHE_TYPES = {"f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"}
@@ -35,13 +36,32 @@ def conf_set_active(role: str) -> None:
     update_conf({"models": {"active": role}})
 
 
+def launcher_fallback(action: str, role: str = "") -> list | None:
+    """systemd 不可用时退回启动脚本；没有脚本就返回 None。
+
+    main 分支没有 scripts/start-llama.sh，所以必须先判存在。
+    """
+    launcher = SCRIPTS / "start-llama.sh"
+    if not launcher.exists():
+        return None
+    base = ["bash", str(launcher)]
+    if action == "stop":
+        return base + ["--stop"]
+    if action == "start":
+        return base + ["--ensure"]
+    if action == "restart":
+        return base + ["--restart"]
+    if action == "switch" and role:
+        return base + [f"--{role}"]
+    return None
+
+
 def control_cmd(action: str, role: str = "") -> list:
     """返回「启动/停止/重启/切换」要执行的命令。
 
     Windows：交给 start-llama.ps1（行为与以前完全一致）。
-    Linux：服务由 systemd 管理，这里只调用 systemctl；
-           切换模型先改配置里的 [models] active，再 restart。
-           需要在 /etc/sudoers.d 里给这几个 systemctl 动词放行（20 脚本会装）。
+    Linux：默认走 systemd；单元被 mask / 根本没装 / 没有 user bus 时**回退启动脚本**，
+           否则一次 mask 就能让面板的启停全部失效（2026-12 实测踩过）。
     """
     if IS_WIN:
         if action == "switch" and role:
@@ -60,9 +80,21 @@ def control_cmd(action: str, role: str = "") -> list:
     verb = {"switch": "restart", "restart": "restart", "start": "start", "stop": "stop"}[action]
     if action == "switch" and role:
         conf_set_active(role)
-    if systemd_scope() == "user":
-        return ["systemctl", "--user", verb, "tlh-server"]
-    return ["sudo", "-n", "systemctl", verb, "tlh-server"]
+
+    state = unit_state()
+    if state["usable"]:
+        base = ["systemctl", "--user"] if state["scope"] == "user" else ["sudo", "-n", "systemctl"]
+        return [*base, verb, UNIT]
+
+    fallback = launcher_fallback(action, role)
+    if fallback:
+        log(f"systemd 不可用（{state['reason']}），回退启动脚本：{' '.join(fallback)}")
+        return fallback
+
+    # 两条路都没有：把命令原样交出去，让 job 日志里留下 systemctl 的原文
+    log(f"systemd 不可用（{state['reason']}），且没有 scripts/start-llama.sh 可回退")
+    base = ["systemctl", "--user"] if state["scope"] == "user" else ["systemctl"]
+    return [*base, verb, UNIT]
 
 
 def ensure_ps1_bom(path: Path) -> None:
@@ -230,7 +262,11 @@ def keepalive_state(force: bool = False) -> dict:
     return data
 
 def keepalive_state_linux() -> dict:
-    prefix = ["systemctl", "--user"] if systemd_scope() == "user" else ["systemctl"]
+    scope = systemd_scope()
+    if scope == "none":
+        return {"exists": False, "enabled": False, "state": "none",
+                "error": "没有可用的 systemd 会话（无 user bus，sudo 也没有免密）"}
+    prefix = ["systemctl", "--user"] if scope == "user" else ["systemctl"]
     try:
         en = subprocess.run([*prefix, "is-enabled", "tlh-server"],
                             capture_output=True, timeout=8)

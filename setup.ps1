@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 #  TL Harness 一键安装
 #
 #  用法（在项目根目录）：
@@ -35,6 +35,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$fail = 0        # 各步骤累计的失败项；step 2 的下载降级也会记在这里
 $Root = Split-Path $PSScriptRoot -Parent
 if (-not (Test-Path (Join-Path $Root 'panel\app.py'))) {
     # 脚本被放在根目录时的情形
@@ -116,9 +117,9 @@ function Invoke-WithMirror {
             Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
         }
     }
-    Die "下载失败（所有源都不可用）：$lastErr"
+    # 抛异常而不是 Die：让 step 2 的 catch 能降级，继续装后面的外壳与面板
+    throw "下载失败（所有源都不可用）：$lastErr"
 }
-
 # ------------------------------------------------------------ 1. 环境
 Step 1 "检查环境"
 
@@ -158,6 +159,9 @@ if (Test-Path $serverExe) {
 } elseif ($SkipDownload) {
     Warn "指定了 -SkipDownload，跳过下载（此时缺 llama-server.exe）"
 } else {
+    # 下载失败只降级、不中断：旧版直接 Die，网络不通时外壳和面板都装不上。
+    # 只吞「下载/查版本」这类网络错误；SHA 校验失败仍然抛出去（可能是被篡改）。
+    try {
     # 注意：/releases/latest 有时指向没有二进制的版本（如 v1.0.0），
     # 所以按时间倒序列出，选第一个真正带 Windows 包的版本。
     if (-not (Test-Path $AssetsPath)) {
@@ -176,7 +180,7 @@ if (Test-Path $serverExe) {
             $cand = $r.assets | Where-Object { $_.name -match $pat } | Select-Object -First 1
             if ($cand) { $rel = $r; $pkg = $cand; break }
         }
-        if (-not $pkg) { Die "近 30 个版本里都没有 Windows $Backend 包，试试 -Backend vulkan" }
+        if (-not $pkg) { throw "近 30 个版本里都没有 Windows $Backend 包，试试 -Backend vulkan" }
     }
     if ($rel) {
         $ver = $rel.tag_name
@@ -207,6 +211,15 @@ Expand-Archive -Path $tmp2 -DestinationPath $binDir -Force
         Ok "解压到 bin\$Backend"
     } else {
         Say "    （dry-run：跳过实际下载）"
+    }
+    } catch {
+        if ($_.Exception.Message -like '下载失败*' -or $_.Exception.Message -like '近 30 个版本*') {
+            Warn $_.Exception.Message
+            Warn "llama.cpp 没准备好：继续安装外壳与面板，联网后重跑 setup.ps1 补齐二进制"
+            $fail++
+        } else {
+            throw
+        }
     }
 }
 
@@ -353,7 +366,6 @@ if (Test-Path $conf) {
 # ------------------------------------------------------------ 6. 自检
 Step 6 "自检"
 
-$fail = 0
 if (Test-Path $serverExe) {
     if (-not $DryRun) {
         # llama-server 把版本打到 stderr，走 cmd 避免 PowerShell 把它当错误
@@ -407,3 +419,6 @@ if ($fail -eq 0) {
 } else {
     Say "还有 $fail 项没完成，按上面提示处理后重跑 setup.ps1。" 'Yellow'
 }
+
+# 降级不等于成功：让调用方（脚本/CI）能看出「装完了但还差东西」
+if ($fail -gt 0) { exit 1 }
