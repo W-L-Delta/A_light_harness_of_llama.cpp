@@ -155,6 +155,7 @@ def tuning_reference(role: str = "") -> dict:
     hw = hardware_snapshot(exclude_role=role)
     layers = int(meta.get("layers") or 0)
     experts = int(meta.get("experts") or 0)
+    experts_used = int(meta.get("experts_used") or 0)
     ctx_train = int(meta.get("ctx_train") or 0)
     ngl = as_int(info.get("ngl"), 0)
     ctx = as_int(info.get("ctx"), 0)
@@ -338,6 +339,7 @@ def recommend_card(payload: dict) -> dict:
     weights_mb = (info.get("size") or 0) / (1024 * 1024)
     layers = int(meta.get("layers") or 0) or 99
     experts = int(meta.get("experts") or 0)
+    experts_used = int(meta.get("experts_used") or 0)
 
     mmproj_mb = 0.0
     vision = False
@@ -398,7 +400,9 @@ def recommend_card(payload: dict) -> dict:
     if bench.get("tps") and abs(int(bench.get("ctx") or 0) - ctx) <= max(4096, ctx // 4):
         tps, tps_src = float(bench["tps"]), "实测（近似配置）"
     else:
-        tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe)
+        active_mb = weights_mb * experts_used / experts if (experts and experts_used) else 0.0
+        tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe,
+                                    active_mb=active_mb)
 
     # 质量档：参数量 × 量化（经验值）
     pb = estimate_params_b(weights_mb, info.get("quant"))
