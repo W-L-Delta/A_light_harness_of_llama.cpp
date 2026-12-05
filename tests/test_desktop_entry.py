@@ -32,6 +32,20 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertIn("open-panel.sh", self.wrapper)
         self.assertIn("pgrep -f", self.wrapper)
 
+    def test_wrapper_starts_panel_before_shell(self):
+        # 用户反馈：双击图标先弹壳、报“无法连接到网址”，必须开终端才连上。
+        # 入口要先起面板（--no-open），再开壳；面板起不来才走浏览器。
+        self.assertIn('open-panel.sh" --no-open', self.wrapper)
+        self.assertIn("panel_up", self.wrapper)
+        panel = (ROOT / "scripts" / "open-panel.sh").read_text(encoding="utf-8")
+        self.assertIn("--no-open", panel)
+        self.assertIn('if [ "$NO_OPEN" = 1 ]', panel)
+
+    def test_shell_retries_after_load_failure(self):
+        shell = (ROOT / "shell" / "tlh_shell.py").read_text(encoding="utf-8")
+        self.assertIn("fail_tries", shell)
+        self.assertIn("timeout_add_seconds", shell)
+
     def test_installer_puts_icon_on_desktop(self):
         self.assertIn("xdg-user-dir DESKTOP", SETUP)
         self.assertIn('mkdir -p "$DESKTOP_DIR"', SETUP)
