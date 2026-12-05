@@ -87,25 +87,34 @@ def pick_offload(weights_mb: float, kv_total_mb: float, layers: int, experts: in
 def estimate_tps(weights_mb: float, gpu_name: str, ngl: int, layers: int,
                  nmoe: int, active_mb: float = 0.0,
                  ram_bw_gbs: float = 0.0) -> tuple[float, str]:
-    """按显存带宽粗估 tok/s；返回 (tps, 来源说明)。
+    """按显存/内存带宽粗估 tok/s；返回 (tps, 来源说明)。
 
-    MoE 模型每个 token 只读「激活专家」那部分权重。如果知道激活参数量
-    （active_mb），就用它算；专家下 CPU 时带宽利用率很低，实测（Qwen4 A3B
-    Q4，320 GB/s 卡）12–18 tok/s，折合系数约 0.06。不知道就退回全量权重的
-    旧公式，并在来源里说明。
+    MoE 每个 token 只读「激活权重」，但**没上卡的那部分层（以及 nmoe 下 CPU 的专家）
+    要从内存读**——以前只要给了 active_mb 就按全 GPU 带宽算，ngl=7/41、nmoe=0 的
+    方案也能算出 170 tok/s（用户实测同一张卡只有 19–21）。现在按上卡份额拆成
+    显存/内存两段串行相加。
     """
     bw = 320.0 if "5060" in (gpu_name or "") else 300.0
     if active_mb and active_mb > 0:
-        if nmoe and ram_bw_gbs > 0:
-            # roofline：专家走内存、注意力走显存，两段串行相加；实测利用率约 0.5
-            cpu_gb = active_mb / 1024 * 0.9
-            gpu_gb = max(0.01, active_mb / 1024 * 0.1)
-            sec = cpu_gb / ram_bw_gbs + gpu_gb / bw
-            return (round(0.5 / max(1e-6, sec), 1),
-                    "按激活参数 + 内存带宽粗估（含专家下 CPU）")
-        eff = 0.06 if nmoe else 0.55
-        return (round(bw / max(0.1, active_mb / 1024) * eff, 1),
-                "按激活参数粗估" + ("（含专家下 CPU）" if nmoe else ""))
+        if nmoe:
+            # 专家下 CPU：GPU 只剩注意力/输出层，按 gpu_share 的同一口径折
+            share = max(0.02, 1.0 - 0.9 * (nmoe / max(1, layers)))
+            src = "按激活参数 + 显存/内存带宽粗估（专家下 CPU）"
+        else:
+            share = min(1.0, (ngl / layers) if layers else 0.0)
+            src = "按激活参数 + 显存/内存带宽粗估"
+            if share < 0.9:
+                src += "（部分层上卡）"
+        share = min(1.0, share)
+        cpu_gb = active_mb / 1024 * (1.0 - share)
+        gpu_gb = active_mb / 1024 * share
+        ram = ram_bw_gbs if ram_bw_gbs > 0 else 40.0
+        if cpu_gb > 0 and ram_bw_gbs <= 0:
+            src += "，内存带宽按默认 40 GB/s"
+        sec = cpu_gb / ram + gpu_gb / bw
+        # 实测利用率：纯 GPU 约 0.55；有 CPU 段时约 0.5（内存带宽吃不满）
+        util = 0.55 if cpu_gb <= 0 else 0.50
+        return (round(util / max(1e-6, sec), 1), src)
     # 部分上卡不该一刀切 0.5：按实际上卡比例打折；>=90% 视为全上卡
     share = min(1.0, ngl / layers) if layers else 0.0
     if share >= 0.9:
@@ -145,6 +154,20 @@ def params_b(weights_mb: float, quant: str) -> float:
     if not weights_mb:
         return 0.0
     return (weights_mb * 1024 * 1024) / (quant_bpp(quant) * 1e9)
+
+
+def active_weights_mb(weights_mb: float, experts: int, experts_used: int,
+                      label: str, quant: str) -> float:
+    """每 token 实际要读的权重（MB）。
+
+    两个来源取大的：`总权重 × 激活专家比例` 与「名字里的 A3B × 量化 bpp」。
+    只看比例会漏掉共享专家/注意力那部分——Qwen4 35B-A3B 的 8/256 只折出 ~1.0 GB，
+    而 A3B 实际约 3B 参数（~1.7 GB），把速度估高 70%。
+    """
+    ratio = (weights_mb * experts_used / experts) if (experts and experts_used) else 0.0
+    ab = active_params_b(label)
+    named = (ab * 1e9 * quant_bpp(quant) / (1024 * 1024)) if ab else 0.0
+    return max(ratio, named)
 
 
 def quality_tier(params_billions: float) -> str:
