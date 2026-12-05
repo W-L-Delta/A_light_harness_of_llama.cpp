@@ -230,19 +230,41 @@ def load_conf_for_state() -> tuple[dict, str]:
                 "（当前按默认值显示；写配置前请先检查该文件是否损坏）")
 
 
+def _read_comm(pid: int) -> str:
+    try:
+        return Path(f"/proc/{int(pid)}/comm").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def _pid_looks_like_server(pid: int) -> bool:
+    """PID 文件可能是上次运行的残留：只认「活着、且确实是 llama-server」的 PID。
+
+    PID 会被复用：旧文件里的号被别的进程接走后，旧实现会拿那个进程的启动时间
+    当服务 uptime、拿它的 /proc 算工作集。Linux 实测出现过 PID=10979 / uptime=22h
+    而真正的 llama-server 是 6581（2026-12-05 验收报告）。Windows 侧只做存活检查。
+    """
+    if pid <= 0 or not pid_alive(pid):
+        return False
+    if IS_WIN:
+        return True
+    return _read_comm(pid).startswith("llama-server")
+
+
 def resolve_pid_uptime() -> tuple[int, int]:
     """PID 与已运行秒数。
 
     先读 PID 文件（脚本手动启动会写）；systemd 前台启动没有文件时直接问单元，
     否则服务明明在跑，面板却一直显示 PID=0、uptime=0。
     """
+    pid, already = 0, 0
     try:
         pid = int(PID_FILE.read_text(encoding="utf-8-sig").strip())
         already = int(time.time() - PID_FILE.stat().st_mtime)
-        if pid > 0:
-            return pid, max(0, already)
     except (OSError, ValueError):
-        pass
+        pid, already = 0, 0
+    if pid > 0 and _pid_looks_like_server(pid):
+        return pid, max(0, already)
     if not IS_WIN:
         try:
             state = unit_state()
