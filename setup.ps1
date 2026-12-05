@@ -368,11 +368,16 @@ Step 6 "自检"
 
 if (Test-Path $serverExe) {
     if (-not $DryRun) {
-        # llama-server 把版本打到 stderr，走 cmd 避免 PowerShell 把它当错误
-        $v = (cmd /c "`"$serverExe`" --version 2>&1" | Select-Object -First 1)
+        # llama-server 把版本打到 stderr，走 cmd 避免 PowerShell 把它当错误。
+        # 注意：不能把 cmd 的输出直接接 `Select-Object -First 1`——那会提前终止子进程，
+        # $LASTEXITCODE 被改写成 -1，于是「明明打印了版本」也被判成起不来。
+        # 先把完整输出和退出码接住，再取首行。
+        $verOut = cmd /c "`"$serverExe`" --version 2>&1"
+        $verCode = $LASTEXITCODE
+        $v = @($verOut | Where-Object { $_ } | Select-Object -First 1)
         # 只看文件存不存在不够：缺 cudart/vulkan DLL 的 exe 也在，但 --version 会失败。
-        if ($LASTEXITCODE -ne 0) {
-            Warn "llama-server 起不来（exit $LASTEXITCODE）：$v"
+        if ($verCode -ne 0 -or -not ($v -match 'version')) {
+            Warn "llama-server 起不来（exit $verCode）：$v"
             Warn "  多半是缺运行库：确认 bin/<backend> 下有 cudart*.dll / vulkan-1.dll；" +
                  "或改用 -Backend vulkan / cpu 重装"
             $fail++
