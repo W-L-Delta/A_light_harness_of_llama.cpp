@@ -7,7 +7,7 @@ ROOT="${LLAMA_CPP_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 PORT="${LLAMA_PANEL_PORT:-8090}"
 URL="http://127.0.0.1:$PORT/chat"
 
-up() { curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1; }
+up() { curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/ping" >/dev/null 2>&1; }
 
 if ! up; then
   mkdir -p "$ROOT/logs"

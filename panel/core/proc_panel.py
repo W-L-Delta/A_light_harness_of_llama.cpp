@@ -12,9 +12,14 @@ from core.systemd import systemd_scope, unit_state  # noqa: F401  （兼容旧�
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def panel_running(host: str, port: int) -> bool:
+    """面板是否在跑。
+
+    用 /api/ping 而不是 /api/state：后者冷启动要跑 nvidia-smi、读 GGUF 头，
+    1.5 秒超时经常误判成「没起来」，于是重复拉起一个面板。
+    """
     try:
-        data = http_json(f"http://127.0.0.1:{port}/api/state", 1.5)
-        return isinstance(data, dict) and "models" in data and "server" in data
+        data = http_json(f"http://127.0.0.1:{port}/api/ping", 1.5)
+        return isinstance(data, dict) and bool(data.get("ok"))
     except Exception:  # noqa: BLE001
         return False
 
