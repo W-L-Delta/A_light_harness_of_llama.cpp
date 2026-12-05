@@ -4,14 +4,19 @@
 """
 from __future__ import annotations
 
+import csv
 import ctypes
+import io
 import json
+import os
+import re
 import subprocess
 import time
 from pathlib import Path
 
 from config import PANEL_DIR, cfg_get
 from core import atomicfile
+from core.gguf import gguf_meta
 from core.panelpaths import CREATE_NO_WINDOW, IS_WIN
 
 def decode_bytes(b: bytes) -> str:
@@ -26,10 +31,71 @@ def decode_bytes(b: bytes) -> str:
 VRAM_CACHE = PANEL_DIR / "data" / "pool-vram.json"
 
 
-def _cpu_moe(values: dict, role: str) -> bool:
+_NMOE_RE = re.compile(r"--n-cpu-moe(?:=|\s+)(\d+)")
+_NMOE_FLAG_RE = re.compile(r"--n-cpu-moe(?:\s|=|$)")
+
+
+def _extra_args(values: dict, role: str) -> str:
     section = "gpu" if role == "base" else role
-    extra = cfg_get(values, section, "extra_args", "")
-    return "--cpu-moe" in extra or "--override-tensor" in extra
+    return str(cfg_get(values, section, "extra_args", "") or "")
+
+
+def _nmoe_count(extra: str) -> int | None:
+    """解析 ``--n-cpu-moe`` 的层数。
+
+    None = 没有这个参数；-1 = 有 flag 但没带值（配置写坏了，按全部专家下 CPU 保守估）。
+    """
+    m = _NMOE_RE.search(extra or "")
+    if m:
+        return int(m.group(1))
+    return -1 if _NMOE_FLAG_RE.search(extra or "") else None
+
+
+def _cpu_moe(values: dict, role: str) -> bool:
+    """这张卡是否把 MoE 专家放到 CPU（--cpu-moe / --n-cpu-moe N / override-tensor）。
+
+    推荐自己写的就是 ``--n-cpu-moe N``，必须和 ``--cpu-moe`` 一样被识别，
+    否则 8GB 卡会被估成 33GB 显存。
+    """
+    extra = _extra_args(values, role)
+    return ("--cpu-moe" in extra or "--override-tensor" in extra
+            or _nmoe_count(extra) is not None)
+
+
+def _model_layers(info: dict) -> int:
+    """模型层数：优先用调用方给的，其次读 GGUF 头（gguf_meta 自己带缓存）。"""
+    try:
+        layers = int((info or {}).get("layers") or 0)
+    except (TypeError, ValueError):
+        layers = 0
+    if layers > 0:
+        return layers
+    try:
+        meta = gguf_meta(str((info or {}).get("path") or ""))
+        return int((meta or {}).get("layers") or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _moe_weights_split(values: dict, role: str, info: dict) -> tuple[float, float, float]:
+    """MoE 卸载时权重怎么分：(GPU 占比, 内存占比, 内存侧 KV 的层数基准)。
+
+    - ``--cpu-moe`` / ``--override-tensor``：专家整块下 CPU，沿用实测口径
+      （GPU 约文件体积的 5%，内存约 90%；KV 层数基准保持原来的 48 层经验值）。
+    - ``--n-cpu-moe N``：只有前 N 层的专家下 CPU，按 N/层数 线性折算——比例 1 时
+      正好退化成 ``--cpu-moe`` 的 0.05/0.9；注意力/输出层仍按比例留在 GPU。
+    """
+    extra = _extra_args(values, role)
+    if "--cpu-moe" in extra or "--override-tensor" in extra:
+        return 0.05, 0.9, 48.0
+    nmoe = _nmoe_count(extra)
+    if nmoe is None:
+        return 1.0, 0.0, 0.0
+    layers = _model_layers(info)
+    ratio = 1.0
+    if nmoe >= 0 and layers > 0:
+        ratio = max(0.0, min(1.0, nmoe / float(layers)))
+    return max(0.05, 1.0 - 0.95 * ratio), 0.9 * ratio, float(layers or 48)
 
 
 def estimate_vram_mb(values: dict, role: str, info: dict) -> int:
@@ -37,35 +103,32 @@ def estimate_vram_mb(values: dict, role: str, info: dict) -> int:
 
     q4_0 KV 的经验系数是 0.45 MiB /（1024 ctx × 1 层）——用本机 9B
     ctx 65536 / ngl 35 实测约 1.0 GB 反推出来的。
-    ``--cpu-moe``（或 override-tensor 把专家放 CPU）时权重不在显存里，
-    只算 KV；否则权重按文件大小算（保守）。
+    MoE 把专家放 CPU（``--cpu-moe`` / ``--n-cpu-moe N`` / override-tensor）时
+    权重按比例折算，不再把整个文件算进显存。
     """
     ctx = float(info.get("ctx") or 0)
     ngl = float(info.get("ngl") or 0)
     kv_mb = (ctx / 1024.0) * ngl * 0.45
     size_mb = (info.get("size") or 0) / (1024 * 1024)
-    if _cpu_moe(values, role):
-        # --cpu-moe 只把「专家」放内存；注意力/输出层仍在显存，
-        # 实测约占文件体积的 5%（20.6 GB 的 3.6 实测约 1.1 GB）
-        weights_mb = size_mb * 0.05
-    else:
-        weights_mb = size_mb
+    gpu_frac, _, _ = _moe_weights_split(values, role, info)
+    weights_mb = size_mb * gpu_frac
     return int(weights_mb + kv_mb)
 
 
 def estimate_ram_mb(values: dict, role: str, info: dict) -> int:
     """粗估某个实例占多少系统内存。
 
-    - ``--cpu-moe``：专家权重整块放在内存里，约占文件 90%
+    - MoE 专家下 CPU：专家权重按 ``--n-cpu-moe N``（N/层数）或 ``--cpu-moe``
+      （整块 90%）放在内存里，没上 GPU 的层 KV 也在内存里
     - 普通模型：权重走 mmap（页面缓存，可回收），只按 10% 计工作集
-    - 两层 KV：cpu-moe 时没上显存的那部分层 KV 也在内存里（按 48 层估）
     """
     size_mb = (info.get("size") or 0) / (1024 * 1024)
     ctx = float(info.get("ctx") or 0)
     ngl = float(info.get("ngl") or 0)
-    if _cpu_moe(values, role):
-        weights = size_mb * 0.9
-        kv = (ctx / 1024.0) * max(0.0, 48.0 - ngl) * 0.45
+    _, ram_frac, kv_layers = _moe_weights_split(values, role, info)
+    if ram_frac > 0:
+        weights = size_mb * ram_frac
+        kv = (ctx / 1024.0) * max(0.0, kv_layers - ngl) * 0.45
     else:
         weights = size_mb * 0.1
         kv = 0.0
@@ -120,6 +183,83 @@ def gpu_process_mem(force: bool = False) -> dict:
 
 
 _CH_CACHE = {"at": 0.0, "data": None}
+
+
+def _linux_process_names(pids) -> dict:
+    out = {}
+    for pid in pids:
+        try:
+            comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            comm = ""
+        if comm:
+            out[pid] = comm
+            continue
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            continue
+        args = [a for a in raw.decode("utf-8", "replace").split("\0") if a]
+        if args:
+            out[pid] = os.path.basename(args[0])
+    return out
+
+
+def _windows_process_names(pids) -> dict:
+    try:
+        done = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True,
+                              timeout=8, creationflags=CREATE_NO_WINDOW)
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {}
+    try:
+        for row in csv.reader(io.StringIO(decode_bytes(done.stdout))):
+            if len(row) < 2:
+                continue
+            try:
+                pid = int(row[1].strip())
+            except (TypeError, ValueError):
+                continue
+            if pid in pids and row[0].strip():
+                out[pid] = row[0].strip()
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
+_PROC_NAME_CACHE = {"at": 0.0, "key": frozenset(), "data": {}}
+PROC_NAME_TTL = 15.0
+
+
+def process_names(pids, force: bool = False) -> dict:
+    """把 PID 解析成进程名（pid→name，取不到的 PID 不放进结果）。
+
+    nvidia-smi 的 compute-apps 只给 PID，界面需要名字才好认。这里只做展示，
+    不参与「是不是本机服务」的判断——那个必须按 PID 排除。Windows 一次
+    ``tasklist`` 批量解析，Linux 读 /proc/<pid>/comm（再退 cmdline）。
+    结果缓存 15 秒：/api/tuning-reference 每 2.5s 轮询一次，不缓存就是每轮
+    都拉一遍进程表。
+    """
+    wanted = set()
+    for raw in pids or ():
+        try:
+            pid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if pid > 0:
+            wanted.add(pid)
+    if not wanted:
+        return {}
+    now = time.time()
+    cache = _PROC_NAME_CACHE
+    if (not force and cache["key"] and (now - cache["at"]) < PROC_NAME_TTL
+            and wanted <= cache["key"]):
+        return {pid: cache["data"][pid] for pid in wanted if pid in cache["data"]}
+    found = _linux_process_names(wanted) if not IS_WIN else _windows_process_names(wanted)
+    cache["at"] = now
+    cache["key"] = frozenset(wanted)
+    cache["data"] = dict(found)
+    return found
 
 
 def memory_channels(force: bool = False) -> dict:
