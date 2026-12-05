@@ -440,3 +440,5 @@
   .maxtok-info{font-size:11px;color:var(--dim2);padding:0 2px;text-align:left;line-height:1.3}
   .conv-actions{display:flex;flex-direction:column;gap:6px;margin:2px 0 10px}
   .conv-actions button{text-align:left}
+
+.perm-menu .it.disabled { opacity: .45; cursor: not-allowed; }
