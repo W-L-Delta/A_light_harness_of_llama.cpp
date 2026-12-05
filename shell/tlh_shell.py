@@ -216,6 +216,7 @@ def main():
 
         def make_view():
             v = WebKit.WebView()
+            fail_tries = {"n": 0}
 
             try:
                 ucm = v.get_user_content_manager()
@@ -227,6 +228,7 @@ def main():
             def on_load_changed(_v, ev):
                 if ev != WebKit.LoadEvent.FINISHED:
                     return
+                fail_tries["n"] = 0   # 成功加载后重置自动重试计数
                 js = ("window.__llamaShell=function(m){try{"
                       "window.webkit.messageHandlers.llama.postMessage(JSON.stringify(m));"
                       "}catch(e){}};")
@@ -268,6 +270,12 @@ def main():
 
             def on_fail(_view, _evt, uri, error):
                 log("加载失败 %s: %s" % (uri, getattr(error, "message", error)))
+                # 面板可能比外壳晚几秒才起来：自动重试，别留一个死掉的错误页。
+                # 桌面入口现在会先起面板，但手动启动/重启面板时也会走到这里。
+                fail_tries["n"] += 1
+                if fail_tries["n"] <= 20:
+                    GLib.timeout_add_seconds(
+                        2, lambda: (_view.load_uri(uri), False)[1])
 
             def on_decide(view, decision, decision_type):
                 """主框架导航只允许本地面板与 data:/about:，其余交给新窗口。
