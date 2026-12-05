@@ -316,7 +316,7 @@
       : "";
     const brandName = $("brandName");
     if (brandName) {
-      const label = skin.title || "llama.cpp";
+      const label = skin.title || "TL Harness";
       brandName.textContent = label;
       brandName.title = model ? (label + " · " + model) : label;
     }

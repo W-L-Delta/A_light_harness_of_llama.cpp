@@ -210,7 +210,7 @@ namespace LlamaChat
         internal static void ApplyConsoleLang(bool en)
         {
             if (consoleForm == null || consoleForm.IsDisposed) return;
-            try { consoleForm.Text = en ? "llama.cpp Console" : "llama.cpp 控制台"; } catch { }
+            try { consoleForm.Text = en ? "TL Harness Console" : "TL Harness 控制台"; } catch { }
         }
 
         /// <summary>读 conf 里的 [panel] token；没配就返回空串（默认行为不变）。</summary>

@@ -21,7 +21,7 @@ LOG = os.path.join(HERE, "shell.log")
 LOCK = os.path.join(HERE, "shell.lock")
 CHAT_URL = "http://127.0.0.1:8090/chat"
 CONSOLE_URL = "http://127.0.0.1:8090/"
-TITLE = "llama.cpp 本地对话"
+TITLE = "TL Harness"
 WMCLASS = "llama-chat"
 _WINDOWS = []   # create 信号打开的额外窗口，保持引用防止被回收
 
@@ -274,7 +274,7 @@ def main():
             if float_win["win"] is not None:
                 float_win["win"].present()
                 return
-            w = Gtk.Window(title="llama.cpp 控制台")
+            w = Gtk.Window(title="TL Harness 控制台")
             w.set_default_size(1280, 860)
             try:
                 w.set_wmclass(WMCLASS, WMCLASS)
@@ -284,7 +284,7 @@ def main():
                 console.get_parent().remove(console)     # 从 notebook 摘下来
             hb = Gtk.HeaderBar()
             hb.set_show_close_button(True)
-            hb.props.title = "llama.cpp 控制台"
+            hb.props.title = "TL Harness 控制台"
             dock_btn = Gtk.Button(label="收回")
             dock_btn.connect("clicked", lambda *_: do_dock())
             hb.pack_start(dock_btn)

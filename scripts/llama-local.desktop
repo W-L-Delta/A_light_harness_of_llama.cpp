@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=llama.cpp 对话与控制台
-Name[en]=llama.cpp Chat & Console
+Name=TL Harness
+Name[en]=TL Harness
 Comment=本地大模型对话界面（打开浏览器）
 Comment[en]=Local LLM chat UI in your browser
 # 安装脚本会把路径改成真实位置

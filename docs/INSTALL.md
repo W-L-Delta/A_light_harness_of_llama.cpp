@@ -1,6 +1,6 @@
 # 安装契约（Windows / Linux 共用）
 
-> 两个发行包**仍然分开**：Windows 包（`llama-local-chat-vX.Y.Z.zip`）不带 Linux 脚本，
+> 两个发行包**仍然分开**：Windows 包（`TLH-vX.Y.Z.zip`）不带 Linux 脚本，
 > Linux 包（`...-linux.zip`）带 `setup-linux.sh` / systemd 单元 / 桌面入口。
 > 这份文档约束的是**两个安装器的行为约定**，不是打包方式。
 

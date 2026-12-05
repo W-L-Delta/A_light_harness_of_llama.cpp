@@ -1,4 +1,4 @@
-// ConsoleForm.cs —— 程序内的 llama.cpp 控制台（再开一个 WebView2，指向面板 8090）
+// ConsoleForm.cs —— 程序内的 TL Harness 控制台（再开一个 WebView2，指向面板 8090）
 
 using System;
 using System.Drawing;
@@ -31,7 +31,7 @@ namespace LlamaChat
             string[] savedTheme = Program.ReadTheme();
             Color startBg = HexColor(savedTheme.Length > 0 ? savedTheme[0] : "",
                                      Color.FromArgb(255, 255, 255));
-            Text = Program.ReadLangEn() ? "llama.cpp Console" : "llama.cpp 控制台";
+            Text = Program.ReadLangEn() ? "TL Harness Console" : "TL Harness 控制台";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1024, 720);                         // 首次是小窗
             MinimumSize = new Size(900, 600);
@@ -91,7 +91,7 @@ namespace LlamaChat
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "控制台打开失败：" + ex.Message, "llama.cpp 控制台",
+                MessageBox.Show(this, "控制台打开失败：" + ex.Message, "TL Harness 控制台",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }

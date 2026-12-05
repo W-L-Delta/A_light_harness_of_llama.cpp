@@ -3,7 +3,7 @@
 # 安装：cp scripts/llama-server.service ~/.config/systemd/user/
 #       systemctl --user daemon-reload
 #       systemctl --user enable --now llama-server
-Description=llama.cpp server (llama-local-chat)
+Description=TL Harness (llama-local-light-harness)
 After=network.target
 
 [Service]

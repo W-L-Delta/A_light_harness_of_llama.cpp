@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  llama-local-chat · Linux 一键安装（clone + setup）
+#  TL Harness · Linux 一键安装（clone + setup）
 #
 #  一条命令：
 #     curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/W-L-Delta/llama-local-light-harness/linux/scripts/install-linux.sh | bash

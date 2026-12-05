@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  llama-local-chat · Linux 安装（在已 clone 的仓库里运行）
+#  TL Harness · Linux 安装（在已 clone 的仓库里运行）
 #
 #  做四件事：
 #    1. 检查依赖（python3 / curl）
@@ -265,6 +265,6 @@ cat <<EOF
   起服务：    $ROOT/scripts/start-llama.sh
               （或用 systemd：systemctl --user start llama-server）
   开界面：    $ROOT/scripts/open-panel.sh
-              （或从应用菜单点「llama.cpp 对话与控制台」）
+              （或从应用菜单点「TL Harness」）
   看状态：    $ROOT/scripts/start-llama.sh --status
 EOF

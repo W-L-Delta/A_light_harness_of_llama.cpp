@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  llama-local-chat · Linux 启动脚本
+#  TL Harness · Linux 启动脚本
 #
 #  用法：
 #     ./scripts/start-llama.sh                 启动（已在跑则不动）

@@ -74,7 +74,7 @@ def fatal(message: str) -> int:
     log("错误: " + message.replace("\n", " | "))
     try:
         import tkinter.messagebox as messagebox
-        messagebox.showerror("llama.cpp 控制台", message)
+        messagebox.showerror("TL Harness 控制台", message)
     except Exception:  # noqa: BLE001
         pass
     return 1
