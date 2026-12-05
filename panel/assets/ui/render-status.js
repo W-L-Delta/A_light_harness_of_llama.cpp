@@ -100,46 +100,73 @@
 
     if (d.memory && d.memory.total_gb) {
       const m = d.memory;
-      const pct = Math.min(100, m.percent || Math.round((m.used_gb / m.total_gb) * 100));
-      $("#ramVal").textContent = PRIVACY ? T("已隐藏") : `${m.used_gb} / ${m.total_gb} GB (${pct}%)`;
-      const ramSegPool = (d.pool && d.pool.enabled) ? Object.values(d.pool.instances || {}) : [];
+      const totalGb = Number(m.total_gb) || 0;
+      const usedGb = Math.max(0, Math.min(totalGb, Number(m.used_gb) || 0));
+      const cacheGb = Math.max(0, Math.min(totalGb - usedGb, Number(m.cached_gb) || 0));
+      const freeGb = Math.max(0, totalGb - usedGb - cacheGb);
+      const pct = Math.min(100, m.percent || (totalGb ? Math.round(usedGb / totalGb * 100) : 0));
+      $("#ramVal").textContent = PRIVACY ? T("已隐藏") : `${usedGb} / ${totalGb} GB (${pct}%)`;
+      const rb = $("#ramBar");
       const rseg = $("#ramSeg");
       const rlegend = $("#ramLegend");
-      const rb = $("#ramBar");   // 必须在下面的分支之前声明（曾放在后面，常驻分支直接 TDZ 报错）
-      if (ramSegPool.length && rseg && rlegend) {
+      const ramPool = (d.pool && d.pool.enabled) ? Object.values(d.pool.instances || {}) : [];
+      if (rseg && rlegend) {
         const colors = ["#4f9dff", "#2fbf8f", "#e0a33a", "#c76bff", "#ff7b72", "#6bd5e0"];
+        const usedColor = pct >= 93
+          ? "linear-gradient(90deg,#d9534f,#ef6b6b)"
+          : pct >= 85 ? "linear-gradient(90deg,#d99a2b,#f0b64b)"
+            : "linear-gradient(90deg,var(--accent-strong),var(--accent))";
+        rseg.innerHTML = "";
+        rlegend.innerHTML = "";
+        rlegend.style.display = "flex";
         let racc = 0;
-        const totalMb = (m.total_gb || 0) * 1024;
-        rseg.innerHTML = ""; rlegend.innerHTML = ""; rlegend.style.display = "flex";
-        ramSegPool.forEach((inst, i) => {
+        const addSeg = (gb, color) => {
+          if (!(gb > 0.05) || totalGb <= 0) return;
+          const w = Math.min(100 - racc, gb / totalGb * 100);
+          if (!(w > 0)) return;
+          const el = document.createElement("i");
+          el.style.width = w + "%";
+          el.style.background = color;
+          rseg.appendChild(el);
+          racc += w;
+        };
+        const addLegend = (color, html) => rlegend.insertAdjacentHTML("beforeend",
+          '<span><b style="background:' + color + '"></b>' + html + "</span>");
+        let instGb = 0;
+        // 常驻多实例：先画每个实例的 RSS（它们是「已用」的一部分）
+        ramPool.forEach((inst, i) => {
           const mb = inst.ram_measured_mb || inst.ram_est_mb || 0;
-          // 只有真在跑的实例才画进分段：没启动的不占内存，画进去会把「其余/空闲」压成 0
-          if (inst.running) {
-            const w = totalMb > 0 ? Math.min(100 - racc, (mb / totalMb) * 100) : 0;
-            if (w > 0) {
-              const el = document.createElement("i");
-              el.style.width = w + "%";
-              el.style.background = colors[i % colors.length];
-              rseg.appendChild(el);
-              racc += w;
-            }
-          }
-          rlegend.insertAdjacentHTML("beforeend",
-            '<span><b style="background:' + colors[i % colors.length] + '"></b>' +
+          if (inst.running) { instGb += mb / 1024; addSeg(mb / 1024, colors[i % colors.length]); }
+          addLegend(colors[i % colors.length],
             esc(inst.label) + " · " + Math.round(mb) + " MiB" +
-            ((inst.ram_measured_mb || inst.ram_mb) ? "" : esc(T("（估算）"))) + " · :" + inst.port +
-            (inst.running ? "" : esc(T("（未运行）"))) + "</span>");
+            ((inst.ram_measured_mb || inst.ram_mb) ? "" : esc(T("（估算）"))) +
+            " · :" + inst.port + (inst.running ? "" : esc(T("（未运行）"))));
         });
-        rlegend.insertAdjacentHTML("beforeend",
-          '<span><b style="background:var(--line-strong)"></b>' + esc(T("其余/空闲 {pct}%", { pct: Math.max(0, 100 - racc).toFixed(0) })) + "</span>");
-        if (rb) rb.style.width = "0%";
-      } else {
-        if (rseg) rseg.innerHTML = "";
-        if (rlegend) { rlegend.innerHTML = ""; rlegend.style.display = "none"; }
+        const otherUsed = Math.max(0, usedGb - instGb);
+        if (instGb > 0.05) {
+          addSeg(otherUsed, usedColor);
+          addLegend(usedColor, esc(T("其它已用 {gb} GB", { gb: otherUsed.toFixed(1) })));
+        } else {
+          addSeg(usedGb, usedColor);
+          addLegend(usedColor, esc(T("已用 {gb} GB", { gb: usedGb.toFixed(1) })));
+        }
+        if (cacheGb > 0.05) {
+          // 可回收缓存画斜纹：它是「能还回来」的内存，和已用区分开（mmap 的模型文件在这）
+          const cacheBg = "repeating-linear-gradient(45deg,var(--line2) 0 3px,transparent 3px 6px)";
+          addSeg(cacheGb, cacheBg);
+          addLegend(cacheBg, esc(T("可回收缓存 {gb} GB", { gb: cacheGb.toFixed(1) })));
+        }
+        addLegend("var(--line-strong)", esc(T("空闲 {gb} GB", { gb: freeGb.toFixed(1) })));
+        if (rb) { rb.style.width = "0%"; rb.className = ""; }
+      } else if (rb) {
+        rb.style.width = pct + "%";
+        rb.className = pct >= 93 ? "crit" : pct >= 85 ? "hot" : "";
       }
-      rb.style.width = pct + "%";
-      rb.className = pct >= 93 ? "crit" : pct >= 85 ? "hot" : "";
-      $("#ramProc").textContent = m.proc_gb ? T("llama-server 工作集 {gb} GB", { gb: m.proc_gb }) : "";
+      const procTxt = m.proc_gb ? T("llama-server 工作集 {gb} GB", { gb: m.proc_gb }) : "";
+      const cacheTxt = cacheGb >= 1
+        ? T("可回收缓存 {gb} GB：mmap 的模型文件算在这里，需要内存时会自动让出", { gb: cacheGb.toFixed(1) })
+        : "";
+      $("#ramProc").textContent = [procTxt, cacheTxt].filter(Boolean).join(" · ");
     }
 
     // Linux 版：面板由 systemd 守护，不要让用户从页面里关掉
