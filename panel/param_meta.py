@@ -1,0 +1,63 @@
+# -*- coding: utf-8 -*-
+"""参数生效方式：restart（写进 llama-server 命令行）/ request（随每次请求）/ display（纯显示）。
+
+为什么单独一份：控制台原来把这些参数混在一个「模型参数」板块里，用户分不清
+改完要不要重启。生效方式是**数据**，不是排版——前端按这个字段分栏，
+测试按它做守卫，以后加参数不会又混回去。
+
+注意：采样参数（temp/top_p/...）看着像请求级，其实是启动参数
+（start-llama.sh 把它们映射成 --temp / --top-p ...），这里必须标 restart。
+"""
+from __future__ import annotations
+
+RESTART = "restart"
+REQUEST = "request"
+DISPLAY = "display"
+
+PARAM_APPLIES = {
+    # ---- 启动参数：写进命令行，改完要「应用并重启」 ----
+    "n_gpu_layers": RESTART,
+    "ctx_size": RESTART,
+    "threads": RESTART,
+    "parallel": RESTART,
+    "cache_type_k": RESTART,
+    "cache_type_v": RESTART,
+    "flash_attn": RESTART,
+    "mmproj": RESTART,          # 视觉投影（以及那张卡的 vision 开关）
+    "mtp": RESTART,
+    "mtp_model": RESTART,
+    "extra_args": RESTART,
+    "temp": RESTART,
+    "top_p": RESTART,
+    "top_k": RESTART,
+    "min_p": RESTART,
+    "presence_penalty": RESTART,
+    "frequency_penalty": RESTART,
+    "repeat_penalty": RESTART,
+    "repeat_last_n": RESTART,
+    "dry_multiplier": RESTART,
+    # ---- 请求参数：前端每次请求带上 / 下次请求生效 ----
+    "max_tokens": REQUEST,
+    "tools_level": REQUEST,
+    "web": REQUEST,
+    # ---- 纯显示 ----
+    "label": DISPLAY,
+    "avatar": DISPLAY,
+    "theme": DISPLAY,
+    "background": DISPLAY,
+}
+
+# 前端分栏时用的分组顺序与标题（中文源文，英文词条在 ui 的 i18n 里）
+GROUPS = (
+    (RESTART, "启动参数（改完要重启）"),
+    (REQUEST, "请求参数（保存即生效）"),
+    (DISPLAY, "外观（即时生效）"),
+)
+
+
+def applies_of(key: str) -> str:
+    return PARAM_APPLIES.get(str(key), RESTART)
+
+
+def group_of(key: str) -> str:
+    return applies_of(key)
