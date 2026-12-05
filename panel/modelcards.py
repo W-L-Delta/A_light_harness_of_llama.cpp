@@ -29,7 +29,9 @@ TOOL_LEVELS = ("off", "read", "write", "full")
 
 
 ROLES = [
-    ("base", "Qwen3.5 9B", "-Base"),
+    # 显示名不再写死（以前 base 固定叫 "Qwen3.5 9B"，用户换模型后名字还不变）；
+    # 实际名字由 build_models 从配置的文件名推导，用户自定义名走 sidecar 的 display_name
+    ("base", "", "-Base"),
 ]
 ROLE_FILE_KEY = {
     "base": "model",
@@ -90,6 +92,12 @@ def all_roles(values: dict) -> dict:
     """
     roles = {}
     for r, label, sw in ROLES:
+        if not label:
+            # 内置槽位的显示名从配置里的文件名推导；没配就留空（前端显示「空卡槽」）
+            _rel = cfg_get(values, "model", ROLE_FILE_KEY.get(r, ""), "")
+            if _rel:
+                _stem = Path(str(_rel).replace("\\", "/").split("/")[-1]).stem
+                label = strip_quant(_stem) or _stem
         roles[r] = {"label": label, "switch": sw, "file_key": ROLE_FILE_KEY[r],
                     "alias_key": ROLE_ALIAS_KEY[r], "builtin": True}
     model_sec = values.get("model") or {}
@@ -258,6 +266,10 @@ def build_models(values: dict) -> dict:
         section = model_section(role)
         rel = cfg_get(values, "model", _info["file_key"], "")
         path = resolve_path(rel) if rel else None
+        if not label and rel:
+            # 从实际配置的文件名推名字；没配模型就留空，前端会显示「空卡槽」
+            _stem = Path(str(rel).replace("\\", "/").split("/")[-1]).stem
+            label = strip_quant(_stem) or _stem
         low = rel.lower()
         # 注意顺序：DeepSeek-R1 的权重是 Qwen3 蒸馏，文件名里同时含 qwen，必须先判 deepseek
         family = family_of(rel)
