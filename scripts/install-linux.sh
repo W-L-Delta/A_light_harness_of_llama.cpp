@@ -43,7 +43,9 @@ fi
 if [ -d "$DIR/.git" ]; then
   say "  已有仓库，更新到 $REF：$DIR"
   git -C "$DIR" fetch origin "$REF" --depth 1 || die "拉取失败：$REF（网络或 ref 不存在）"
-  git -C "$DIR" checkout -q FETCH_HEAD || die "切换到 $REF 失败"
+  # 用 -B 落回本地分支：直接 checkout FETCH_HEAD 会变成 detached HEAD，
+  # 之后 git pull / git status 全是「not on any branch」（L-12）。
+  git -C "$DIR" checkout -q -B "$BRANCH" FETCH_HEAD || die "切换到 $REF 失败"
 else
   say "  克隆到 $DIR（ref $REF）"
   git clone --depth 1 --branch "$REF" "$REPO" "$DIR" || die "克隆失败：$REPO ($REF)"
