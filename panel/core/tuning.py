@@ -421,6 +421,10 @@ def recommend_card(payload: dict) -> dict:
     meta = gguf_meta(info.get("path") or "")
     cur = card_settings(values, role)
     ans = payload.get("answers") or {}
+    # 这张卡的量化格式（build_models 从文件名解析，和扫描页同一口径）：
+    # 反推参数量、质量档、激活权重都按真实量化算；以前字段缺失只能按 Q4 的
+    # 0.58 bpp 硬估，Q5/Q8/F16 的卡参数量与质量/速度都会失真（审计 P2-22）。
+    quant = str(info.get("quant") or "")
 
     purposes = [p for p in (ans.get("purposes") or ["chat"]) if p in PURPOSE_PROFILES] or ["chat"]
     purpose = next((p for p in PURPOSE_ORDER if p in purposes), "chat")
@@ -553,7 +557,7 @@ def recommend_card(payload: dict) -> dict:
         active_mb = active_weights_mb(
             weights_mb, experts, experts_used,
             str(info.get("label") or "") + " " + str(info.get("file") or ""),
-            str(info.get("quant") or ""),
+            quant,
         )
         tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe,
                                     active_mb=active_mb,
@@ -562,8 +566,8 @@ def recommend_card(payload: dict) -> dict:
             # MoE 但既没有激活专家数、名字里也没有 A3B：宁可说「待实测」也不给错数
             tps, tps_src = 0.0, "MoE 激活参数未知，先跑一次对话测速"
 
-    # 质量档：参数量 × 量化（经验值）
-    pb = estimate_params_b(weights_mb, info.get("quant"))
+    # 质量档：参数量 × 量化（经验值）；量化取这张卡文件名里的真实格式
+    pb = estimate_params_b(weights_mb, quant)
     tier = quality_tier(pb)
 
     peak = need_mb(ngl, nmoe)

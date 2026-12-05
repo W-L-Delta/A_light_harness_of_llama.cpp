@@ -29,6 +29,7 @@ import re
 import secrets
 import threading
 import time
+from pathlib import Path
 
 import tools as local_tools
 from core.panelpaths import DATA_DIR, log
@@ -209,17 +210,23 @@ def _kind(name: str) -> str:
 
 
 def _outside(path_text, workspace: str) -> bool:
-    """和前端 outsideWorkspace 同语义：相对路径算工作区内，绝对路径要落在沙箱根下。"""
+    """路径是否越出工作区（和前端 outsideWorkspace 同语义）。
+
+    相对路径先按工作区拼成绝对路径，再走 realpath 后比较；绝对路径同样先 realpath。
+    以前只对「看起来是绝对路径」的字符串做判断，``../../etc/passwd`` 这种相对穿越
+    一律当成工作区内 —— 宽松（只问高危）模式下越界写因此被算成 mid、不弹窗（审计 P2-20）。
+    解析失败一律按越界处理（fail closed）。
+    """
     raw = str(path_text or "").strip()
     if not raw or not workspace:
         return False
-    p = raw.replace("\\", "/")
-    looks_abs = (len(p) > 2 and p[0].isalpha() and p[1] == ":") or p.startswith("//") or p.startswith("/")
-    if not looks_abs:
-        return False
     try:
-        return not inside(workspace, raw, resolve=False)
-    except Exception:  # noqa: BLE001
+        root = Path(workspace).expanduser()
+        target = Path(raw).expanduser()
+        if not target.is_absolute():
+            target = root / target
+        return not inside(root, target)
+    except (OSError, RuntimeError, ValueError):
         return True
 
 

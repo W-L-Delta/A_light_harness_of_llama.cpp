@@ -351,6 +351,10 @@ def build_models(values: dict) -> dict:
             "exists": bool(path and path.exists()),
             "empty": not str(rel or "").strip(),
             "size": size,
+            # 量化格式（来自文件名，和扫描页/信任判定用同一个 quant_of 口径）：
+            # tuning 按它反推参数量、算质量档和激活权重；缺了就只能按 Q4 的 0.58 bpp
+            # 硬估，Q5/Q8/F16 的卡参数量/速度都会失真（审计 P2-22）。
+            "quant": quant_of(Path(str(rel).replace("\\", "/")).name) if rel else "",
             "alias": cfg_get(values, "server", _info["alias_key"], "") or role,
             "section": section,
             "ngl": as_int(cfg_get(values, section, "n_gpu_layers", gpu_defaults["ngl"]), gpu_defaults["ngl"]),

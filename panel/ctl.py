@@ -65,12 +65,15 @@ def apply_tool_config(payload: dict) -> dict:
             raise ValueError(f"无法展开用户目录：{ws}") from None
         if not target.is_absolute():
             raise ValueError(f"工作区必须是绝对路径：{ws}")
+        # 受保护目录（系统目录 / 家目录本身及其上级 / 盘符根）无论存不存在都拒绝：
+        # 以前只在「不存在、要新建」的分支里检查，直接传一个已存在的 C:\Windows
+        # 或家目录就能把它设成工具工作区（审计 P2-21）。
+        reason = _protected_path_reason(target)
+        if reason:
+            raise ValueError(reason)
         if not target.is_dir():
             # 工作区本来就是「用来放文件的目录」，不存在就建出来，别为难用户；
             # 但和 fs_mkdir 用同一套安全边界，别让接口变成任意建目录。
-            reason = _protected_path_reason(target)
-            if reason:
-                raise ValueError(reason)
             try:
                 target.mkdir(parents=True, exist_ok=True)
             except OSError as exc:

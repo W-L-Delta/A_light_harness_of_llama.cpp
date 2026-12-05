@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 
 from core.fetch import web_fetch
+from core.panelhwinfo import decode_bytes
 from core.paths import inside, resolve_path
 from core.platform import IS_WIN
 # 这三个名字属于 tools 模块的对外表面：路由与 ctl/panelsess 通过
@@ -292,7 +293,10 @@ def _run_shell(cmd: str, workspace: str) -> tuple[int, str, bool]:
                 code = -9
             timed_out = True
         try:
-            body = Path(log_path).read_text(encoding="utf-8", errors="replace")
+            # 子进程输出不保证是 UTF-8：中文 Windows 的 PowerShell/命令行按 cp936
+            # 写管道，固定 utf-8 解码会把整段中文变成乱码。统一走 decode_bytes
+            # （utf-8 → gbk 回退），编辑操作仍然严格只认 UTF-8（见 edit）。
+            body = decode_bytes(Path(log_path).read_bytes())
         except OSError:
             body = ""
         return code, body, timed_out
@@ -345,7 +349,9 @@ def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None =
             if target.stat().st_size > MAX_READ_BYTES:
                 return _err(name, f"文件太大（{target.stat().st_size} B），请用 grep 或分段读",
                             "用 grep 定位行号，再用 read 的 offset/limit 分段读")
-            text = target.read_text(encoding="utf-8", errors="replace")
+            # 文件内容同样可能是中文 Windows 的 GBK/ANSI：统一 decode_bytes，
+            # 避免读出来的汉字全变 U+FFFD（edit 仍然严格拒绝非 UTF-8，不会把文件写坏）。
+            text = decode_bytes(target.read_bytes())
             offset = max(1, int(args.get("offset") or 1))
             limit = max(1, int(args.get("limit") or 400))
             rows = text.splitlines()
@@ -395,7 +401,7 @@ def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None =
                 if scanned > 3000:
                     break
                 try:
-                    for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    for n, line in enumerate(decode_bytes(path.read_bytes()).splitlines(), 1):
                         if rx.search(line):
                             rel = str(path.relative_to(root)).replace("\\", "/")
                             hits.append(f"{rel}:{n}: {line.strip()[:200]}")
