@@ -319,7 +319,9 @@ class ScanMmprojOwnershipTest(unittest.TestCase):
         self.assertEqual(self._scan_file(scan, self.base_mm)["configured_as"], "base:mmproj")
         self.assertEqual(self._scan_file(scan, self.base)["configured_as"], "base")
         # 未配置投影的自建卡不能被 [gpu] 的投影「顺带领养」
-        self.assertEqual(self._scan_file(scan, self.base_mm)["role_label"], "Qwen3.5 9B")
+        label = self._scan_file(scan, self.base_mm)["role_label"]
+        self.assertTrue(label, "base 槽位应显示名字（从配置的文件名推导）")
+        self.assertNotEqual(label, "Qwen3.5 9B", "默认名不许再写死")
 
     def test_legacy_model_mmproj_stays_with_base(self):
         values = {
