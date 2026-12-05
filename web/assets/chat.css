@@ -198,9 +198,10 @@
   .bub p{margin:0 0 8px}.bub p:last-child{margin:0}
   .bub pre{font-family:ui-monospace,"Cascadia Code","JetBrains Mono",Consolas,monospace;
     tab-size:4;-moz-tab-size:4;line-height:1.55}
-  .bub pre .sp{position:relative}
-  .bub pre .sp::after{content:"·";position:absolute;left:0;top:0;color:var(--dim2);
-    opacity:.45;pointer-events:none}
+  /* 代码块行首缩进的「空格点」：用背景画，不参与布局。
+     以前是每个空格一个绝对定位 ::after，长代码里上千个点互相叠、字也发虚（F-04）。 */
+  .bub pre .ind{background-image:radial-gradient(circle at 50% 55%,var(--dim2) 0 .9px,transparent 1.4px);
+    background-size:1ch 1.55em;background-repeat:repeat-x;background-position:0 50%;opacity:.5}
   .bub pre{background:var(--sunken);border:1px solid var(--line);border-radius:6px;padding:9px;overflow-x:auto;margin:8px 0}
   code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
   .bub code{background:var(--sunken);padding:1px 4px;border-radius:4px}

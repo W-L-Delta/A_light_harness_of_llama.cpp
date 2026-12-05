@@ -117,7 +117,7 @@ I18N.register({
   "所有工作区都在这个目录下；修改时可选择是否迁移旧工作区。旧路径工作区也可以随时用右边按钮迁入当前总工作区。":
     "All workspaces live under this directory; when changing it you can migrate old workspaces. Legacy workspaces can also be migrated anytime with the button on the right.",
   "把目录清单放进上下文": "Include directory listing in context",
-  "代码块里用「·」显示空格": "Show spaces as “·” in code blocks",
+  "代码块里用「·」显示行首缩进": "Show leading indentation as “·” in code blocks",
   "新会话默认工具权限": "Default tool permission for new conversations",
   "只读（列目录 / 读文件 / 搜索）": "Read-only (list / read / search)",
   "工作区可写（+ 写文件 / 改文件 / 删除）": "Workspace write (+ write / edit / delete)",
