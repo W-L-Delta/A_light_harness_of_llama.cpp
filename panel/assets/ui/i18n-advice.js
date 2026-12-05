@@ -72,10 +72,10 @@ window.UI_I18N_ADVICE = {
     "VRAM has headroom (about {free}/{total} MiB); try raising ngl or context, then verify with the benchmark.",
   "上下文 {ctx} 超过模型训练上下文 {train}；建议降到 {train} 以内。":
     "Context {ctx} exceeds the model training context {train}; reduce it to {train} or less.",
-  "当前上下文 {ctx} tokens，KV 约占 {kv} MiB；长上下文先看 KV 占用。":
-    "Context is {ctx} tokens and KV cache is about {kv} MiB; for long contexts, check KV usage first.",
-  "当前 KV 缓存约 {kv} MiB（{ctk}/{ctv}）；显存紧张可试 q8_0→q4_0，质量略降。":
-    "KV cache is about {kv} MiB ({ctk}/{ctv}); under VRAM pressure try q8_0→q4_0 with a small quality trade-off.",
+  "当前上下文 {ctx} tokens，KV 估算约 {kv} MiB（混合注意力只算全注意力层）；长上下文先看 KV 占用。":
+    "Context is {ctx} tokens; estimated KV ≈ {kv} MiB (hybrid models only count full-attention layers). Check KV first for long contexts.",
+  "当前 KV 估算约 {kv} MiB（{ctk}/{ctv}）；显存紧张可试 q8_0→q4_0，质量略降。":
+    "Estimated KV cache ≈ {kv} MiB ({ctk}/{ctv}); under VRAM pressure try q8_0→q4_0 with a small quality trade-off.",
   "KV 已经是 {ctk}/{ctv}，继续压缩空间有限；优先降 ctx。":
     "KV is already {ctk}/{ctv}; further compression is limited, so reduce ctx first.",
   "Flash Attn 关闭；llama.cpp 支持时开启通常更省显存、更快。":
