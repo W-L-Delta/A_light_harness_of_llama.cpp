@@ -184,13 +184,17 @@
     menu.innerHTML = "";
     const ceilingRank = Math.min(PERM_RANK[toolCfg.ceiling || "full"] ?? 3,
                                  PERM_RANK[cardCeiling()] ?? 3);
+    let blockedAny = false;
     ["off", "read", "write", "full"].forEach((id) => {
-      if (PERM_RANK[id] > ceilingRank) return;
+      // 被模型卡上限挡掉的档位也要显示（灰掉），否则用户以为菜单少了东西
+      const blocked = PERM_RANK[id] > ceilingRank;
+      if (blocked) blockedAny = true;
       const it = document.createElement("div");
-      it.className = "it" + (convPerm() === id ? " sel" : "");
+      it.className = "it" + (convPerm() === id ? " sel" : "") + (blocked ? " disabled" : "");
       it.innerHTML = "<div>" + permText(id) + "</div><small></small>";
       it.querySelector("small").textContent = permDesc(id);
       it.addEventListener("click", async () => {
+        if (blocked) return;
         closePermMenu();
         if (id === "full") {
           const ok = await dialog({
@@ -215,6 +219,14 @@
       });
       menu.appendChild(it);
     });
+    if (blockedAny) {
+      const tip = document.createElement("div");
+      tip.className = "it disabled";
+      tip.style.cursor = "default";
+      tip.textContent = I18N.t("这张卡上限：{perm}（在控制台模型卡里改）",
+        { perm: permText(cardCeiling()) });
+      menu.appendChild(tip);
+    }
     const auto = approvalGrants();
     if (auto.length) {
       const sep = document.createElement("div");
