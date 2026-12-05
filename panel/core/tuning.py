@@ -16,7 +16,7 @@ from config import (ROOT, parse_conf, cfg_get, backup_conf, update_conf,
                      resolve_path)
 from core.bench import load_bench, save_bench  # noqa: F401  re-export：app/ops 仍从 core.tuning 导入
 from core.gguf import gguf_meta
-from core.panelhwinfo import gpu_info, memory_info
+from core.panelhwinfo import gpu_info, gpu_process_mem, memory_info
 from core.panelpaths import log
 from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
 from core.panelsess import web_cfg
@@ -40,10 +40,32 @@ from models import (
     image_size,
 )
 
+def foreign_vram_mb(procs: dict) -> tuple[int, list]:
+    """非 llama-server 进程占的显存（游戏、浏览器、桌面色偏等）。
+
+    这些占用不会随「应用并重启」释放，必须从预算里扣掉；而 llama-server
+    自己占的那部分会在重启时先释放，所以不扣——两种模式都适用。
+    """
+    total, names = 0, []
+    for name, mb in (procs or {}).items():
+        low = str(name).lower()
+        if "llama-server" in low or "llama_server" in low:
+            continue
+        mb = int(mb or 0)
+        if mb <= 0:
+            continue
+        total += mb
+        names.append({"name": str(name), "mb": mb})
+    names.sort(key=lambda x: -x["mb"])
+    return total, names
+
+
 def hardware_snapshot(exclude_role: str = "") -> dict:
     """探测硬件 + 算「这张卡能用多少显存」。
 
-    常驻模式下要把其它实例已经占的显存扣掉，否则推荐会按满显存算、一开就 OOM。
+    口径：**总显存 − 别的常驻实例 − 非模型进程 − 预留**。
+    本卡自己正在跑的那份不加回也不扣掉——llama-server 进程的占用天然被
+    `foreign_vram_mb` 排除在外，而重启会先释放它，所以等价于「加回自己」。
     """
     values = parse_conf()
     gpu = gpu_info(force=True) or {}
@@ -57,6 +79,11 @@ def hardware_snapshot(exclude_role: str = "") -> dict:
             others += int(inst.get("vram_measured_mb") or inst.get("vram_mb")
                           or inst.get("vram_est_mb") or 0)
     try:
+        procs = gpu_process_mem() or {}
+    except Exception:  # noqa: BLE001
+        procs = {}
+    foreign, foreign_names = foreign_vram_mb(procs)
+    try:
         free_disk = shutil.disk_usage(str(ROOT)).free / (1024 ** 3)
     except OSError:
         free_disk = 0.0
@@ -65,7 +92,9 @@ def hardware_snapshot(exclude_role: str = "") -> dict:
         "vram_total_mb": total,
         "vram_used_mb": int(gpu.get("used_mb") or 0),
         "vram_others_mb": others,
-        "vram_free_mb": max(0, total - others - 400),   # 留 400MB 余量给桌面/其它
+        "vram_foreign_mb": foreign,
+        "vram_foreign_procs": foreign_names[:6],
+        "vram_free_mb": max(0, total - others - foreign - 400),   # 留 400MB 给桌面
         "ram_total_gb": float(mem.get("total_gb") or 0),
         "ram_used_gb": float(mem.get("used_gb") or 0),
         "cpu_threads": os.cpu_count() or 0,
@@ -429,6 +458,8 @@ def recommend_card(payload: dict) -> dict:
         "budget": {
             "vram_total_mb": hw["vram_total_mb"],
             "vram_others_mb": hw["vram_others_mb"],
+            "vram_foreign_mb": hw.get("vram_foreign_mb", 0),
+            "vram_foreign_procs": hw.get("vram_foreign_procs", []),
             "reserve_mb": 400,
             "available_mb": round(avail),
             "weights_mb": round(weights_mb),
