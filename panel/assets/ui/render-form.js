@@ -1,11 +1,35 @@
 // render-form.js —— 控制台模块
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
-  function fillForm() {
+  // 表单渲染拆两半（控制台 P2-5）：
+  //   fillFormValues  把服务端状态写进 input/select（会覆盖未保存的编辑，只该在
+  //                   首次加载 / 切模型卡 / 显式刷新时调用）
+  //   renderFormTexts 只重绘随语言或状态变化的文案 / 动态提示，不碰控件值
+  // 以前语言切换也调 fillForm()，结果是正在改的参数（ngl/ctx/采样/提示词…）
+  // 被服务端旧值整份冲掉；现在 storage 事件只调 renderFormTexts。
+  function formModel() {
     const d = state.data;
-    if (!d) return;
+    if (!d) return null;
     const m = d.models[state.selected] || d.models[d.active];
-    if (!m) return;
+    if (!m) return null;
+    return { d: d, m: m };
+  }
+
+  function fillForm() {
+    const ctx = formModel();
+    if (!ctx) return;
+    fillFormValues(ctx.d, ctx.m);
+    renderFormTexts(ctx.d, ctx.m);
+  }
+
+  // 语言切换专用入口：只按当前 state 重绘文案，不动任何控件值。
+  function renderFormTextsFromState() {
+    const ctx = formModel();
+    if (!ctx) return;
+    renderFormTexts(ctx.d, ctx.m);
+  }
+
+  function fillFormValues(d, m) {
     $("#ngl").value = m.ngl;
     $("#nglRange").value = Math.min(128, m.ngl);
     paintRange();
@@ -15,32 +39,19 @@
     $("#ctk").value = m.ctk;
     $("#ctv").value = m.ctv;
     $("#fa").checked = m.flash_attn !== undefined ? !!m.flash_attn : !!d.settings.flash_attn;
-    $("#faLbl").textContent = $("#fa").checked ? T("开启") : T("关闭");
     const visionAllowed = m.vision_ok;
     $("#vision").disabled = !visionAllowed;
     // 视觉也按卡：卡上写过的直接用，没写过才回落全局/按模型的意愿
     const wantedVision = (m.vision !== undefined) ? !!m.vision
       : ((m.vision_wanted !== undefined) ? !!m.vision_wanted : !!d.settings.vision);
     $("#vision").checked = visionAllowed && wantedVision;
-    $("#visionLbl").textContent = $("#vision").checked ? T("开启") : T("关闭");
-    $("#visionHint").textContent = visionReasonText(m.vision_reason) || (visionAllowed ? T("可用") : T("当前模型不可用"));
-    $("#visionHint").title = m.mmproj ? T("投影文件：{file}", { file: m.mmproj }) : "";
-    // MTP：开关 + 草稿文件 + 额外占用提示（一键推荐没算这部分）
+    // MTP：开关 + 草稿文件 + 额外参数（文案/提示放 renderFormTexts）
     const mtpEl = $("#mtp");
     if (mtpEl) {
       mtpEl.checked = !!m.mtp;
-      $("#mtpLbl").textContent = mtpEl.checked ? T("开启") : T("关闭");
-      const mtpFile = m.mtp_model || "";
-      $("#mtpHint").textContent = mtpFile
-        ? (m.mtp_ok ? T("草稿文件：{file}", { file: mtpFile.split(/[\\/]/).pop() }) : T("草稿文件不存在"))
-        : (mtpEl.checked ? T("使用模型内置 MTP 头") : "");
-      $("#mtpHint").title = mtpFile || "";
-      if (document.activeElement !== $("#mtpModel")) $("#mtpModel").value = mtpFile;
+      // 用户正在输入时不覆盖（这些值只在「应用并重启」时提交）
+      if (document.activeElement !== $("#mtpModel")) $("#mtpModel").value = m.mtp_model || "";
       if (document.activeElement !== $("#extraArgs")) $("#extraArgs").value = m.extra_args || "";
-      const mtpGb = (Number(m.mtp_size) || 0) / 1024 ** 3;
-      $("#mtpVramHint").textContent = mtpGb > 0
-        ? T("草稿文件额外占约 {gb} GB 显存/内存；一键推荐未计入", { gb: mtpGb.toFixed(2) })
-        : T("MTP 会额外占显存/内存（草稿文件大小）；一键推荐未计入");
     }
     const s = m.sampling || d.sampling || {};
     $("#sTemp").value = s.temp ?? "";
@@ -55,8 +66,50 @@
     $("#sMaxTok").value = m.max_tokens != null ? m.max_tokens : "";
     const pool = d.pool || {};
     const poolOn = $("#poolOn");
-    if (poolOn) {
-      poolOn.checked = !!pool.enabled;
+    if (poolOn) poolOn.checked = !!pool.enabled;
+    const chat = d.chat || {};
+    $("#sumOn").checked = !!chat.summarize;
+    $("#sumThreshold").value = Math.round((chat.sum_threshold || 0.5) * 100);
+    $("#sumKeep").value = chat.sum_keep || 4;
+
+    const web = d.web || {};
+    $("#webEnabled").checked = !!web.enabled;
+    $("#webRender").value = web.render || "auto";
+    $("#webSiteApi").checked = !!web.site_api;
+    $("#webFallbackSearch").checked = !!web.search_fallback;
+    const wj = $("#webJina"); if (wj) wj.checked = web.jina !== false;
+    const wp = $("#webProxy"); if (wp) wp.checked = !!web.use_system_proxy;
+    const wsx = $("#webSearxng"); if (wsx && document.activeElement !== wsx) wsx.value = web.searxng || "";
+    const wca = $("#webCustomApi"); if (wca && document.activeElement !== wca) wca.value = web.custom_api || "";
+    $("#sModelPrompt").value = m.system_prompt || "";
+    $("#sModelName").value = m.display_name || "";
+    const av = $("#sModelAvatar"); if (av) av.src = currentAvatarUrl(m);
+  }
+
+  // 只写文案/提示/动态选项，不改任何用户可编辑的值。
+  // 语言切换（i18n.js 的 storage 事件）调用的就是这里。
+  function renderFormTexts(d, m) {
+    if (!d || !m) return;
+    $("#faLbl").textContent = $("#fa").checked ? T("开启") : T("关闭");
+    $("#visionLbl").textContent = $("#vision").checked ? T("开启") : T("关闭");
+    $("#visionHint").textContent = visionReasonText(m.vision_reason) || ($("#vision").disabled ? T("当前模型不可用") : T("可用"));
+    $("#visionHint").title = m.mmproj ? T("投影文件：{file}", { file: m.mmproj }) : "";
+    // MTP：开关 + 草稿文件 + 额外占用提示（一键推荐没算这部分）
+    const mtpEl = $("#mtp");
+    if (mtpEl) {
+      $("#mtpLbl").textContent = mtpEl.checked ? T("开启") : T("关闭");
+      const mtpFile = m.mtp_model || "";
+      $("#mtpHint").textContent = mtpFile
+        ? (m.mtp_ok ? T("草稿文件：{file}", { file: mtpFile.split(/[\\/]/).pop() }) : T("草稿文件不存在"))
+        : (mtpEl.checked ? T("使用模型内置 MTP 头") : "");
+      $("#mtpHint").title = mtpFile || "";
+      const mtpGb = (Number(m.mtp_size) || 0) / 1024 ** 3;
+      $("#mtpVramHint").textContent = mtpGb > 0
+        ? T("草稿文件额外占约 {gb} GB 显存/内存；一键推荐未计入", { gb: mtpGb.toFixed(2) })
+        : T("MTP 会额外占显存/内存（草稿文件大小）；一键推荐未计入");
+    }
+    const pool = d.pool || {};
+    if ($("#poolOn")) {
       $("#poolLbl").textContent = T("多模型常驻");
       const ch = $("#cardHint");
       if (ch) {
@@ -68,22 +121,13 @@
       }
     }
     const chat = d.chat || {};
-    $("#sumOn").checked = !!chat.summarize;
     $("#sumOnLbl").textContent = chat.summarize ? T("开启") : T("关闭");
-    $("#sumThreshold").value = Math.round((chat.sum_threshold || 0.5) * 100);
-    $("#sumKeep").value = chat.sum_keep || 4;
 
     const web = d.web || {};
-    $("#webEnabled").checked = !!web.enabled;
-    $("#webRender").value = web.render || "auto";
-    $("#webSiteApi").checked = !!web.site_api;
     $("#webSiteApiLbl").textContent = web.site_api ? T("站点接口") : T("站点接口关");
-    $("#webFallbackSearch").checked = !!web.search_fallback;
     $("#webFallbackSearchLbl").textContent = web.search_fallback ? T("搜索兜底") : T("搜索兜底关");
-    const wj = $("#webJina"); if (wj) { wj.checked = web.jina !== false; $("#webJinaLbl").textContent = wj.checked ? T("Jina 兜底") : T("Jina 兜底关"); }
-    const wp = $("#webProxy"); if (wp) { wp.checked = !!web.use_system_proxy; $("#webProxyLbl").textContent = wp.checked ? T("系统代理") : T("直连"); }
-    const wsx = $("#webSearxng"); if (wsx && document.activeElement !== wsx) wsx.value = web.searxng || "";
-    const wca = $("#webCustomApi"); if (wca && document.activeElement !== wca) wca.value = web.custom_api || "";
+    const wjLbl = $("#webJinaLbl"); if (wjLbl) wjLbl.textContent = ($("#webJina") && $("#webJina").checked) ? T("Jina 兜底") : T("Jina 兜底关");
+    const wpLbl = $("#webProxyLbl"); if (wpLbl) wpLbl.textContent = ($("#webProxy") && $("#webProxy").checked) ? T("系统代理") : T("直连");
     const we = $("#webEngines");
     if (we) {
       const st = web.engines || {};
@@ -101,10 +145,8 @@
     $("#webHint").textContent = web.enabled
       ? T("搜索 {engine} · 单页 {chars} 字符 · 内网访问已拦截", { engine: web.engine || "bing", chars: web.max_chars || 8000 })
       : T("关闭后模型工具列表里不会出现联网工具");
-    $("#sModelPrompt").value = m.system_prompt || "";
-    $("#sModelName").value = m.display_name || "";
-    const av = $("#sModelAvatar"); if (av) av.src = currentAvatarUrl(m);
     const ah = $("#avatarHint"); if (ah) ah.textContent = m.avatar ? T("自定义头像") : T("默认图标");
+    // refreshLook 只按 state 里的外观 sidecar 写提示/拾色器（改色即时保存，不存在未保存值）
     refreshLook(m);
     $("#nameHint").style.color = "";
     $("#nameHint").textContent = m.display_name
@@ -191,6 +233,17 @@
     savePrompt(true);
   });
 
+  // 保存失败一律回填成服务端已知值（控制台 P2-6）：
+  // 以前 webRender / webSearxng / webCustomApi / 摘要开关等失败后只 alert，
+  // 控件还停在没写进去的新值上，看起来像保存成功了。
+  function revertChatCfgFromState() {
+    const chat = (state.data && state.data.chat) || {};
+    $("#sumOn").checked = !!chat.summarize;
+    $("#sumThreshold").value = Math.round((chat.sum_threshold || 0.5) * 100);
+    $("#sumKeep").value = chat.sum_keep || 4;
+    renderFormTextsFromState();
+  }
+
   async function saveChatCfg(patch) {
     try {
       const r = await fetch("/api/chat/config", {
@@ -200,8 +253,9 @@
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
       state.data.chat = j;
-      $("#sumOnLbl").textContent = j.summarize ? T("开启") : T("关闭");
+      renderFormTextsFromState();
     } catch (err) {
+      revertChatCfgFromState();
       alert(T("保存失败：{msg}", { msg: err.message }));
     }
   }
@@ -210,7 +264,24 @@
   $("#sumThreshold").addEventListener("change", (e) => saveChatCfg({ sum_threshold: (Number(e.target.value) || 50) / 100 }));
   $("#sumKeep").addEventListener("change", (e) => saveChatCfg({ sum_keep: Number(e.target.value) || 4 }));
 
-  async function saveWeb(patch, revertEl) {
+  function revertWebFromState() {
+    const web = (state.data && state.data.web) || {};
+    $("#webEnabled").checked = !!web.enabled;
+    $("#webRender").value = web.render || "auto";
+    $("#webSiteApi").checked = !!web.site_api;
+    $("#webFallbackSearch").checked = !!web.search_fallback;
+    const wj = $("#webJina"); if (wj) wj.checked = web.jina !== false;
+    const wp = $("#webProxy"); if (wp) wp.checked = !!web.use_system_proxy;
+    const wsx = $("#webSearxng"); if (wsx) wsx.value = web.searxng || "";
+    const wca = $("#webCustomApi"); if (wca) wca.value = web.custom_api || "";
+    if (window.TLSelect && typeof window.TLSelect.sync === "function") {
+      const wr = $("#webRender");
+      if (wr) window.TLSelect.sync(wr);
+    }
+    renderFormTextsFromState();
+  }
+
+  async function saveWeb(patch) {
     try {
       const r = await fetch("/api/web/config", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
@@ -218,34 +289,18 @@
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
       state.data.web = j;
-      $("#webSiteApiLbl").textContent = j.site_api ? T("站点接口") : T("站点接口关");
-      $("#webFallbackSearchLbl").textContent = j.search_fallback ? T("搜索兜底") : T("搜索兜底关");
-      $("#webRender").value = j.render || "auto";
+      renderFormTextsFromState();
     } catch (err) {
+      revertWebFromState();
       alert(T("保存失败：{msg}", { msg: err.message }));
-      if (revertEl) revertEl();
     }
   }
 
   $("#webRender").addEventListener("change", (e) => saveWeb({ render: e.target.value }));
-  $("#webSiteApi").addEventListener("change", (e) => {
-    const on = e.target.checked;
-    saveWeb({ site_api: on }, () => { e.target.checked = !on; });
-  });
-  $("#webFallbackSearch").addEventListener("change", (e) => {
-    const on = e.target.checked;
-    saveWeb({ search_fallback: on }, () => { e.target.checked = !on; });
-  });
-  $("#webJina").addEventListener("change", (e) => {
-    const on = e.target.checked;
-    $("#webJinaLbl").textContent = on ? T("Jina 兜底") : T("Jina 兜底关");
-    saveWeb({ jina: on }, () => { e.target.checked = !on; });
-  });
-  $("#webProxy").addEventListener("change", (e) => {
-    const on = e.target.checked;
-    $("#webProxyLbl").textContent = on ? T("系统代理") : T("直连");
-    saveWeb({ use_system_proxy: on }, () => { e.target.checked = !on; });
-  });
+  $("#webSiteApi").addEventListener("change", (e) => saveWeb({ site_api: e.target.checked }));
+  $("#webFallbackSearch").addEventListener("change", (e) => saveWeb({ search_fallback: e.target.checked }));
+  $("#webJina").addEventListener("change", (e) => saveWeb({ jina: e.target.checked }));
+  $("#webProxy").addEventListener("change", (e) => saveWeb({ use_system_proxy: e.target.checked }));
   const wsxEl = $("#webSearxng");
   if (wsxEl) wsxEl.addEventListener("change", (e) => saveWeb({ searxng: e.target.value.trim() }));
   const wcaEl = $("#webCustomApi");
@@ -261,12 +316,10 @@
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
       state.data.web = j;
-      $("#webLbl").textContent = j.enabled ? T("开启") : T("关闭");
-      $("#webHint").textContent = j.enabled
-        ? T("搜索 {engine} · 单页 {chars} 字符 · 内网访问已拦截", { engine: j.engine || "bing", chars: j.max_chars || 8000 })
-        : T("关闭后模型工具列表里不会出现联网工具");
+      renderFormTextsFromState();
     } catch (err) {
       e.target.checked = !on;
+      renderFormTextsFromState();
       alert(T("切换失败：{msg}", { msg: err.message }));
     }
   });

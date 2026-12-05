@@ -330,6 +330,14 @@
 .tlsel-item.disabled { opacity: .4; cursor: default; }
 .tlsel-item.disabled:hover { background: transparent; }
 .tlsel-item.sel { color: var(--accent); background: var(--accent-soft); }
+/* 键盘高亮（roving tabindex）：鼠标 hover 和键盘 active 用同一套底色，
+   :focus-visible 再补一圈描边，键盘用户能看清当前项 */
+.tlsel-item.active { background: var(--hover); }
+.tlsel-item.active.sel { color: var(--accent); background: var(--accent-soft); }
+.tlsel-item:focus { outline: none; }
+.tlsel-item:focus-visible { outline: 2px solid var(--accent-border); outline-offset: -2px; }
+.tlsel-btn:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+.tlsel-btn[aria-expanded="true"] { border-color: var(--accent-border); }
   .trust-note { font-size: 11.5px; color: var(--dim2); margin-top: 6px; line-height: 1.6; }
 
   /* ---------- status ---------- */

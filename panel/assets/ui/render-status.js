@@ -212,7 +212,14 @@
     };
     $("#jobState").textContent = busy ? (JOB_TEXT[job.kind] || T("处理中…")) : (job.started ? (job.ok ? T("上次操作成功") : T("上次操作失败")) : T("空闲"));
     $("#jobTime").textContent = busy ? job.elapsed + "s" : "";
-    if (job.output && job.output.length) {
+    if (busy) state.jobNote = "";   // 新任务开始，上一次的「无任务」结果说明作废
+    if (state.jobNote && !busy) {
+      // 「应用并重启」没有后台任务的路径（常驻模式只写配置等）：把结果说明固定住，
+      // 否则会被上一次 job 的旧输出（poll 每 2.5s 重写）盖掉。
+      $("#jobLog").classList.remove("empty");
+      $("#jobLog").textContent = state.jobNote;
+      $("#jobLog").scrollTop = $("#jobLog").scrollHeight;
+    } else if (job.output && job.output.length) {
       $("#jobLog").classList.remove("empty");
       $("#jobLog").textContent = job.output.join("\n");
       $("#jobLog").scrollTop = $("#jobLog").scrollHeight;
