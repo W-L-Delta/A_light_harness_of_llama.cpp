@@ -25,9 +25,7 @@
       dialog({
         title: I18N.t("{risk}操作：{kind}（{name}）", { risk: riskText, kind: kindText, name: name }),
         body: '<div style="font-size:12.5px;line-height:1.7">' + detail + "</div>" +
-              '<pre style="white-space:pre-wrap;word-break:break-all;background:#0b1018;border:1px solid var(--line2);' +
-              'border-radius:8px;padding:10px;font-size:12px;max-height:200px;overflow:auto">' +
-              esc(shortJson(args, 1200)) + "</pre>" +
+              '<pre class="approve-args">' + esc(shortJson(args, 1200)) + "</pre>" +
               (pol.ask === "always"
                 ? '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--dim);cursor:pointer">' +
                   '<input type="checkbox" id="apRemember"> ' +
@@ -37,7 +35,7 @@
               '<div class="hintx">' + I18N.t("信任等级：{trust} · {ask} · 最多 {steps} 步<br>不是权限——权限决定能不能用，信任等级只决定问不问、能连用几步",
                 { trust: I18N.t(TRUST_LABEL[pol.level] || pol.level), ask: I18N.t(ASK_LABEL[pol.ask] || pol.ask), steps: pol.steps }) + '</div>' +
               (name === "shell"
-                ? '<div class="hintx" style="margin-top:10px;color:#ffb4a8">' +
+                ? '<div class="hintx" style="margin-top:10px;color:var(--danger-fg,#ffb4a8)">' +
                   I18N.t("执行命令每次都会确认一次，并写入审计日志 panel/data/shell-audit.log") + '</div>'
                 : ""),
         ok: I18N.t("允许"), cancel: I18N.t("拒绝"), danger: risk === "high",
