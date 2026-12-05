@@ -189,7 +189,7 @@ def _keepalive_query() -> dict:
         data = keepalive_state_linux()
         # Linux 下服务是系统级 systemd 单元，面板无权切换，界面据此置灰
         data["readonly"] = True
-        data.setdefault("note", "Linux 下由 systemd 管理：sudo systemctl enable/disable tlh-server")
+        data.setdefault("note", "Linux 下由 systemd 用户单元管理：systemctl --user enable/disable tlh-server")
         return data
 
     script = r"""
@@ -262,20 +262,34 @@ def keepalive_state(force: bool = False) -> dict:
     return data
 
 def keepalive_state_linux() -> dict:
+    """Linux 下「保活」= systemd **用户**单元是否 enable（以及当前是否 active）。
+
+    和 Windows 的计划任务不是一回事：这里没有「每 3 分钟检查一次」，也没有
+    「下次检查」——开机由 systemd 拉起、挂了由 Restart=on-failure 拉起。
+    单元没装时要返回 exists=False，前端才能显示「未安装」而不是「未注册」。
+    """
     scope = systemd_scope()
     if scope == "none":
         return {"exists": False, "enabled": False, "state": "none",
                 "error": "没有可用的 systemd 会话（无 user bus，sudo 也没有免密）"}
+    try:
+        st = unit_state()
+    except Exception as exc:  # noqa: BLE001
+        st = {"load": "", "file_state": "", "active": "", "error": str(exc)}
+    if st.get("load") == "not-found":
+        return {"exists": False, "enabled": False, "state": "not-installed",
+                "file_state": "", "scope": scope,
+                "error": f"systemd 单元 {UNIT} 未安装（先跑 scripts/setup-linux.sh）"}
     prefix = ["systemctl", "--user"] if scope == "user" else ["systemctl"]
     try:
-        en = subprocess.run([*prefix, "is-enabled", "tlh-server"],
-                            capture_output=True, timeout=8)
-        ac = subprocess.run([*prefix, "is-active", "tlh-server"],
-                            capture_output=True, timeout=8)
+        en = subprocess.run([*prefix, "is-enabled", UNIT], capture_output=True, timeout=8)
+        ac = subprocess.run([*prefix, "is-active", UNIT], capture_output=True, timeout=8)
         return {
             "exists": True,
             "enabled": decode_bytes(en.stdout).strip() == "enabled",
-            "state": decode_bytes(ac.stdout).strip() or "unknown",
+            "state": decode_bytes(ac.stdout).strip() or st.get("active") or "unknown",
+            "scope": scope,
+            "file_state": st.get("file_state") or "",
             "lastRun": "", "nextRun": "", "lastResult": 0,
         }
     except Exception as exc:  # noqa: BLE001
@@ -284,14 +298,16 @@ def keepalive_state_linux() -> dict:
 
 def set_keepalive(enabled: bool) -> dict:
     if not IS_WIN:
-        # 服务是系统级 systemd 单元（/etc/systemd/system），普通用户改不了，
-        # 也不该由面板去改，这里只回报只读状态，界面上把开关置灰。
+        # 服务由 systemd **用户**单元管理：面板不替用户改 enable 状态，
+        # 只回报真实状态，界面上把开关置灰（命令写进 note 方便复制）。
         st = keepalive_state_linux()
         return {
-            "exists": True,
+            "exists": bool(st.get("exists")),
             "enabled": bool(st.get("enabled")),
             "readonly": True,
-            "note": "Linux 下由 systemd 管理：sudo systemctl enable/disable tlh-server",
+            "state": st.get("state") or "",
+            "error": st.get("error") or "",
+            "note": "Linux 下由 systemd 用户单元管理：systemctl --user enable/disable tlh-server",
         }
 
     action = "/ENABLE" if enabled else "/DISABLE"

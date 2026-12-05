@@ -176,17 +176,34 @@
     }
     const ka = d.keepalive || {};
     const kaKnown = ka.exists === true || ka.exists === false;
+    const isLinux = d.platform === "linux";
     const kaBox = $("#keepalive");
     kaBox.checked = ka.enabled === true;
     kaBox.disabled = !kaKnown || ka.exists === false || ka.readonly === true;
-    $("#fKeepalive").textContent = ka.readonly ? (ka.enabled ? T("systemd 已启用") : T("systemd 未启用"))
-      : ka.exists === false ? T("未注册") : !kaKnown ? T("无法查询") : (ka.enabled ? T("已启用") : T("已关闭"));
-    $("#fNextRun").textContent = (kaKnown && ka.exists && ka.nextRun) ? ka.nextRun : "—";
-    $("#kaWrap").title = ka.exists === false
-      ? T("计划任务 tlh-keepalive 未注册")
-      : T("保活：每 3 分钟检查一次 llama-server")
-        + (ka.lastRun ? T("\n上次：{time}", { time: ka.lastRun }) : "")
-        + (ka.nextRun ? T("\n下次：{time}", { time: ka.nextRun }) : "");
+    const nextVal = $("#fNextRun");
+    const nextRow = nextVal && nextVal.closest ? nextVal.closest(".fact") : null;
+    if (isLinux) {
+      // Linux 没有「计划任务 / 下次检查」：保活 = systemd 用户单元 enable + 登录自启
+      if (nextRow) nextRow.style.display = "none";
+      $("#fKeepalive").textContent = !kaKnown ? T("无法查询")
+        : ka.exists === false ? (ka.state === "not-installed" ? T("未安装") : T("不可用"))
+          : ka.enabled ? T("systemd 已启用") : T("systemd 未启用");
+      $("#kaWrap").title = ka.exists === false
+        ? T("systemd 用户单元 tlh-server 未安装或不可用：先跑 scripts/setup-linux.sh")
+        : T("保活：登录时由 systemd 用户单元拉起")
+          + (ka.enabled ? T("（已启用）") : T("（未启用：systemctl --user enable tlh-server）"))
+          + (ka.state ? T("\n当前状态：{state}", { state: ka.state }) : "");
+    } else {
+      if (nextRow) nextRow.style.display = "";
+      $("#fKeepalive").textContent = ka.exists === false ? T("未注册")
+        : !kaKnown ? T("无法查询") : (ka.enabled ? T("已启用") : T("已关闭"));
+      nextVal.textContent = (kaKnown && ka.exists && ka.nextRun) ? ka.nextRun : "—";
+      $("#kaWrap").title = ka.exists === false
+        ? T("计划任务 tlh-keepalive 未注册")
+        : T("保活：每 3 分钟检查一次 llama-server")
+          + (ka.lastRun ? T("\n上次：{time}", { time: ka.lastRun }) : "")
+          + (ka.nextRun ? T("\n下次：{time}", { time: ka.nextRun }) : "");
+    }
 
     const JOB_TEXT = {
       apply: T("正在应用并重启…"), restart: T("正在重启…"), stop: T("正在停止…"),
@@ -261,8 +278,8 @@
     vram_high: "显存已用 {used}/{total} MiB（{pct}%）；优先降 ctx 或 KV 量化，再考虑降 ngl / 换量化。",
     vram_headroom: "显存还有余量（约 {free}/{total} MiB）；可以尝试提高 ngl 或上下文，再用测速验证。",
     ctx_over_train: "上下文 {ctx} 超过模型训练上下文 {train}；建议降到 {train} 以内。",
-    ctx_large: "当前上下文 {ctx} tokens，KV 约占 {kv} MiB；长上下文先看 KV 占用。",
-    kv_quant: "当前 KV 缓存约 {kv} MiB（{ctk}/{ctv}）；显存紧张可试 q8_0→q4_0，质量略降。",
+    ctx_large: "当前上下文 {ctx} tokens，KV 估算约 {kv} MiB（混合注意力只算全注意力层）；长上下文先看 KV 占用。",
+    kv_quant: "当前 KV 估算约 {kv} MiB（{ctk}/{ctv}）；显存紧张可试 q8_0→q4_0，质量略降。",
     kv_low: "KV 已经是 {ctk}/{ctv}，继续压缩空间有限；优先降 ctx。",
     flash_off: "Flash Attn 关闭；llama.cpp 支持时开启通常更省显存、更快。",
     moe_hint: "检测到 MoE（{experts} experts）；可试 --n-cpu-moe 把专家放内存，显存降、速度也会降。",
