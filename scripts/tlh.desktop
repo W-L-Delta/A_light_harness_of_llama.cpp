@@ -2,14 +2,16 @@
 Type=Application
 Name=TL Harness
 Name[en]=TL Harness
-Comment=本地大模型对话界面（打开浏览器）
-Comment[en]=Local LLM chat UI in your browser
-# 安装脚本会把路径改成真实位置
-Exec="@ROOT@/scripts/open-panel.sh"
+Comment=本地大模型对话界面（优先原生窗口，环境不支持时用浏览器）
+Comment[en]=Local LLM chat UI (native window when available, browser otherwise)
+# 安装脚本会把 @ROOT@ 换成真实路径
+# 入口脚本自己判断：GTK/WebKit2 可用就开原生壳，否则退回浏览器
+Exec=@ROOT@/scripts/open-tlh.sh
+TryExec=@ROOT@/scripts/open-tlh.sh
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;Utility;Network;
 Keywords=llama;llm;local;ai;chat;
-# 与 shell/llama_chat.py 的 WMCLASS 对齐，否则 Dock 认不出「图标」和「运行中的窗口」是同一个
+# 与 shell/tlh_shell.py 的 WMCLASS 对齐，Dock 才认得出是同一个应用
 StartupWMClass=tlh
 StartupNotify=false

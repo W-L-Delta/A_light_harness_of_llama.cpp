@@ -278,9 +278,25 @@ if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
   DESK_DIR="$HOME/.local/share/applications"
   mkdir -p "$DESK_DIR"
   rm -f "$DESK_DIR/llama-local.desktop"   # 旧入口，留着菜单里会出现两条
+  chmod +x "$ROOT/scripts/open-tlh.sh" 2>/dev/null || true
   sed -e "s#@ROOT@#$ROOT#g" -e "s#%#\\\\%#g" \
       "$ROOT/scripts/tlh.desktop" > "$DESK_DIR/tlh.desktop"
+  chmod +x "$DESK_DIR/tlh.desktop" 2>/dev/null || true
   ok "已写入 $DESK_DIR/tlh.desktop"
+
+  # 桌面图标：GNOME 不把 applications 目录里的条目放到桌面，得单独拷一份。
+  # 入口脚本自己判断原生壳能不能跑，跑不了会退回浏览器（见 scripts/open-tlh.sh）。
+  DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+  [ -n "$DESKTOP_DIR" ] || DESKTOP_DIR="$HOME/Desktop"
+  if [ -d "$DESKTOP_DIR" ]; then
+    rm -f "$DESKTOP_DIR/llama-local.desktop"
+    cp -f "$DESK_DIR/tlh.desktop" "$DESKTOP_DIR/tlh.desktop"
+    chmod +x "$DESKTOP_DIR/tlh.desktop"
+    # GNOME 需要 trusted 标记才能双击运行；失败不影响菜单入口
+    gio set "$DESKTOP_DIR/tlh.desktop" metadata::trusted true 2>/dev/null || true
+    ok "已放到桌面：$DESKTOP_DIR/tlh.desktop（首次双击若提示，选「允许启动」）"
+  fi
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESK_DIR" 2>/dev/null || true
 fi
 
 cat <<EOF
@@ -291,7 +307,7 @@ cat <<EOF
   起服务：    $ROOT/scripts/start-llama.sh
               （或用 systemd：systemctl --user start tlh-server）
   开界面：    $ROOT/scripts/open-panel.sh
-              （或从应用菜单点「TL Harness」）
+              （或从桌面 / 应用菜单点「TL Harness」：有原生壳就开壳，没有就用浏览器）
   看状态：    $ROOT/scripts/start-llama.sh --status
 EOF
 
