@@ -1,0 +1,106 @@
+# -*- coding: utf-8 -*-
+"""systemd 探测与「不可用时回退启动脚本」的单元测试（L-01 / L-04）。
+
+不起真 systemd：全部走打桩，所以 Windows / Ubuntu CI 都能跑。
+"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "panel"))
+
+from core import systemd as sd  # noqa: E402
+from core import proc_server  # noqa: E402
+
+
+class DecideScopeTest(unittest.TestCase):
+    def test_user_unit_file_wins(self):
+        self.assertEqual(sd.decide_scope(True, False, False), "user")
+
+    def test_user_enabled_wins(self):
+        self.assertEqual(sd.decide_scope(False, True, True), "user")
+
+    def test_fallback_to_system_only_with_sudo(self):
+        self.assertEqual(sd.decide_scope(False, False, True), "system")
+
+    def test_nothing_available(self):
+        self.assertEqual(sd.decide_scope(False, False, False), "none")
+
+
+class UnitStateTest(unittest.TestCase):
+    def _state(self, shown: dict, scope: str = "user") -> dict:
+        with mock.patch.object(sd, "systemd_scope", return_value=scope), \
+             mock.patch.object(sd, "show", return_value=shown):
+            return sd.unit_state()
+
+    def test_loaded_unit_is_usable(self):
+        st = self._state({"LoadState": "loaded", "UnitFileState": "enabled",
+                          "ActiveState": "active", "MainPID": "1234"})
+        self.assertTrue(st["usable"])
+        self.assertEqual(st["main_pid"], 1234)
+
+    def test_masked_unit_is_not_usable(self):
+        st = self._state({"LoadState": "loaded", "UnitFileState": "masked",
+                          "ActiveState": "inactive"})
+        self.assertFalse(st["usable"])
+        self.assertIn("mask", st["reason"])
+
+    def test_missing_unit_is_not_usable(self):
+        st = self._state({"LoadState": "not-found", "UnitFileState": ""})
+        self.assertFalse(st["usable"])
+
+    def test_no_scope_is_not_usable(self):
+        with mock.patch.object(sd, "systemd_scope", return_value="none"):
+            st = sd.unit_state()
+        self.assertFalse(st["usable"])
+        self.assertIn("systemd", st["reason"])
+
+
+class ControlFallbackTest(unittest.TestCase):
+    def _cmd(self, action, state, has_launcher=True, scope="user"):
+        tmp = tempfile.mkdtemp()
+        scripts = Path(tmp)
+        if has_launcher:
+            (scripts / "start-llama.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        with mock.patch.object(proc_server, "SCRIPTS", scripts), \
+             mock.patch.object(proc_server, "IS_WIN", False), \
+             mock.patch.object(proc_server, "unit_state", return_value=state):
+            return proc_server.control_cmd(action)
+
+    def test_usable_unit_uses_systemctl(self):
+        cmd = self._cmd("restart", {"usable": True, "scope": "user", "reason": ""})
+        self.assertEqual(cmd, ["systemctl", "--user", "restart", "tlh-server"])
+
+    def test_system_scope_uses_sudo(self):
+        cmd = self._cmd("stop", {"usable": True, "scope": "system", "reason": ""})
+        self.assertEqual(cmd, ["sudo", "-n", "systemctl", "stop", "tlh-server"])
+
+    def test_masked_unit_falls_back_to_launcher(self):
+        cmd = self._cmd("restart", {"usable": False, "scope": "user", "reason": "被 mask"})
+        self.assertEqual(cmd[0], "bash")
+        self.assertTrue(cmd[1].endswith("start-llama.sh"))
+        self.assertIn("--restart", cmd)
+
+    def test_stop_and_start_fallbacks(self):
+        state = {"usable": False, "scope": "user", "reason": "not-found"}
+        self.assertIn("--stop", self._cmd("stop", state))
+        self.assertIn("--ensure", self._cmd("start", state))
+
+    def test_no_launcher_still_returns_systemctl(self):
+        cmd = self._cmd("stop", {"usable": False, "scope": "user", "reason": "x"},
+                        has_launcher=False)
+        self.assertEqual(cmd, ["systemctl", "--user", "stop", "tlh-server"])
+
+
+class MonotonicTest(unittest.TestCase):
+    def test_uptime_seconds(self):
+        self.assertEqual(sd.monotonic_uptime(1_000_000, 5_000_000), 4)
+        self.assertEqual(sd.monotonic_uptime(0, 5_000_000), 0)
+        self.assertEqual(sd.monotonic_uptime(9_000_000, 5_000_000), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

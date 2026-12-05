@@ -5,8 +5,10 @@
 #  用法：
 #     ./scripts/start-llama.sh                 启动（已在跑则不动）
 #     ./scripts/start-llama.sh --stop          停止
+#     ./scripts/start-llama.sh --restart       重启（停止后重新拉起）
 #     ./scripts/start-llama.sh --status        查看状态
 #     ./scripts/start-llama.sh --ensure        只在没跑时拉起（给 systemd/timer 用）
+#     ./scripts/start-llama.sh --ensure --force  排障用：跳过 systemd 状态判断，强制拉起
 #     ./scripts/start-llama.sh --foreground    前台运行（给 systemd Type=simple 用）
 #     ./scripts/start-llama.sh --base          切到 base 槽位并重启
 #     ./scripts/start-llama.sh --<槽位名>      切到任意模型卡（含自建）
@@ -26,6 +28,9 @@ OUT_LOG="$LOGS/llama-server.log"
 ERR_LOG="$LOGS/llama-server.err.log"
 GUARD_LOG="$LOGS/guard.log"
 LOCK_FILE="$LOGS/.start.lock"
+UNIT_NAME="tlh-server"
+UNIT_STAMP="$LOGS/.unit-activating"     # activating 的首次观测时间，用来判「卡住」
+UNIT_START_TIMEOUT=90                   # 秒；超过还没就绪就当异常，不再静默跳过
 
 mkdir -p "$LOGS"
 
@@ -111,9 +116,11 @@ health_ok() {
 systemd_unit_state() {
   command -v systemctl >/dev/null 2>&1 || return 1
   local st
-  st="$(systemctl is-active tlh-server 2>/dev/null || true)"
+  # 先用户级：安装脚本装的就是用户级单元。早期排障脚本可能留下同名系统级单元，
+  # 那个放在后面兜底——否则一个外来的 enabled 单元能把「该不该手动拉起」判死。
+  st="$(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || true)"
   case "$st" in active|activating|reloading|deactivating) printf '%s' "$st"; return 0 ;; esac
-  st="$(systemctl --user is-active tlh-server 2>/dev/null || true)"
+  st="$(systemctl is-active "$UNIT_NAME" 2>/dev/null || true)"
   case "$st" in active|activating|reloading|deactivating) printf '%s' "$st"; return 0 ;; esac
   return 1
 }
@@ -354,7 +361,10 @@ do_foreground() {
   build_args
   say "前台运行：$ROLE_NAME → $(basename "$MODEL_PATH")  (端口 $PORT)"
   export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
-  exec "$server" "${ARGS[@]}"
+  # systemd 下没人替我们记 PID，也没人重定向日志，而面板的 PID / uptime / 上次生成速度
+  # 全都读这两样。exec 换成 llama-server 后 PID 不变，所以 $$ 就是它。
+  printf '%s\n' "$$" > "$PID_FILE"
+  exec >>"$OUT_LOG" 2>>"$ERR_LOG" "$server" "${ARGS[@]}"
 }
 
 do_stop() {
@@ -425,6 +435,7 @@ INSTANCE_ROLE=""
 INSTANCE_PORT=""
 ACTION="start"
 PRINT_ARGS=0
+FORCE=0
 EXPECT=""          # 上一个参数需要消费下一个值（for 循环里 shift 不管用）
 for a in "$@"; do
   if [ -n "$EXPECT" ]; then
@@ -436,6 +447,8 @@ for a in "$@"; do
   case "$a" in
     -h|--help|help)                sed -n '2,20p' "$0"; exit 0 ;;
     --stop|-Stop|stop)             ACTION="stop" ;;
+    --restart|-Restart|restart)    ACTION="restart" ;;
+    --force|-Force)                FORCE=1 ;;
     --status|-Status|status)       ACTION="status" ;;
     --ensure|-EnsureRunning|ensure)ACTION="ensure" ;;
     --foreground|-Foreground)      ACTION="foreground" ;;
@@ -490,22 +503,61 @@ case "$ACTION" in
     build_args
     printf '%s\n' "${ARGS[@]}" >&3
     exit 0 ;;
-  stop)       do_stop ;;
+  stop)
+    rm -f "$UNIT_STAMP"
+    do_stop ;;
+  restart)
+    acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
+    rm -f "$UNIT_STAMP"
+    do_stop >/dev/null 2>&1 || true
+    do_start ;;
   status)     do_status ;;
   foreground) do_foreground ;;
   switch)
     acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
     do_switch "$ROLE_ARG" ;;
   ensure)
+    # --force：跳过「systemd 正在处理」的判断，强制手动拉起（排障用）
+    if [ "$FORCE" = "1" ]; then
+      warn "按 --force 跳过了 systemd 状态判断"
+      acquire_lock || { say "另一个启动操作正在进行中，跳过本次 ensure"; exit 0; }
+      if health_ok; then ok "服务正常"; else do_start; fi
+      exit 0
+    fi
     # 已经由 systemd 单元管理时不要抢：单元正在加载模型时 /health 还没通过，
-    # 手动再拉一份会抢 8080，然后空等 240 秒。
+    # 手动再拉一份会抢 8080，然后空等 240 秒。但「等」必须有时限——
+    # 单元卡在 activating 时旧版会永远静默跳过，用户只看到「未运行」。
     if st="$(systemd_unit_state)"; then
       if health_ok; then
+        rm -f "$UNIT_STAMP"
         ok "systemd 服务正常（$st）"
-      else
-        say "systemd 管理（$st），服务正在启动/加载中，跳过拉起"
+        exit 0
       fi
-      exit 0
+      case "$st" in
+        activating|reloading|deactivating)
+          now="$(date +%s)"
+          since="$(cat "$UNIT_STAMP" 2>/dev/null || true)"
+          if ! printf '%s' "$since" | grep -qE '^[0-9]+$'; then
+            printf '%s\n' "$now" > "$UNIT_STAMP"
+            say "systemd 管理（$st），刚开始启动；最多等 ${UNIT_START_TIMEOUT}s"
+            exit 0
+          fi
+          waited=$((now - since))
+          if [ "$waited" -lt "$UNIT_START_TIMEOUT" ]; then
+            say "systemd 管理（$st），已等 ${waited}s（上限 ${UNIT_START_TIMEOUT}s），先不手动拉起"
+            exit 0
+          fi
+          rm -f "$UNIT_STAMP"
+          warn "单元卡在 $st 超过 ${UNIT_START_TIMEOUT}s，/health 也不通——不再静默等待。"
+          warn "  查原因：systemctl --user status $UNIT_NAME --no-pager"
+          warn "          journalctl --user -u $UNIT_NAME -n 50 --no-pager"
+          warn "  要跳过判断强行拉起：$0 --ensure --force"
+          exit 1 ;;
+        *)
+          rm -f "$UNIT_STAMP"
+          say "systemd 管理（$st），跳过拉起"
+          exit 0 ;;
+      esac
     fi
     acquire_lock || { say "另一个启动操作正在进行中，跳过本次 ensure"; exit 0; }
     if health_ok; then ok "服务正常"; else do_start; fi ;;

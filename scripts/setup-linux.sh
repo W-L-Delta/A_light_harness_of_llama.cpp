@@ -13,6 +13,7 @@
 #     ./scripts/setup-linux.sh --backend cuda
 #     ./scripts/setup-linux.sh --backend vulkan|cpu|rocm
 #     ./scripts/setup-linux.sh --no-service  不动 systemd
+#     ./scripts/setup-linux.sh --skip-download  已有二进制：跳过下载，只装配置/服务/入口
 #     ./scripts/setup-linux.sh --dry-run     只打印计划
 #     ./scripts/setup-linux.sh --mirror-first  GitHub 连不上时镜像优先（API 也走镜像）
 #     也可用环境变量 LLAMA_MIRROR_FIRST=1 + LLAMA_MIRROR=https://gh-proxy.com/
@@ -24,6 +25,7 @@ ROOT="${LLAMA_CPP_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 BACKEND="auto"
 INSTALL_SERVICE=1
 DRY=0
+SKIP_DOWNLOAD="${LLAMA_SKIP_DOWNLOAD:-0}"
 MIRROR="${LLAMA_MIRROR:-https://gh-proxy.com/}"
 # 国内直连 GitHub 不通时用：镜像优先（release 元数据 API 也走镜像）
 MIRROR_FIRST="${LLAMA_MIRROR_FIRST:-0}"
@@ -32,6 +34,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --backend) BACKEND="${2:-auto}"; shift 2 ;;
     --no-service) INSTALL_SERVICE=0; shift ;;
+    --skip-download) SKIP_DOWNLOAD=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --mirror) MIRROR="${2:-}"; shift 2 ;;
     --mirror-first) MIRROR_FIRST=1; shift ;;
@@ -76,9 +79,16 @@ step 2 "准备 llama.cpp"
 BIN_DIR="$ROOT/bin/$BACKEND"
 SERVER_BIN="$BIN_DIR/llama-server"
 
+BIN_READY=1
 if [ -x "$SERVER_BIN" ]; then
   ok "已存在：$SERVER_BIN"
+elif [ "$SKIP_DOWNLOAD" = "1" ]; then
+  warn "按 --skip-download 跳过下载：$SERVER_BIN 不存在（稍后可重跑或手动放二进制）"
+  BIN_READY=0
 else
+  # 下载这一段放进子 shell：里面的 die 只会结束子 shell，后面的「配置 / 单元 / 桌面入口」
+  # 照常执行。旧版直接 die，网络不通时用户装完连桌面图标都没有（2026-12 实测）。
+  (
   command -v jq >/dev/null && HAVE_JQ=1 || HAVE_JQ=0
   say "    查询最新版本…"
   # 资产规则两端共用：scripts/llama-assets.json
@@ -202,6 +212,11 @@ PY
     [ -x "$SERVER_BIN" ] || die "解压后没找到 llama-server，检查 bin/$BACKEND 内容"
     ok "$("$SERVER_BIN" --version 2>&1 | head -n1)"
   fi
+  ) || {
+    warn "llama.cpp 没准备好（原因见上面的报错）"
+    warn "  配置、systemd 单元与桌面入口仍然会装好；恢复网络后重跑本脚本即可补齐二进制"
+    BIN_READY=0
+  }
 fi
 
 # ------------------------------------------------------------ 3. 配置
@@ -279,3 +294,11 @@ cat <<EOF
               （或从应用菜单点「TL Harness」）
   看状态：    $ROOT/scripts/start-llama.sh --status
 EOF
+
+# 二进制没装好时仍然把服务与入口装完，最后用非零退出码提示「还差一步」
+if [ "$BIN_READY" = "0" ]; then
+  echo
+  warn "还没装 llama.cpp 二进制：$SERVER_BIN 不存在"
+  warn "  放好二进制后重跑本脚本（或 $0 --skip-download 只补服务与入口）"
+  exit 2
+fi
