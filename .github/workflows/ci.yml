@@ -6,7 +6,8 @@
 #     （2026-12-02 就有一个：用 Z:/nope/x.log 假装不可写，Linux 上 Z: 是普通目录，
 #      mkdir 成功 → 审计真的写进去 → 断言失败）。Linux 侧跑全量单测成本不高，值得。
 #   * **Linux runner 跑静态检查**：compileall / node --check / bash -n —— 覆盖"文档和脚本
-#     在另一端能不能被解析"，不需要真起 llama.cpp。
+#     在另一端能不能被解析"，不需要真起 llama.cpp。panel/tests/shell 三处 Python 都要查：
+#     shell/ 是 Linux-only 的 GTK 外壳，只在 Linux 跑测试，语法错误别等真机才发现。
 #   * **lint 只阻塞硬错误**（未定义名/语法），全量 ruff 单独一个非阻塞 job，
 #     免得一上来 500+ 条风格问题把 CI 变成红色噪音。
 #   * 不装 llama.cpp、不下载模型：所有测试都是纯标准库 + 假数据。
@@ -46,10 +47,10 @@ jobs:
         run: python -m pip install --disable-pip-version-check --quiet ruff
 
       - name: ruff（只查硬错误）
-        run: ruff check --select E9,F63,F7,F82 panel tests
+        run: ruff check --select E9,F63,F7,F82 panel tests shell
 
       - name: compileall（语法）
-        run: python -m compileall -q panel tests
+        run: python -m compileall -q panel tests shell
 
       - name: node --check（前端每个 js 都能解析）
         shell: bash

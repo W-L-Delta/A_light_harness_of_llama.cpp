@@ -3,6 +3,7 @@
 
 不起真 systemd：全部走打桩，所以 Windows / Ubuntu CI 都能跑。
 """
+import os
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,34 @@ sys.path.insert(0, str(ROOT / "panel"))
 
 from core import systemd as sd  # noqa: E402
 from core import proc_server  # noqa: E402
+
+
+class ConfigHomeTest(unittest.TestCase):
+    """P2-28：用户级单元目录统一 ``${XDG_CONFIG_HOME:-$HOME/.config}``。
+
+    安装脚本写进 XDG 目录、面板却只认 ~/.config 时，控制台会一直显示「单元未安装」，
+    启停全部回退启动脚本（systemd 托管失效）。
+    """
+
+    def test_xdg_config_home_wins(self):
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/tlh-xdg-test"}):
+            path = sd.user_unit_path()
+            home = sd.config_home()
+        self.assertEqual(path, Path("/tmp/tlh-xdg-test/systemd/user/tlh-server.service"))
+        self.assertEqual(home, Path("/tmp/tlh-xdg-test"))
+
+    def test_falls_back_to_home_config(self):
+        env = {k: v for k, v in os.environ.items() if k != "XDG_CONFIG_HOME"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            path = sd.user_unit_path()
+        expected = Path.home() / ".config" / "systemd" / "user" / "tlh-server.service"
+        self.assertEqual(path, expected)
+
+    def test_empty_xdg_falls_back(self):
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            path = sd.user_unit_path()
+        expected = Path.home() / ".config" / "systemd" / "user" / "tlh-server.service"
+        self.assertEqual(path, expected)
 
 
 class DecideScopeTest(unittest.TestCase):

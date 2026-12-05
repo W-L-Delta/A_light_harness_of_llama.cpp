@@ -122,6 +122,54 @@ class StartLlamaTest(unittest.TestCase):
         self.assertNotIn("systemctl --user is-active", body,
                          "user_unit_installed 不能要求 active，否则 SYS-01 又回来了")
 
+    def test_config_home_matches_installer_and_panel(self):
+        """P2-28：三处统一 ${XDG_CONFIG_HOME:-$HOME/.config}（安装脚本/启动器/面板）。"""
+        self.assertIn('CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"', self.text)
+        for fn in ("user_unit_running()", "user_unit_installed()"):
+            start = self.text.index(fn)
+            body = self.text[start:self.text.index("\n}", start)]
+            self.assertIn('$CONFIG_HOME/systemd/user/$UNIT_NAME.service', body,
+                          f"{fn} 不能再硬编码 ~/.config")
+
+    def test_wait_ready_fails_fast_when_child_exits(self):
+        """P2-29：子进程秒退时立即失败并 tail 日志，不能空等满 240s。"""
+        start = self.text.index("wait_ready()")
+        body = self.text[start:self.text.index("\n}", start)]
+        self.assertIn("child_pid", body)
+        self.assertIn('kill -0 "$child_pid"', body, "每轮都要检查子进程是否已退出")
+        self.assertIn("WAIT_READY_TIMEOUT", body)
+        self.assertIn("-ge 1 ] || tries=1", body,
+                      "LLAMA_WAIT_READY_TIMEOUT=1 时也要至少查一轮")
+        # do_start 把 PID 传进去，并在「已退出」分支立即返回 + 打印日志尾部
+        ds = self.text.index("do_start()")
+        dbody = self.text[ds:self.text.index("\ndo_foreground()", ds)]
+        self.assertIn('wait_ready "$pid"', dbody)
+        self.assertIn("已退出", dbody)
+        self.assertIn('tail -n 15 "$ERR_LOG"', dbody)
+        # 超时提示必须用变量，别再写死 240
+        self.assertNotIn("等了 240 秒", self.text)
+        self.assertIn('WAIT_READY_TIMEOUT} 秒内没就绪', self.text)
+
+    def test_stop_and_instance_actions_hold_lock(self):
+        """P2-30：--stop / --instance-* 也要和 start/ensure/switch 串行化。"""
+        block = self.text[self.text.index('case "$ACTION" in'):]
+        cases = {
+            "instance-stop)": "running_pid",
+            "instance)": "do_start",
+            "stop)": "do_stop",
+        }
+        for label, action in cases.items():
+            start = block.index("\n  " + label)
+            body = block[start:start + 600]
+            self.assertIn("acquire_lock", body, f"{label} 动作必须走 acquire_lock")
+            self.assertLess(body.index("acquire_lock"), body.index(action),
+                            f"{label} 必须先拿锁再执行动作")
+
+    def test_actions_comment_mentions_stop_lock(self):
+        """锁的注释要和实现一致，别再说「只串行化 start 类动作」。"""
+        self.assertIn("stop / instance-*", self.text)
+        self.assertIn("短等待", self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
