@@ -181,21 +181,55 @@ def memory_channels(force: bool = False) -> dict:
     return out
 
 
+def parse_meminfo(text):
+    """把 /proc/meminfo 的文本解析成 {字段: 字节}。
+
+    单独拆出来是为了能在 Windows 开发机上直接单测（不读真 /proc、不打桩 Path）。
+    带 ``kB`` 单位的按 1024 换算；HugePages_* 这类纯计数保持原值。
+    """
+    out = {}
+    for line in str(text or "").splitlines():
+        key, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        parts = rest.split()
+        if not parts:
+            continue
+        try:
+            n = int(parts[0])
+        except ValueError:
+            continue
+        unit = parts[1].lower() if len(parts) > 1 else ""
+        out[key.strip()] = n * 1024 if unit == "kb" else n
+    return out
+
+
 def memory_info(pid: int = 0):
-    """系统内存占用（GB）+ llama-server 进程工作集，用于面板的内存条。"""
-    info = {"total_gb": 0.0, "used_gb": 0.0, "percent": 0, "proc_gb": 0.0}
+    """系统内存占用（GB）+ llama-server 进程工作集，用于面板的内存条。
+
+    返回里既有 ``used_gb``（total − MemAvailable，**不可回收**的部分）也有
+    ``cached_gb``（MemAvailable − MemFree，可回收的 page cache，mmap 的模型文件
+    就落在这里）。只报 used 会让人误以为内存没被用：mmap 时模型页全在 cache 里，
+    used 一直很低、条子却快满了（F-02）。
+    """
+    info = {
+        "total_gb": 0.0, "used_gb": 0.0, "percent": 0, "proc_gb": 0.0,
+        "available_gb": 0.0, "free_gb": 0.0, "cached_gb": 0.0,
+    }
     gb = 1024.0 ** 3
     if not IS_WIN:
         try:
-            vals = {}
-            for line in Path("/proc/meminfo").read_text().splitlines():
-                k, _, rest = line.partition(":")
-                vals[k.strip()] = int(rest.strip().split()[0]) * 1024
+            vals = parse_meminfo(Path("/proc/meminfo").read_text())
             total = vals.get("MemTotal", 0)
-            avail = vals.get("MemAvailable", vals.get("MemFree", 0))
+            free = vals.get("MemFree", 0)
+            avail = vals.get("MemAvailable", free)
             if total:
                 info["total_gb"] = round(total / gb, 1)
+                # used 口径保持不变（total - available）：调参预算 / 常驻增量都按它算
                 info["used_gb"] = round((total - avail) / gb, 1)
+                info["available_gb"] = round(avail / gb, 1)
+                info["free_gb"] = round(free / gb, 1)
+                info["cached_gb"] = round(max(0, avail - free) / gb, 1)
                 info["percent"] = int(round((total - avail) * 100.0 / total))
             if pid:
                 for line in Path(f"/proc/{int(pid)}/status").read_text().splitlines():
@@ -224,6 +258,11 @@ def memory_info(pid: int = 0):
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
             info["total_gb"] = round(st.ullTotalPhys / gb, 1)
             info["used_gb"] = round((st.ullTotalPhys - st.ullAvailPhys) / gb, 1)
+            info["available_gb"] = round(st.ullAvailPhys / gb, 1)
+            info["free_gb"] = round(st.ullAvailPhys / gb, 1)
+            # Windows 的 standby 列表没有等价于 MemAvailable 的便宜接口；
+            # 保持 0，前端就不画「可回收缓存」段（Linux 才有）。
+            info["cached_gb"] = 0.0
             info["percent"] = int(st.dwMemoryLoad)
     except Exception:
         pass
