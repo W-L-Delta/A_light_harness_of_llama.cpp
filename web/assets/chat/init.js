@@ -23,7 +23,7 @@
       syncSkinCfg();          // 启动时把外观设置交给皮肤引擎
   await loadModelLook();  // 每个模型卡自己的主题色/背景
   // 在控制台改完配色/背景后，切回聊天窗口应当立刻生效（原来要重载页面）
-  window.addEventListener("focus", () => { loadModelLook(); });
+  window.addEventListener("focus", () => { loadModelLook(); loadTools(); });
   // WebView2 里激活窗口不一定触发 focus/visibilitychange，加一层低频轮询兜底：
   // 在控制台改完配色，最迟 5 秒内聊天页自己跟上（请求是一个很小的 JSON）。
   setInterval(() => {
@@ -36,11 +36,12 @@
       applyDraft();          // 恢复上次没发出的草稿（按会话存）
       connect();
       setInterval(() => { if (!busy) connect(); }, 8000);
-      // 信任等级/卡设置改了要尽快生效：20s 轮询 + 切回标签页时立刻刷新一次
-      setInterval(() => { loadPanelDefaults(); }, 20000);
-      window.addEventListener("focus", () => { loadPanelDefaults(); });
+      // 信任等级/卡设置/本机工具上限改了要尽快生效：20s 轮询 + 切回标签页时立刻刷新一次
+      // （本机上限以前只在启动时读一次，控制台改完聊天页要刷新才生效）
+      setInterval(() => { loadPanelDefaults(); loadTools(); }, 20000);
+      window.addEventListener("focus", () => { loadPanelDefaults(); loadTools(); });
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") loadPanelDefaults();
+        if (document.visibilityState === "visible") { loadPanelDefaults(); loadTools(); }
       });
       $("input").focus();
     } catch (e) {

@@ -17,6 +17,8 @@ import ctl  # noqa: E402
 
 UI = (ROOT / "panel" / "ui.html").read_text(encoding="utf-8")
 TRUST = (ROOT / "panel" / "assets" / "ui" / "trust.js").read_text(encoding="utf-8")
+DROPDOWN = (ROOT / "panel" / "assets" / "ui" / "dropdown.js").read_text(encoding="utf-8")
+CSS = (ROOT / "panel" / "assets" / "ui.css").read_text(encoding="utf-8")
 POLICY = (ROOT / "web" / "assets" / "chat" / "tools-policy.js").read_text(encoding="utf-8")
 
 
@@ -60,6 +62,15 @@ class ConsolePermissionUiTest(unittest.TestCase):
     def test_themed_dropdown_loaded(self):
         self.assertIn("dropdown.js", UI)
         self.assertIn("TLSelect.enhance", TRUST)
+        self.assertIn("MutationObserver", DROPDOWN)
+        self.assertIn("enhanceAll", DROPDOWN)
+        self.assertIn("placeMenu", DROPDOWN)
+        self.assertIn(".tlsel-menu { display: none; position: fixed", CSS)
+
+    def test_chat_refreshes_tools_on_focus(self):
+        # 控制台改了本机上限，切回聊天页要自动重新读 /api/tools，而不是等刷新页面
+        init = (ROOT / "web" / "assets" / "chat" / "init.js").read_text(encoding="utf-8")
+        self.assertIn("loadPanelDefaults(); loadTools();", init)
 
     def test_chat_blames_the_real_ceiling(self):
         self.assertIn("本机上限：{perm}", POLICY)
