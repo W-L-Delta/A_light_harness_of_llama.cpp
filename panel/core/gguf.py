@@ -20,7 +20,7 @@ def gguf_meta(path_str: str) -> dict:
     读失败返回空结构，调用方退回经验公式。
     """
     empty = {"ok": False, "arch": "", "layers": 0, "heads": 0, "heads_kv": 0,
-             "embd": 0, "ctx_train": 0, "experts": 0, "file_type": 0, "has_tools": False,
+             "embd": 0, "ctx_train": 0, "experts": 0, "experts_used": 0, "file_type": 0, "has_tools": False,
              # 投影/模型匹配用：名字 + 视觉投影输出维度
              "name": "", "basename": "", "size_label": "", "type": "",
              "proj_dim": 0, "clip_embd": 0}
@@ -41,7 +41,7 @@ def gguf_meta(path_str: str) -> dict:
               "clip.vision.projection_dim", "clip.vision.embedding_length",
               "tokenizer.chat_template")
     wanted_suffix = (".block_count", ".head_count_kv", ".head_count",
-                     ".embedding_length", ".context_length", ".expert_count")
+                     ".embedding_length", ".context_length", ".expert_count", ".expert_used_count")
 
     def is_wanted(name: str) -> bool:
         return name in wanted or name.endswith(wanted_suffix)
@@ -162,6 +162,9 @@ def gguf_meta(path_str: str) -> dict:
                     out["ctx_train"] = int(val or 0)
                 elif name.endswith(".expert_count"):
                     out["experts"] = int(val or 0)
+                elif name.endswith(".expert_used_count"):
+                    # MoE 每 token 激活几个专家：速度估算要用它算「激活权重」
+                    out["experts_used"] = int(val or 0)
         out["ok"] = out["layers"] > 0
     except Exception:  # noqa: BLE001
         out = dict(empty)
