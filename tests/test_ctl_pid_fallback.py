@@ -25,6 +25,7 @@ class ResolvePidTest(unittest.TestCase):
     def test_pid_file_wins(self):
         self.pid_file.write_text("4242\n", encoding="utf-8")
         with mock.patch.object(ctl, "PID_FILE", self.pid_file), \
+             mock.patch.object(ctl, "_pid_looks_like_server", return_value=True), \
              mock.patch.object(ctl, "unit_state") as unit:
             pid, uptime = ctl.resolve_pid_uptime()
         self.assertEqual(pid, 4242)
@@ -62,10 +63,34 @@ class ResolvePidTest(unittest.TestCase):
     def test_uptime_counts_from_file_mtime(self):
         self.pid_file.write_text("1\n", encoding="utf-8")
         with mock.patch.object(ctl, "PID_FILE", self.pid_file), \
+             mock.patch.object(ctl, "_pid_looks_like_server", return_value=True), \
              mock.patch.object(ctl, "IS_WIN", True):
             pid, uptime = ctl.resolve_pid_uptime()
         self.assertEqual(pid, 1)
         self.assertLess(abs(uptime), 5)   # 刚写的文件，uptime 应该接近 0
+
+    def test_dead_pid_file_falls_back_to_unit(self):
+        """PID 文件还在、进程已死：不能把死号当服务（现场 PID=10979 的成因）。"""
+        self.pid_file.write_text("10979\n", encoding="utf-8")
+        state = {"active": "active", "main_pid": 6581, "since_monotonic": 2_000_000}
+        with mock.patch.object(ctl, "PID_FILE", self.pid_file), \
+             mock.patch.object(ctl, "_pid_looks_like_server", return_value=False), \
+             mock.patch.object(ctl, "IS_WIN", False), \
+             mock.patch.object(ctl, "unit_state", return_value=state), \
+             mock.patch.object(ctl, "monotonic_uptime", return_value=42):
+            self.assertEqual(ctl.resolve_pid_uptime(), (6581, 42))
+
+    def test_reused_pid_by_other_process_is_rejected(self):
+        with mock.patch.object(ctl, "pid_alive", return_value=True), \
+             mock.patch.object(ctl, "IS_WIN", False), \
+             mock.patch.object(ctl, "_read_comm", return_value="bash"):
+            self.assertFalse(ctl._pid_looks_like_server(10979))
+
+    def test_llama_server_comm_is_accepted(self):
+        with mock.patch.object(ctl, "pid_alive", return_value=True), \
+             mock.patch.object(ctl, "IS_WIN", False), \
+             mock.patch.object(ctl, "_read_comm", return_value="llama-server"):
+            self.assertTrue(ctl._pid_looks_like_server(6581))
 
 
 if __name__ == "__main__":
