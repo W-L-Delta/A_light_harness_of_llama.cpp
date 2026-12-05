@@ -88,6 +88,10 @@ class I18nKeyReferenceTest(unittest.TestCase):
         for js in sorted((ROOT / "web" / "assets" / "chat").glob("*.js")):
             used.update(unescape_js(k) for k in T_CALL.findall(strip_comments(read(js))))
         used.update(DATA_I18N.findall(read(ROOT / "web" / "chat.html")))
+        # data-i18n 大量出现在 JS 拼出来的模板里（设置弹窗、队列、确认框），
+        # 只扫 chat.html 会漏；漏掉时英文界面会直接漏出中文源文。
+        for js in sorted((ROOT / "web" / "assets" / "chat").glob("*.js")):
+            used.update(DATA_I18N.findall(read(js)))
         missing = sorted(k for k in used if k not in table and k != "SearXNG")
         self.assertEqual(missing, [], "聊天页缺英文词条：" + " / ".join(missing))
 
@@ -97,6 +101,8 @@ class I18nKeyReferenceTest(unittest.TestCase):
         for js in sorted((PANEL / "assets" / "ui").glob("*.js")):
             used.update(unescape_js(k) for k in T_CALL.findall(strip_comments(read(js))))
         used.update(DATA_I18N.findall(read(PANEL / "ui.html")))
+        for js in sorted((PANEL / "assets" / "ui").glob("*.js")):
+            used.update(DATA_I18N.findall(read(js)))
         missing = sorted(k for k in used if k not in table and k != "SearXNG")
         self.assertEqual(missing, [], "控制台缺英文词条：" + " / ".join(missing))
 

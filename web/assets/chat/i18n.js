@@ -187,6 +187,9 @@ I18N.register({
   "删掉这一轮的提问和回答？此操作不可撤销。": "Delete the question and answer for this turn? This cannot be undone.",
   "这个模型还没载入": "This model is not loaded yet",
   "打开控制台": "Open console",
+  "控制台": "Console",
+  "浏览器模式没有外壳工具栏：模型、参数、服务状态都在控制台里。":
+    "No shell toolbar in browser mode: models, parameters and service state live in the console.",
   "创建": "Create",
   "这个会话换了模型": "This conversation changed model",
   "当前模型提示词：{text}（在控制台改）": "Current model prompt: {text} (edit in the console)",
