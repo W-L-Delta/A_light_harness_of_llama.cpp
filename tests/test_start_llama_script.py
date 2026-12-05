@@ -83,6 +83,15 @@ class StartLlamaTest(unittest.TestCase):
         for state in ("active", "activating", "reloading", "deactivating"):
             self.assertIn(state, body)
 
+    def test_instance_args_use_expect_state_machine(self):
+        """L-11：${2:-} 在 for 循环里取到的是错位的值，必须靠 EXPECT 消费。"""
+        self.assertNotIn('${2:-}', self.text, "不能再靠位置参数取值")
+        self.assertIn('role) INSTANCE_ROLE="$a"', self.text)
+        self.assertIn('port) INSTANCE_PORT="$a"', self.text)
+        self.assertIn('--instance-role)               ACTION="instance"; EXPECT="role"', self.text)
+        self.assertIn('--instance-port)               ACTION="instance"; EXPECT="port"', self.text)
+        self.assertIn('--stop-instance)               ACTION="instance-stop"; EXPECT="port"', self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
