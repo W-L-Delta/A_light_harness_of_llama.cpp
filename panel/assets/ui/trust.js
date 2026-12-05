@@ -9,6 +9,7 @@
     custom: { label: "自定义", ask: "kind", steps: 8, desc: "自己定询问策略和步数" },
   };
   const TRUST_ASK_TEXT = { always: "每次都问", kind: "同类问一次", risk: "只问高危", never: "从不询问" };
+  const TRUST_TOOLS_TEXT = { off: "关闭", read: "只读", write: "可写", full: "可执行" };
   const TRUST_RANK = { conservative: 0, standard: 1, lenient: 2, custom: 1 };
   const trustSuggestCache = {};
 
@@ -35,6 +36,12 @@
     if (level === "custom") {
       $("#trustAsk").value = ask;
       $("#trustSteps").value = steps;
+    }
+    const toolsSel = $("#trustTools");
+    if (toolsSel) toolsSel.value = m.tools_level || "off";
+    const toolsHint = $("#trustToolsHint");
+    if (toolsHint) {
+      toolsHint.textContent = T("只对这张卡生效：只读 = 只能读文件，可写 = 能改文件，可执行 = 能跑命令");
     }
     renderTrustAuto(m.role, m);
   }
@@ -101,6 +108,23 @@
       setTrust(level);
     });
   });
+  const trustToolsSel = $("#trustTools");
+  if (trustToolsSel) {
+    trustToolsSel.addEventListener("change", async () => {
+      const m = trustCard();
+      if (!m || !m.exists) { toast(T("先选一张有模型文件的卡"), true); return; }
+      try {
+        await api("/api/trust", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: state.selected, tools_level: trustToolsSel.value }),
+        });
+        await refresh();
+        toast(T("工具权限已改：{label}", {
+          label: T(TRUST_TOOLS_TEXT[trustToolsSel.value] || trustToolsSel.value),
+        }));
+      } catch (e) { toast(e.message, true); }
+    });
+  }
   $("#trustSave").addEventListener("click", () => {
     setTrust("custom", $("#trustAsk").value, Number($("#trustSteps").value));
   });

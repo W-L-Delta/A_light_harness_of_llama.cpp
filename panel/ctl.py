@@ -190,27 +190,38 @@ def trust_from_file(rel: str) -> dict:
 
 
 def set_trust(payload: dict) -> dict:
+    """改这张卡的信任等级，或工具权限上限（两者可以一起改）。"""
     values = parse_conf()
     role = str(payload.get("model") or "").strip().lower()
     roles = all_roles(values)
     if role not in roles:
         raise ValueError(f"未知模型：{role}")
     level = str(payload.get("trust") or "").strip().lower()
-    if level not in TRUST_LEVELS:
+    raw_tools = payload.get("tools_level")
+    has_tools = raw_tools not in (None, "")
+    if not level and not has_tools:
+        raise ValueError("缺少要修改的项：trust 或 tools_level")
+    if level and level not in TRUST_LEVELS:
         raise ValueError("信任等级只能是 conservative / standard / lenient / custom")
     section = "gpu" if role == "base" else role
-    update = {"trust": level}
-    if level == "custom":
-        ask = str(payload.get("ask") or "kind").strip().lower()
-        if ask not in TRUST_ASK_MODES:
-            raise ValueError("询问策略只能是 always / kind / risk / never")
-        steps = max(1, min(50, as_int(payload.get("steps"), 8)))
-        update["trust_ask"] = ask
-        update["trust_steps"] = str(steps)
+    update = {}
+    if level:
+        update["trust"] = level
+        if level == "custom":
+            ask = str(payload.get("ask") or "kind").strip().lower()
+            if ask not in TRUST_ASK_MODES:
+                raise ValueError("询问策略只能是 always / kind / risk / never")
+            steps = max(1, min(50, as_int(payload.get("steps"), 8)))
+            update["trust_ask"] = ask
+            update["trust_steps"] = str(steps)
+    if has_tools:
+        tools_level = str(raw_tools).strip().lower()
+        if tools_level not in local_tools.LEVELS:
+            raise ValueError("工具权限只能是 off / read / write / full")
+        update["tools_level"] = tools_level
     backup_conf()
     update_conf({section: update})
-    log(f"trust set: {role} -> {level}"
-        + (f" ask={update.get('trust_ask')} steps={update.get('trust_steps')}" if level == "custom" else ""))
+    log(f"trust set: {role} -> {update}")
     return {"ok": True, "role": role, **trust_policy(parse_conf(), role)}
 
 
