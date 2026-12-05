@@ -271,62 +271,6 @@
   </div>
 
   <div class="rightcol">
-  <!-- 模型外观：显示名 / 头像 / 聊天背景 / 主题色 -->
-  <section class="card" id="lookCard">
-    <div class="card-head">
-      <h2 data-i18n="模型外观">模型外观</h2>
-      <span class="hint" data-i18n="只影响这一个模型卡在对话页的显示">只影响这一个模型卡在对话页的显示</span>
-    </div>
-
-    <div class="field">
-      <label><b data-i18n="显示名">显示名</b><span class="k" data-i18n="对话里显示的名字">对话里显示的名字</span></label>
-      <div class="ctl">
-        <input id="sModelName" type="text" maxlength="40" placeholder="留空则用模型 id，例如：小南" data-i18n-placeholder="留空则用模型 id，例如：小南" style="width:240px">
-        <span class="hint" id="nameHint" data-i18n="改完自动保存；对话程序的头像、模型列表、模型列表都会用它">改完自动保存；对话程序的头像、模型列表、模型列表都会用它</span>
-      </div>
-    </div>
-
-    <div class="field">
-      <label><b data-i18n="头像">头像</b><span class="k" data-i18n="对话里显示">对话里显示</span></label>
-      <div class="ctl avatar-row">
-        <img id="sModelAvatar" class="avatar-preview" alt="">
-        <button class="btn" id="btnAvatarUpload" type="button" data-i18n="上传…">上传…</button>
-        <button class="btn" id="btnAvatarReset" type="button" data-i18n="恢复默认">恢复默认</button>
-        <input type="file" id="avatarFile" accept="image/*" hidden>
-        <span class="hint" id="avatarHint" data-i18n="默认图标">默认图标</span>
-      </div>
-    </div>
-
-    <div class="field">
-      <label><b data-i18n="聊天背景">聊天背景</b><span class="k" data-i18n="只对这个模型生效">只对这个模型生效</span></label>
-      <div class="ctl avatar-row">
-        <img id="sModelBg" class="avatar-preview" alt="" style="width:132px;height:74px;border-radius:8px;object-fit:cover">
-        <button class="btn" id="btnBgUpload" type="button" data-i18n="上传…">上传…</button>
-        <button class="btn" id="btnBgReset" type="button" data-i18n="清除">清除</button>
-        <input type="file" id="bgFile" accept="image/*" hidden>
-        <span class="hint" id="bgHint" data-i18n="不传则只显示默认渐变">不传则只显示默认渐变</span>
-      </div>
-    </div>
-
-    <div class="field">
-      <label><b data-i18n="主题色">主题色</b><span class="k" data-i18n="全局主色">全局主色</span></label>
-      <div class="ctl">
-        <input id="sModelTheme" type="color" style="width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
-        <button class="btn" id="btnThemeReset" type="button" data-i18n="用默认主题色">用默认主题色</button>
-        <span class="hint" id="themeHint" data-i18n="背景/面板/文字整套按它推导；未设置时用设置里的默认主题色">背景/面板/文字整套按它推导；未设置时用设置里的默认主题色</span>
-      </div>
-    </div>
-
-    <div class="field">
-      <label><b data-i18n="强调色">强调色</b><span class="k" data-i18n="胶囊和按钮">胶囊和按钮</span></label>
-      <div class="ctl">
-        <input id="sModelAccent" type="color" style="width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
-        <button class="btn" id="btnAccentReset" type="button" data-i18n="用默认强调色">用默认强调色</button>
-        <span class="hint" id="accentHint2" data-i18n="只影响胶囊/按钮；未设置时跟随主题色">只影响胶囊/按钮；未设置时跟随主题色</span>
-      </div>
-    </div>
-  </section>
-
   <!-- 信任等级 -->
   <section class="card" id="trustCard">
     <div class="card-head">
@@ -415,6 +359,62 @@
       <div class="metric"><div class="v" id="mMs">—</div><div class="l" data-i18n="总耗时 ms">总耗时 ms</div></div>
     </div>
     <pre id="testText" class="empty">结果会显示在这里</pre>
+  </section>
+
+  <!-- 模型外观：显示名 / 头像 / 聊天背景 / 主题色 -->
+  <section class="card" id="lookCard">
+    <div class="card-head">
+      <h2 data-i18n="模型外观">模型外观</h2>
+      <span class="hint" data-i18n="只影响这一个模型卡在对话页的显示">只影响这一个模型卡在对话页的显示</span>
+    </div>
+
+    <div class="field">
+      <label><b data-i18n="显示名">显示名</b><span class="k" data-i18n="对话里显示的名字">对话里显示的名字</span></label>
+      <div class="ctl">
+        <input id="sModelName" type="text" maxlength="40" placeholder="留空则用模型 id，例如：小南" data-i18n-placeholder="留空则用模型 id，例如：小南" style="width:240px">
+        <span class="hint" id="nameHint" data-i18n="改完自动保存；对话程序的头像、模型列表、模型列表都会用它">改完自动保存；对话程序的头像、模型列表、模型列表都会用它</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label><b data-i18n="头像">头像</b><span class="k" data-i18n="对话里显示">对话里显示</span></label>
+      <div class="ctl avatar-row">
+        <img id="sModelAvatar" class="avatar-preview" alt="">
+        <button class="btn" id="btnAvatarUpload" type="button" data-i18n="上传…">上传…</button>
+        <button class="btn" id="btnAvatarReset" type="button" data-i18n="恢复默认">恢复默认</button>
+        <input type="file" id="avatarFile" accept="image/*" hidden>
+        <span class="hint" id="avatarHint" data-i18n="默认图标">默认图标</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label><b data-i18n="聊天背景">聊天背景</b><span class="k" data-i18n="只对这个模型生效">只对这个模型生效</span></label>
+      <div class="ctl avatar-row">
+        <img id="sModelBg" class="avatar-preview" alt="" style="width:132px;height:74px;border-radius:8px;object-fit:cover">
+        <button class="btn" id="btnBgUpload" type="button" data-i18n="上传…">上传…</button>
+        <button class="btn" id="btnBgReset" type="button" data-i18n="清除">清除</button>
+        <input type="file" id="bgFile" accept="image/*" hidden>
+        <span class="hint" id="bgHint" data-i18n="不传则只显示默认渐变">不传则只显示默认渐变</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label><b data-i18n="主题色">主题色</b><span class="k" data-i18n="全局主色">全局主色</span></label>
+      <div class="ctl">
+        <input id="sModelTheme" type="color" style="width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
+        <button class="btn" id="btnThemeReset" type="button" data-i18n="用默认主题色">用默认主题色</button>
+        <span class="hint" id="themeHint" data-i18n="背景/面板/文字整套按它推导；未设置时用设置里的默认主题色">背景/面板/文字整套按它推导；未设置时用设置里的默认主题色</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label><b data-i18n="强调色">强调色</b><span class="k" data-i18n="胶囊和按钮">胶囊和按钮</span></label>
+      <div class="ctl">
+        <input id="sModelAccent" type="color" style="width:60px;height:32px;padding:2px;border-radius:6px;cursor:pointer">
+        <button class="btn" id="btnAccentReset" type="button" data-i18n="用默认强调色">用默认强调色</button>
+        <span class="hint" id="accentHint2" data-i18n="只影响胶囊/按钮；未设置时跟随主题色">只影响胶囊/按钮；未设置时跟随主题色</span>
+      </div>
+    </div>
   </section>
 
   <!-- 提示 -->
