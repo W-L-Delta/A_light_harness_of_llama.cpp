@@ -77,6 +77,12 @@ def post_9_chat_config(h, path, payload, A):
     return h._json(A.chat_cfg(A.parse_conf()))
 
 
+# [web] 里可以按引擎单独配超时的键（providers.engine_timeout 消费）。
+# 以前 POST /api/web/config 不收这些键，写进 ini 也不会生效（审计 P2-24）。
+WEB_ENGINE_TIMEOUT_KEYS = ("timeout_searxng", "timeout_custom", "timeout_wiki",
+                           "timeout_github", "timeout_arxiv", "timeout_hn")
+
+
 def post_10_web_config(h, path, payload, A):
     updates = {"web": {}}
     if "enabled" in payload:
@@ -88,7 +94,7 @@ def post_10_web_config(h, path, payload, A):
                 "search_fallback", "jina", "jina_base", "use_system_proxy",
                 "engine_fail_limit", "engine_cooldown", "fallback",
                 "fetch_pages", "scan_pages", "searxng", "custom_api",
-                "custom_api_headers"):
+                "custom_api_headers", *WEB_ENGINE_TIMEOUT_KEYS):
         if key in payload:
             val = payload[key]
             if key in bool_keys:

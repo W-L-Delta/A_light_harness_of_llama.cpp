@@ -21,6 +21,41 @@
     return s.replace(/\/+$/, "");
   }
 
+  // 相对路径按 workspace 拼成绝对路径后再折叠 . / ..（浏览器里没有 realpath，
+  // 词法折叠就是等价能力）；绝对路径只折叠自身。不做这一步的话
+  // `../../Windows/System32/x` 会被当成「相对路径 = 工作区内」，越界写风险被算成 mid。
+  function resolveAgainstWorkspace(root, p) {
+    const raw = String(p || "").replace(/\\/g, "/");
+    // 绝对路径判定要和后端同平台语义：盘符只在 Windows 算绝对路径，
+    // Linux 上 "C:/x" 是普通相对路径（Path("C:/x").is_absolute() == false）。
+    const isAbs = /^\//.test(raw) || (IS_WINDOWS && /^[a-zA-Z]:\//.test(raw));
+    let s = isAbs ? raw : (String(root || "").replace(/\/+$/, "") + "/" + raw);
+    let prefix = "";
+    if (/^[a-zA-Z]:/.test(s)) {
+      prefix = s.slice(0, 2);
+      s = s.slice(2);
+    } else if (s.startsWith("//")) {
+      prefix = "//";
+      s = s.slice(2);
+    } else if (s.startsWith("/")) {
+      prefix = "/";
+      s = s.slice(1);
+    }
+    const parts = [];
+    for (const seg of s.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") { parts.pop(); continue; }
+      parts.push(seg);
+    }
+    let out;
+    if (prefix === "//") out = "//" + parts.join("/");
+    else if (prefix === "/") out = "/" + parts.join("/");
+    else if (prefix) out = prefix + "/" + parts.join("/");   // Windows 盘符：d:/a/b
+    else out = parts.join("/");
+    if (IS_WINDOWS) out = out.toLowerCase();
+    return out.replace(/\/+$/, "");
+  }
+
   // 当前会话的工具沙箱根：工作区文件夹优先，没设才回落到控制台的默认值
   function sandboxRoot() {
     const f = ((ws() && ws().folder) || "").trim();
@@ -30,13 +65,12 @@
   function outsideWorkspace(p) {
     if (!p) return false;
     const raw = String(p);
-    // 相对路径一律视为工作区内（后端会按工作区解析）
-    if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw)) return false;
     const base = sandboxRoot();
     if (!base) return true;
     const root = normPath(base);
     if (!root) return false;   // 沙箱根就是 "/"：所有绝对路径都在内
-    const t = normPath(raw);
+    // 相对路径先按工作区解析，绝对路径原样折叠：两边都在同一口径上再判前缀
+    const t = resolveAgainstWorkspace(root, raw);
     return !(t === root || t.indexOf(root + "/") === 0);
   }
 
@@ -183,13 +217,30 @@
       (auto.length ? I18N.t(" · 自动批准：{list}", { list: auto.join(" / ") }) : "") + I18N.t("（点击修改）");
   }
 
-  function closePermMenu() { const m = $("permMenu"); if (m) m.style.display = "none"; }
+  function closePermMenu() {
+    const m = $("permMenu");
+    if (!m || m.style.display === "none") return;
+    const hadFocus = m.contains(document.activeElement);
+    m.style.display = "none";
+    if (hadFocus) { const btn = $("btnPerm"); if (btn) btn.focus(); }   // 焦点还给触发按钮
+  }
+
+  // 菜单项是 div：键盘用户需要 Tab 到、Enter/Space 触发（P2-13）。
+  // bindActivate 在 core.js 里；单测沙箱只加载本文件时回退成纯点击绑定。
+  function itemActivate(el, fn) {
+    if (typeof bindActivate === "function") bindActivate(el, fn);
+    else el.addEventListener("click", fn);
+  }
 
   function openPermMenu() {
     const menu = $("permMenu");
     const btn = $("btnPerm");
     menu.innerHTML = "";
-    const ceilingRank = PERM_RANK[effectivePermCeiling()] ?? 3;
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", I18N.t("本会话的工具权限"));
+    // 旧 WebKit 兼容：不用空值合并运算符（P2-14），显式判 undefined
+    const effRank = PERM_RANK[effectivePermCeiling()];
+    const ceilingRank = effRank === undefined ? 3 : effRank;
     let blockedAny = false;
     ["off", "read", "write", "full"].forEach((id) => {
       // 被模型卡上限挡掉的档位也要显示（灰掉），否则用户以为菜单少了东西
@@ -199,7 +250,15 @@
       it.className = "it" + (convPerm() === id ? " sel" : "") + (blocked ? " disabled" : "");
       it.innerHTML = "<div>" + permText(id) + "</div><small></small>";
       it.querySelector("small").textContent = permDesc(id);
-      it.addEventListener("click", async () => {
+      it.setAttribute("role", "menuitem");
+      it.setAttribute("aria-label", permText(id) + " " + permDesc(id));
+      if (blocked) {
+        it.setAttribute("tabindex", "-1");
+        it.setAttribute("aria-disabled", "true");
+      } else {
+        it.setAttribute("tabindex", "0");
+      }
+      itemActivate(it, async () => {
         if (blocked) return;
         closePermMenu();
         if (id === "full") {
@@ -229,11 +288,13 @@
       const tip = document.createElement("div");
       tip.className = "it disabled";
       tip.style.cursor = "default";
+      tip.setAttribute("tabindex", "-1");
+      tip.setAttribute("aria-disabled", "true");
       // 到底是被「本机上限」还是「这张卡上限」挡住？以前一律怪卡，用户改卡也没用
       const cardCap = cardCeiling();
       const globalCap = toolCfg.ceiling || "full";
-      const cardRank = PERM_RANK[cardCap] ?? 3;
-      const globalRank = PERM_RANK[globalCap] ?? 3;
+      const cardRank = PERM_RANK[cardCap] === undefined ? 3 : PERM_RANK[cardCap];
+      const globalRank = PERM_RANK[globalCap] === undefined ? 3 : PERM_RANK[globalCap];
       tip.textContent = cardRank <= globalRank
         ? I18N.t("这张卡上限：{perm}（在控制台「模型权限」里改）", { perm: permText(cardCap) })
         : I18N.t("本机上限：{perm}（在控制台「模型权限」→「本机上限（全局）」里改）", { perm: permText(globalCap) });
@@ -248,7 +309,9 @@
       clr.className = "it";
       clr.innerHTML = "<div>" + I18N.t("清除自动批准") + "</div><small></small>";
       clr.querySelector("small").textContent = I18N.t("当前：{list}", { list: auto.join(" / ") });
-      clr.addEventListener("click", async () => {
+      clr.setAttribute("role", "menuitem");
+      clr.setAttribute("tabindex", "0");
+      itemActivate(clr, async () => {
         try { await apiPost("/api/tools/confirm/revoke", { conv: conv().id }); } catch (e) {}
         conv().autoApprove = [];
         save();
@@ -265,6 +328,9 @@
     const mw = menu.offsetWidth, mh = menu.offsetHeight;
     menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8)) + "px";
     menu.style.top = Math.max(8, r.top - mh - 8) + "px";
+    // 打开后焦点交给第一个可用档位：键盘用户不用再 Tab 一圈才能进菜单
+    const first = menu.querySelector('.it[tabindex="0"]');
+    if (first) first.focus();
   }
 
   document.addEventListener("click", (e) => {

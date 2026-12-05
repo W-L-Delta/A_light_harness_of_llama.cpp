@@ -16,6 +16,14 @@ WEB = {
     "fetch_chars": 1600,   # 每条正文摘录上限
     "max_chars": 8000,
     "timeout": 15,
+    # 每个引擎可以单独配超时：timeout_<engine> > timeout。空串 = 回落到全局 timeout。
+    # 键必须在这里登记，set_web_config() 只接受已知键，否则 ini 里写了也传不进来。
+    "timeout_searxng": "",
+    "timeout_custom": "",
+    "timeout_wiki": "",
+    "timeout_github": "",
+    "timeout_arxiv": "",
+    "timeout_hn": "",
     "block_private": True,
     "render": "auto",          # 浏览器渲染：off / auto（直连失败才渲染）/ always
     "render_timeout": 45,
@@ -36,4 +44,5 @@ WEB = {
 
 
 def set_web_config(cfg: dict) -> None:
+    """就地更新联网配置。只接受已登记的键（含 per-engine 的 timeout_<engine>）。"""
     WEB.update({k: v for k, v in (cfg or {}).items() if k in WEB})

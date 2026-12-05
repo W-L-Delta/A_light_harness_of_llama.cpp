@@ -402,8 +402,28 @@ def save_sessions(payload) -> int:
     return written
 
 
+WEB_ENGINE_TIMEOUTS = ("searxng", "custom", "wiki", "github", "arxiv", "hn")
+"""per-engine 超时（``[web] timeout_<引擎>``）对应的引擎名。
+
+providers.engine_timeout() 早就按 ``timeout_<引擎> > timeout`` 取超时，但配置视图
+从来不返回这些键、set_web_config 也会丢弃未知键 —— 文档承诺的按引擎超时从来没
+生效过（审计 P2-24）。这里用同一份引擎清单把配置透传到 WEB。
+"""
+
+
+def _engine_timeout_value(values: dict, engine: str):
+    """单个引擎的超时：没配返回空串（回落到全局 [web] timeout），配了夹在 2..120 秒。"""
+    raw = str(cfg_get(values, "web", f"timeout_{engine}", "") or "").strip()
+    if not raw:
+        return ""
+    val = as_int(raw, 0)
+    if val <= 0:
+        return ""
+    return max(2, min(120, val))
+
+
 def web_cfg(values: dict) -> dict:
-    return {
+    cfg = {
         "enabled": cfg_get(values, "web", "enabled", "false").strip().lower() in ("true", "1", "yes", "on"),
         "engine": cfg_get(values, "web", "engine", "bing").strip().lower() or "bing",
         "fallback": cfg_get(values, "web", "fallback", "360").strip().lower(),
@@ -428,6 +448,9 @@ def web_cfg(values: dict) -> dict:
         "custom_api": cfg_get(values, "web", "custom_api", "").strip(),
         "custom_api_headers": cfg_get(values, "web", "custom_api_headers", "").strip(),
     }
+    for engine in WEB_ENGINE_TIMEOUTS:
+        cfg[f"timeout_{engine}"] = _engine_timeout_value(values, engine)
+    return cfg
 
 
 def chat_cfg(values: dict) -> dict:
