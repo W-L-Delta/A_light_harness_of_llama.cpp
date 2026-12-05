@@ -1,7 +1,7 @@
 // trust.js —— 控制台模块
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
-  // ---------------- 信任等级 ----------------
+  // ---------------- 信任等级 / 工具权限 ----------------
   const TRUST_META = {
     conservative: { label: "保守", ask: "always", steps: 3, desc: "每次写 / 删 / 执行都确认（读取不弹）" },
     standard: { label: "标准", ask: "kind", steps: 8, desc: "写 / 删 / 执行每类第一次问（读取不弹）" },
@@ -13,25 +13,55 @@
   const TRUST_RANK = { conservative: 0, standard: 1, lenient: 2, custom: 1 };
   const trustSuggestCache = {};
 
+  // 「自定义」正在编辑时，轮询重绘不能被服务端旧值顶掉（用户反馈：点自定义几秒后跳回去）
+  let trustDraft = null;
+  let globalCeiling = "";
+
   function trustCard() {
     const ms = (state.data && state.data.models) || {};
     return ms[state.selected] || {};
   }
 
+  function trustSyncSelects() {
+    if (!window.TLSelect) return;
+    ["#trustTools", "#trustAsk", "#trustGlobalCeiling"].forEach((id) => {
+      const el = $(id);
+      if (el) TLSelect.sync(el);
+    });
+  }
+
+  async function loadToolsConfig() {
+    try {
+      const j = await fetch("/api/tools", { cache: "no-store" }).then((r) => r.json());
+      globalCeiling = j.ceiling || j.level || "full";
+      const sel = $("#trustGlobalCeiling");
+      if (sel) { sel.value = globalCeiling; TLSelect && TLSelect.sync(sel); }
+      const hint = $("#trustCeilingHint");
+      if (hint) {
+        hint.textContent = T("本机上限：{perm}（对所有卡生效；会话权限取它和上面的卡上限中更小的）",
+          { perm: T(TRUST_TOOLS_TEXT[globalCeiling] || globalCeiling) });
+      }
+    } catch (e) { /* 面板刚起时读不到，下一轮再试 */ }
+  }
+
   function renderTrust() {
     const m = trustCard();
-    const level = m.trust || "standard";
+    if (trustDraft && trustDraft.role !== state.selected) trustDraft = null;
+    const baseLevel = m.trust || "standard";
+    const level = trustDraft ? trustDraft.level : baseLevel;
     $("#trustWho").textContent = m.label ? T("当前卡片：{label}", { label: m.label }) : "—";
     document.querySelectorAll("#trustPills button").forEach((b) => {
       b.classList.toggle("on", b.dataset.trust === level);
     });
-    const ask = m.trust_ask || (TRUST_META[level] || {}).ask || "kind";
-    const steps = m.trust_steps || (TRUST_META[level] || {}).steps || 8;
+    const ask = trustDraft ? trustDraft.ask
+      : (m.trust_ask || (TRUST_META[baseLevel] || {}).ask || "kind");
+    const steps = trustDraft ? trustDraft.steps
+      : (m.trust_steps || (TRUST_META[baseLevel] || {}).steps || 8);
     $("#trustLine").innerHTML = T("询问：<b>{ask}</b> · 最多 <b>{steps}</b> 步", {
       ask: esc(T(TRUST_ASK_TEXT[ask] || ask)),
       steps: steps,
     })
-      + (level === "custom" ? "" : T("（{desc}）", { desc: esc(T((TRUST_META[level] || {}).desc || "")) }));
+      + (level === "custom" ? "" : T("（{desc}）", { desc: esc(T((TRUST_META[baseLevel] || {}).desc || "")) }));
     $("#trustCustom").style.display = level === "custom" ? "flex" : "none";
     if (level === "custom") {
       $("#trustAsk").value = ask;
@@ -43,6 +73,7 @@
     if (toolsHint) {
       toolsHint.textContent = T("只对这张卡生效：只读 = 只能读文件，可写 = 能改文件，可执行 = 能跑命令");
     }
+    trustSyncSelects();
     renderTrustAuto(m.role, m);
   }
 
@@ -72,7 +103,7 @@
 
   async function setTrust(level, ask, steps) {
     const m = trustCard();
-    if (!m || !m.exists) { toast(T("先选一张有模型文件的卡"), true); return; }
+    if (!m || !m.exists) { toast(T("先选一张有模型文件的卡"), true); return false; }
     const payload = { model: state.selected, trust: level };
     if (level === "custom") {
       payload.ask = ask || $("#trustAsk").value;
@@ -86,19 +117,26 @@
       trustSuggestCache[state.selected] = null;
       await refresh();
       toast(T("信任等级已改：{label}", { label: T((TRUST_META[level] || {}).label || level) }));
-    } catch (e) { toast(e.message, true); }
+      return true;
+    } catch (e) { toast(e.message, true); return false; }
   }
 
   document.querySelectorAll("#trustPills button").forEach((b) => {
     b.addEventListener("click", () => {
       const level = b.dataset.trust;
       if (level === "custom") {
-        $("#trustCustom").style.display = "flex";
-        $("#trustAsk").value = trustCard().trust_ask || "kind";
-        $("#trustSteps").value = trustCard().trust_steps || 8;
-        document.querySelectorAll("#trustPills button").forEach((x) => x.classList.toggle("on", x === b));
+        // 只是进入编辑态：先存成草稿，轮询重绘也不会把胶囊弹回去
+        const m = trustCard();
+        trustDraft = {
+          role: state.selected,
+          level: "custom",
+          ask: m.trust_ask || (TRUST_META.custom || {}).ask || "kind",
+          steps: Number(m.trust_steps) || (TRUST_META.custom || {}).steps || 8,
+        };
+        renderTrust();
         return;
       }
+      trustDraft = null;
       const cur = trustCard().trust || "standard";
       if (TRUST_RANK[level] > TRUST_RANK[cur]
         && !confirm(T("放宽到「{label}」：{desc}\n\n模型误操作的机会会变大，确定改吗？", {
@@ -106,6 +144,16 @@
           desc: T(TRUST_META[level].desc),
         }))) return;
       setTrust(level);
+    });
+  });
+  ["#trustAsk", "#trustSteps"].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("input", () => {
+      if (trustDraft && trustDraft.level === "custom") {
+        trustDraft.ask = $("#trustAsk").value;
+        trustDraft.steps = Number($("#trustSteps").value) || 8;
+      }
     });
   });
   const trustToolsSel = $("#trustTools");
@@ -125,6 +173,37 @@
       } catch (e) { toast(e.message, true); }
     });
   }
-  $("#trustSave").addEventListener("click", () => {
-    setTrust("custom", $("#trustAsk").value, Number($("#trustSteps").value));
+  const trustCeilingSel = $("#trustGlobalCeiling");
+  if (trustCeilingSel) {
+    trustCeilingSel.addEventListener("change", async () => {
+      try {
+        await api("/api/tools/config", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ceiling: trustCeilingSel.value }),
+        });
+        globalCeiling = trustCeilingSel.value;
+        toast(T("本机工具上限已改：{perm}", {
+          perm: T(TRUST_TOOLS_TEXT[trustCeilingSel.value] || trustCeilingSel.value),
+        }));
+        await loadToolsConfig();
+      } catch (e) { toast(e.message, true); await loadToolsConfig(); }
+    });
+  }
+  $("#trustSave").addEventListener("click", async () => {
+    const ask = $("#trustAsk").value;
+    const steps = Number($("#trustSteps").value) || 8;
+    const ok = await setTrust("custom", ask, steps);
+    if (ok) {
+      trustDraft = null;
+      renderTrust();
+    }
   });
+
+  // 自绘下拉：原生 select 的弹出层在 Linux 深色主题下会变纯黑
+  if (window.TLSelect) {
+    ["#trustTools", "#trustAsk", "#trustGlobalCeiling"].forEach((id) => {
+      const el = $(id);
+      if (el) TLSelect.enhance(el);
+    });
+  }
+  loadToolsConfig();

@@ -43,10 +43,20 @@ from trust import (TRUST_ASK_MODES, TRUST_LEVELS, trust_judge, trust_policy)
 
 
 def apply_tool_config(payload: dict) -> dict:
-    level = str(payload.get("level") or "off").strip().lower()
-    if level not in local_tools.LEVELS:
-        raise ValueError("level 只能是 off / read / write / full")
-    updates = {"tools": {"level": level}}
+    """改默认工具权限 / 本机上限 / 工作区；只传其中一项也可以。"""
+    updates: dict = {}
+    raw_level = payload.get("level")
+    if raw_level not in (None, ""):
+        level = str(raw_level).strip().lower()
+        if level not in local_tools.LEVELS:
+            raise ValueError("level 只能是 off / read / write / full")
+        updates["level"] = level
+    raw_ceiling = payload.get("ceiling")
+    if raw_ceiling not in (None, ""):
+        ceiling = str(raw_ceiling).strip().lower()
+        if ceiling not in local_tools.LEVELS:
+            raise ValueError("ceiling 只能是 off / read / write / full")
+        updates["ceiling"] = ceiling
     ws = str(payload.get("workspace") or "").strip()
     if ws:
         try:
@@ -65,8 +75,10 @@ def apply_tool_config(payload: dict) -> dict:
                 target.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 raise ValueError(f"无法创建工作区目录 {target}：{exc}") from exc
-        updates["tools"]["workspace"] = str(target)
-    update_conf(updates)
+        updates["workspace"] = str(target)
+    if not updates:
+        raise ValueError("缺少要修改的项：level / ceiling / workspace")
+    update_conf({"tools": updates})
     return tools_state()
 
 
