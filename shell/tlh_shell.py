@@ -28,6 +28,23 @@ _WINDOWS = []   # create 信号打开的额外窗口，保持引用防止被回�
 os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1")
 os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 
+# L-07：GNOME 里设了 manual 代理时，WebKit 连 127.0.0.1 也会走代理，而浏览器会绕过
+# localhost —— 外壳就白屏 / 报 Could not connect to proxy server。先把本机地址塞进
+# NO_PROXY（给 libsoup 等下游看），WebKit 自身再用 NO_PROXY 模式覆盖（见 main）。
+_NO_PROXY = "127.0.0.1,localhost,::1"
+
+
+def _apply_no_proxy_env():
+    for name in ("NO_PROXY", "no_proxy"):
+        parts = [p for p in os.environ.get(name, "").split(",") if p]
+        for host in _NO_PROXY.split(","):
+            if host not in parts:
+                parts.append(host)
+        os.environ[name] = ",".join(parts)
+
+
+_apply_no_proxy_env()
+
 
 def log(msg):
     try:
@@ -48,10 +65,26 @@ def already_running():
     return False
 
 
+def _proxy_probe():
+    """Gio 解析本机地址时会不会走代理？浏览器绕过 localhost，外壳以前不绕（L-07）。"""
+    try:
+        from gi.repository import Gio
+        proxies = Gio.ProxyResolver.get_default().lookup(CHAT_URL, None)
+        if proxies:
+            print("本机代理        =", " / ".join(proxies))
+        else:
+            print("本机代理        = 直连（无代理）")
+    except Exception as e:
+        print("本机代理        = 查询失败:", e)
+
+
 def check():
     print("DISPLAY         =", os.environ.get("DISPLAY"))
     print("WAYLAND_DISPLAY =", os.environ.get("WAYLAND_DISPLAY"))
     print("XDG_SESSION_TYPE=", os.environ.get("XDG_SESSION_TYPE"))
+    print("NO_PROXY        =", os.environ.get("NO_PROXY") or "（未设置）")
+    print("外壳策略        = 启动时强制本机直连（NO_PROXY / WebKit NO_PROXY）")
+    _proxy_probe()
     try:
         import gi
         gi.require_version("Gtk", "3.0")
@@ -101,6 +134,48 @@ def main():
             settings.set_enable_page_cache(False)
         except Exception as e:
             log("关闭页面缓存失败（忽略）: %r" % (e,))
+
+        # 本机直连：GNOME manual 代理会拦 127.0.0.1，浏览器绕过 localhost 而 WebKit 不绕（L-07）。
+        # 不同 WebKit2 版本 API 不同，逐个探测；都失败时还有模块级 NO_PROXY 兜底。
+        proxy_mode = "env"
+        try:
+            ctx = WebKit.WebContext.get_default()
+            mode = None
+            for enum_name in ("NetworkProxyMode", "NetworkProxySettingsMode"):
+                mode = getattr(getattr(WebKit, enum_name, None), "NO_PROXY", None)
+                if mode is not None:
+                    break
+            applied = False
+            if mode is not None:
+                setter = getattr(ctx, "set_network_proxy_mode", None)
+                if setter is not None:
+                    try:
+                        setter(mode)
+                        applied, proxy_mode = True, "webcontext-mode"
+                    except Exception:
+                        pass
+                if not applied:
+                    setter = getattr(ctx, "set_network_proxy_settings", None)
+                    if setter is not None:
+                        try:
+                            setter(mode, None)
+                            applied, proxy_mode = True, "webcontext-settings"
+                        except Exception:
+                            pass
+            if not applied and mode is not None:
+                ns_cls = getattr(WebKit, "NetworkSession", None)
+                ns_get = getattr(ns_cls, "get_default", None) if ns_cls is not None else None
+                session = ns_get() if ns_get is not None else None
+                setter = getattr(session, "set_proxy_settings", None) if session is not None else None
+                if setter is not None:
+                    try:
+                        setter(mode, None)
+                        applied, proxy_mode = True, "network-session"
+                    except Exception:
+                        pass
+        except Exception as e:
+            log("设置 WebKit 本机直连失败（忽略）: %r" % (e,))
+        log("代理：本机直连（%s; NO_PROXY=%s）" % (proxy_mode, os.environ.get("NO_PROXY", "")))
 
         GLib.set_prgname(WMCLASS)
         GLib.set_application_name(TITLE)
