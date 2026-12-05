@@ -8,7 +8,7 @@ Comment[en]=Local LLM chat UI (native window when available, browser otherwise)
 # 入口脚本自己判断：GTK/WebKit2 可用就开原生壳，否则退回浏览器
 Exec=@ROOT@/scripts/open-tlh.sh
 TryExec=@ROOT@/scripts/open-tlh.sh
-Icon=utilities-terminal
+Icon=@ROOT@/web/assets/app.png
 Terminal=false
 Categories=Development;Utility;Network;
 Keywords=llama;llm;local;ai;chat;

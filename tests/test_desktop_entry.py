@@ -38,6 +38,13 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertIn("metadata::trusted", SETUP)
         self.assertIn('chmod +x "$ROOT/scripts/open-tlh.sh"', SETUP)
 
+    def test_icon_is_the_app_icon_not_terminal(self):
+        # 用户反馈：桌面图标显示成终端界面。入口必须用仓库里的 app.png（由 app.ico 转出）
+        self.assertIn("Icon=@ROOT@/web/assets/app.png", self.desktop)
+        self.assertNotIn("Icon=utilities-terminal", self.desktop)
+        self.assertTrue((ROOT / "web" / "assets" / "app.png").exists(),
+                        "web/assets/app.png 不见了")
+
 
 if __name__ == "__main__":
     unittest.main()
