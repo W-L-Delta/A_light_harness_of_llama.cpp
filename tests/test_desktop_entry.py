@@ -32,11 +32,16 @@ class DesktopEntryTest(unittest.TestCase):
     def test_installer_substitution_keeps_exec_quoted(self):
         """setup-linux.sh 只把 @ROOT@ 换成真实路径，替换后 Exec 的引号必须还在。
 
-        模板里加引号但安装脚本用 sed 重写时把引号吃掉，装出来的桌面图标在
+        模板里加引号但安装脚本重写时把引号吃掉，装出来的桌面图标在
         「路径含空格」时依旧起不来——所以这里同时检查替换规则和替换产物。
+        P2-27：替换必须用 python3 字面替换（sed 会被路径里的 & # \\ 破坏），
+        但「替换后引号还在」的要求不变。
         """
-        self.assertIn('s#@ROOT@#$ROOT#g', SETUP,
-                      "安装脚本的桌面条目替换规则变了：确认替换后 Exec 仍带引号")
+        self.assertIn(
+            'render_template "$ROOT/scripts/tlh.desktop" "$DESK_DIR/tlh.desktop" "@ROOT@" "$ROOT"',
+            SETUP, "桌面条目必须用字面替换渲染（@ROOT@ → 真实路径），确认替换后 Exec 仍带引号")
+        # desktop 的 % 是字段码：路径含 % 时仍要转义（固定规则，不涉及用户路径）
+        self.assertIn("sed -i 's/%/\\\\%/g' \"$DESK_DIR/tlh.desktop\"", SETUP)
         exec_lines = [ln for ln in self.desktop.splitlines() if ln.startswith("Exec=")]
         self.assertEqual(len(exec_lines), 1, "桌面条目应只有一条 Exec")
         installed = exec_lines[0].replace("@ROOT@", "/opt/TL Harness")

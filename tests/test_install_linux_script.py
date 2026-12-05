@@ -3,34 +3,28 @@
 
 旧写法 `git checkout FETCH_HEAD` 会把 `~/llama-local` 变成 detached HEAD，
 之后 `git pull` / `git status` 都提示 not on any branch，下次同步容易懵。
+
+另外守住 P2 批的几条安装脚本约定（2026-12-06 审计）：
+* 27：unit/desktop/conf 的路径替换必须走 python3 字面替换，不能再让 sed 吃 & # \\；
+* 28：用户级单元目录统一 `${XDG_CONFIG_HOME:-$HOME/.config}`；
+* 31：Vulkan 探测不能只认 Debian 的 /usr/lib/x86_64-linux-gnu；
+* 32：--no-service 只跳 systemd，桌面入口照装；另有 --no-desktop；
+* 33：语法检查覆盖 open-tlh.sh；CI 静态检查纳入 shell/。
 """
-import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _bashutil import find_bash  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 LINUX = ROOT / "scripts" / "install-linux.sh"
-SCRIPTS = ("install-linux.sh", "setup-linux.sh", "start-llama.sh", "open-panel.sh")
-
-
-def _find_bash():
-    found = shutil.which("bash")
-    if found:
-        return found
-    cands = []
-    git = shutil.which("git")
-    if git:
-        g = Path(git).resolve()
-        # <git>\cmd\git.exe、<git>\bin\git.exe 两种布局都要覆盖
-        cands += [g.parent / "bash.exe",
-                  g.parent.parent / "usr" / "bin" / "bash.exe",
-                  g.parent.parent / "bin" / "bash.exe"]
-    cands.append(Path(r"C:\Program Files\Git\usr\bin\bash.exe"))
-    for cand in cands:
-        if cand.exists():
-            return str(cand)
-    return ""
+SCRIPTS = ("install-linux.sh", "setup-linux.sh", "start-llama.sh",
+           "open-panel.sh", "open-tlh.sh")
+SETUP_FILE = ROOT / "scripts" / "setup-linux.sh"
+SETUP = SETUP_FILE.read_text(encoding="utf-8") if SETUP_FILE.exists() else ""
 
 
 @unittest.skipUnless(LINUX.exists(), "main 分支没有 Linux 安装脚本")
@@ -49,7 +43,7 @@ class InstallLinuxTest(unittest.TestCase):
 
 class LinuxScriptSyntaxTest(unittest.TestCase):
     def test_bash_n(self):
-        bash = _find_bash()
+        bash = find_bash()
         if not bash:
             self.skipTest("没有 bash，跳过 Linux 脚本语法检查")
         checked = 0
@@ -64,6 +58,89 @@ class LinuxScriptSyntaxTest(unittest.TestCase):
             checked += 1
         if not checked:
             self.skipTest("当前分支没有 Linux 脚本（main）")
+
+
+@unittest.skipUnless(SETUP_FILE.exists(), "main 分支没有 Linux 安装脚本")
+class SetupLinuxP2StaticTest(unittest.TestCase):
+    """P2-27/28/31/32 的静态守卫：这些约定改回去就会重新出问题。"""
+
+    def test_27_literal_rendering_not_sed(self):
+        """路径替换必须用 python3 字面替换：sed 替换串里 & # \\ 会被当元字符。"""
+        self.assertIn("render_template()", SETUP)
+        self.assertIn('render_template "$ROOT/scripts/tlh-server.service"', SETUP)
+        self.assertIn('render_template "$ROOT/scripts/tlh.desktop"', SETUP)
+        self.assertIn('"@ROOT@" "$ROOT"', SETUP)
+        # 旧 sed 直接把 ROOT/HOME 代进替换串的三处全部清掉
+        self.assertNotIn('s#%h/llama-local#$ROOT#g', SETUP)
+        self.assertNotIn('s#@ROOT@#$ROOT#g', SETUP)
+        self.assertNotIn('s#^workspace .*#workspace  = $HOME/llama-workspace#', SETUP)
+        # 配置生成也要走 python（HOME 里的 & # \\ 同样会写坏 conf）
+        self.assertIn('python3 - "$SRC" "$CONF" "$HOME" "$BACKEND"', SETUP)
+
+    def test_28_unit_dir_uses_xdg_config_home(self):
+        self.assertIn('UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"', SETUP)
+        self.assertNotIn('UNIT_DIR="$HOME/.config/systemd/user"', SETUP,
+                         "XDG_CONFIG_HOME 设了却仍写 ~/.config：start-llama.sh/面板会找不到单元")
+
+    def test_31_vulkan_probe_cross_distro(self):
+        """不能只认 Debian 路径；Fedora/Arch 也要能识别，AMD/Intel 要有提示。"""
+        self.assertIn("ldconfig -p", SETUP, "应优先用 ldconfig -p 探测（发行版无关）")
+        self.assertIn("/usr/lib64/libvulkan.so*", SETUP, "Fedora 的 Vulkan 在 /usr/lib64")
+        self.assertIn("/usr/lib/libvulkan.so*", SETUP, "Arch 的 Vulkan 在 /usr/lib")
+        self.assertNotIn('ls /usr/lib/x86_64-linux-gnu/libvulkan.so*', SETUP,
+                         "旧实现只认这一个 Debian 目录")
+        # AMD / Intel 检测 + 装包提示（Fedora/Arch 包名）
+        self.assertIn("HAS_INTEL", SETUP)
+        self.assertIn("vulkan-radeon", SETUP)
+        self.assertIn("vulkan-intel", SETUP)
+        self.assertIn('检测到 $GPU_HINT 显卡', SETUP)
+
+    def test_32_no_service_keeps_desktop(self):
+        self.assertIn("INSTALL_SERVICE=1", SETUP)
+        self.assertIn("INSTALL_DESKTOP=1", SETUP)
+        self.assertIn("--no-service) INSTALL_SERVICE=0", SETUP)
+        self.assertIn("--no-desktop) INSTALL_DESKTOP=0", SETUP)
+        self.assertIn("按 --no-service 跳过 systemd 单元（桌面入口照装）", SETUP)
+        self.assertIn("按 --no-desktop 跳过桌面入口", SETUP)
+        self.assertIn("按 --no-service 没有安装 systemd 单元（桌面入口已安装）", SETUP)
+        # 两段各自独立守门：桌面入口块不能被 INSTALL_SERVICE 一起挡掉
+        desk_at = SETUP.index('if [ "$INSTALL_DESKTOP" = "1" ]; then')
+        self.assertLess(SETUP.index('if [ "$INSTALL_SERVICE" = "1" ]; then'), desk_at)
+
+    def test_32_help_lists_both_flags(self):
+        """帮助 = 文件头注释块；加参数不用同步改行号，但必须真的列出来。"""
+        self.assertIn("--no-service  只跳过 systemd 单元；桌面入口照装", SETUP)
+        self.assertIn("--no-desktop  只跳过桌面入口；systemd 单元照装", SETUP)
+        self.assertIn("awk 'NR > 1 && /^set -euo pipefail$/ {exit} NR > 1 {print}'", SETUP)
+
+
+@unittest.skipUnless((ROOT / ".github" / "workflows" / "ci.yml").exists(), "没有 CI 配置")
+class CiStaticChecksTest(unittest.TestCase):
+    """P2-33：CI 静态检查要覆盖 shell/（Linux-only GTK 外壳，不检查就等真机报错）。"""
+
+    def setUp(self):
+        self.text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    def test_ruff_covers_shell(self):
+        self.assertIn("ruff check --select E9,F63,F7,F82 panel tests shell", self.text)
+
+    def test_compileall_covers_shell(self):
+        self.assertIn("python -m compileall -q panel tests shell", self.text)
+
+    def test_bash_n_still_covers_scripts(self):
+        self.assertIn("git ls-files '*.sh'", self.text)
+
+
+class BashLookupTest(unittest.TestCase):
+    """P2-33：Windows 上 bash 不在 PATH 时要能回退到 Git for Windows 的安装目录。"""
+
+    @unittest.skipUnless(find_bash(), "本机既没有 bash 也没有 Git Bash")
+    def test_find_bash_returns_existing_path(self):
+        bash = find_bash()
+        self.assertTrue(Path(bash).exists(), f"find_bash 返回了不存在的路径：{bash}")
+        proc = subprocess.run([bash, "-c", "echo ok"], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(proc.stdout.strip(), "ok")
 
 
 if __name__ == "__main__":

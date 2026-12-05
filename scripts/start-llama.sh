@@ -28,6 +28,9 @@ OUT_LOG="$LOGS/llama-server.log"
 ERR_LOG="$LOGS/llama-server.err.log"
 GUARD_LOG="$LOGS/guard.log"
 LOCK_FILE="$LOGS/.start.lock"
+# 用户级单元目录基准：与 setup-linux.sh、panel/core/systemd.py 用同一规则
+# （XDG_CONFIG_HOME 优先，没设才用 ~/.config），否则装了单元也认不出来。
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 UNIT_NAME="tlh-server"
 UNIT_STAMP="$LOGS/.unit-activating"     # activating 的首次观测时间，用来判「卡住」
 UNIT_START_TIMEOUT=90                   # 秒；超过还没就绪就当异常，不再静默跳过
@@ -44,9 +47,11 @@ die()  { printf '  XX  %s\n' "$*" >&2; exit 1; }
 guard(){ printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$GUARD_LOG"; }
 
 # ------------------------------------------------------------ 启动互斥
-# start / switch / ensure 可能同时被面板保活、open-panel.sh、手动命令触发，
-# 用文件锁串行化，避免两只手各拉一份 llama-server 抢同一个端口。
-# 前提：fcntl/flock 可用（Linux 默认都有）；没有 flock 时退回无锁，行为与旧版一致。
+# start / switch / ensure / restart 以及 stop / instance-* 可能同时被面板保活、
+# open-panel.sh、手动命令触发，全部走同一把文件锁串行化，避免两只手各拉一份
+# llama-server 抢同一个端口，或「停实例」和「起实例」交叉把 PID/端口写乱。
+# 前提：flock 可用（Linux 默认都有）；没有 flock 时退回无锁，行为与旧版一致。
+# 短等待：flock -w 30 等不到才失败（不会无限阻塞）。
 _LOCK_HELD=0
 acquire_lock() {
   [ "$_LOCK_HELD" = "1" ] && return 0
@@ -132,7 +137,7 @@ systemd_unit_state() {
 # 先看单元文件（安装脚本装的是 $XDG_CONFIG_HOME/systemd/user 或 ~/.config/systemd/user），
 # 再看状态——没装 / 被 mask / 连不上 user bus 时返回 1，回退到脚本自己的 PID 路径。
 user_unit_running() {
-  local unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME.service"
+  local unit_file="$CONFIG_HOME/systemd/user/$UNIT_NAME.service"
   [ -f "$unit_file" ] || return 1
   command -v systemctl >/dev/null 2>&1 || return 1
   local st fstate
@@ -150,7 +155,7 @@ user_unit_running() {
 # （安装脚本只 enable 不 start、或用户 systemctl --user stop 过），不交给 systemd 就会
 # 手动拉起第二份、让服务逃出托管。没装单元 / 被 mask / 连不上 user bus 时返回 1。
 user_unit_installed() {
-  local unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME.service"
+  local unit_file="$CONFIG_HOME/systemd/user/$UNIT_NAME.service"
   [ -f "$unit_file" ] || return 1
   command -v systemctl >/dev/null 2>&1 || return 1
   local fstate
@@ -342,12 +347,22 @@ EOF
 }
 
 # ------------------------------------------------------------ 动作
+# wait_ready [子进程 PID]
+# 每轮除了 /health，还检查子进程是否已经退出：模型路径写错、参数不认识、缺 .so 时
+# llama-server 会「秒退」，旧版照样空等满 LLAMA_WAIT_READY_TIMEOUT（默认 240s）才报错。
+# 返回：0 = 就绪；1 = 等满超时；2 = 子进程已退出（调用方立即失败并 tail 日志）。
 wait_ready() {
+  local child_pid="${1:-}"
   local port; port="${PORT:-${INSTANCE_PORT:-$(gv server port 8080)}}"
   local tries=$(( WAIT_READY_TIMEOUT / 2 )) i
+  # LLAMA_WAIT_READY_TIMEOUT 允许设到 1 秒（测试/排障），此时也至少查一轮
+  [ "$tries" -ge 1 ] || tries=1
   for i in $(seq 1 "$tries"); do
     if curl -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
       return 0
+    fi
+    if [ -n "$child_pid" ] && ! kill -0 "$child_pid" 2>/dev/null; then
+      return 2
     fi
     sleep 2
   done
@@ -383,13 +398,30 @@ do_start() {
   printf '%s\n' "$pid" > "$PID_FILE"
   guard "start pid=$pid role=$ROLE_NAME"
 
-  if wait_ready; then
+  local rc=0
+  wait_ready "$pid" || rc=$?
+  if [ "$rc" -eq 0 ]; then
     ok "就绪：http://127.0.0.1:$PORT （PID $pid）"
-  else
-    warn "等了 240 秒仍没就绪，看日志：$ERR_LOG"
-    tail -n 15 "$ERR_LOG" 2>/dev/null | sed 's/^/      /'
-    return 1
+    return 0
   fi
+  if [ "$rc" -eq 2 ]; then
+    # 进程秒退：别等满超时；PID 文件也要清掉，否则 --status 会显示「运行中」
+    warn "启动失败：llama-server 已退出（PID $pid），不再等满 ${WAIT_READY_TIMEOUT}s"
+    rm -f "$PID_FILE"
+    guard "start failed pid=$pid exit"
+  else
+    warn "等了 ${WAIT_READY_TIMEOUT} 秒仍没就绪，看日志：$ERR_LOG"
+    guard "start failed timeout"
+  fi
+  if [ -s "$OUT_LOG" ]; then
+    say "    --- $OUT_LOG 末尾 ---"
+    tail -n 15 "$OUT_LOG" 2>/dev/null | sed 's/^/      /'
+  fi
+  if [ -s "$ERR_LOG" ]; then
+    say "    --- $ERR_LOG 末尾 ---"
+    tail -n 15 "$ERR_LOG" 2>/dev/null | sed 's/^/      /'
+  fi
+  return 1
 }
 
 do_foreground() {
@@ -485,7 +517,7 @@ PY
       ok "已就绪：http://127.0.0.1:$PORT"
       return 0
     fi
-    warn "restart 已发出，但 240 秒内没就绪；看日志：$ERR_LOG"
+    warn "restart 已发出，但 ${WAIT_READY_TIMEOUT} 秒内没就绪；看日志：$ERR_LOG"
     warn "  journalctl --user -u $UNIT_NAME -n 50 --no-pager"
     return 1
   fi
@@ -551,6 +583,9 @@ fi
 
 case "$ACTION" in
   instance-stop)
+    # 与 start/ensure/switch 串行：否则「stop 一个实例」和「起另一个实例」可能交叉，
+    # 面板保活/切换时尤其容易撞上（旧版只给 start 类动作加锁，与注释承诺不符）。
+    acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
     if pid="$(running_pid)"; then
       kill "$pid" 2>/dev/null || true
       for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -563,6 +598,7 @@ case "$ACTION" in
     ok "已停止实例 port=$INSTANCE_PORT"
     exit 0 ;;
   instance)
+    acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
     ROLE_ARG="$INSTANCE_ROLE"
     do_start ;;
   printargs)
@@ -570,6 +606,7 @@ case "$ACTION" in
     printf '%s\n' "${ARGS[@]}" >&3
     exit 0 ;;
   stop)
+    acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
     rm -f "$UNIT_STAMP"
     do_stop ;;
   restart)
@@ -581,7 +618,7 @@ case "$ACTION" in
         die "systemctl --user restart $UNIT_NAME 失败；查：systemctl --user status $UNIT_NAME --no-pager"
       fi
       if wait_ready; then ok "已就绪"; exit 0; fi
-      warn "restart 已发出，但 240 秒内没就绪；看日志：$ERR_LOG"
+      warn "restart 已发出，但 ${WAIT_READY_TIMEOUT} 秒内没就绪；看日志：$ERR_LOG"
       exit 1
     fi
     do_stop >/dev/null 2>&1 || true

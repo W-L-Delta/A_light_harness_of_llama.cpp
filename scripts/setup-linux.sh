@@ -12,7 +12,8 @@
 #     ./scripts/setup-linux.sh               自动判断显卡
 #     ./scripts/setup-linux.sh --backend cuda
 #     ./scripts/setup-linux.sh --backend vulkan|cpu|rocm
-#     ./scripts/setup-linux.sh --no-service  不动 systemd
+#     ./scripts/setup-linux.sh --no-service  只跳过 systemd 单元；桌面入口照装
+#     ./scripts/setup-linux.sh --no-desktop  只跳过桌面入口；systemd 单元照装
 #     ./scripts/setup-linux.sh --skip-download  已有二进制：跳过下载，只装配置/服务/入口
 #     ./scripts/setup-linux.sh --dry-run     只打印计划
 #     ./scripts/setup-linux.sh --mirror-first  GitHub 连不上时镜像优先（API 也走镜像）
@@ -24,6 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${LLAMA_CPP_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 BACKEND="auto"
 INSTALL_SERVICE=1
+INSTALL_DESKTOP=1
 DRY=0
 SKIP_DOWNLOAD="${LLAMA_SKIP_DOWNLOAD:-0}"
 MIRROR="${LLAMA_MIRROR:-https://gh-proxy.com/}"
@@ -34,11 +36,13 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --backend) BACKEND="${2:-auto}"; shift 2 ;;
     --no-service) INSTALL_SERVICE=0; shift ;;
+    --no-desktop) INSTALL_DESKTOP=0; shift ;;
     --skip-download) SKIP_DOWNLOAD=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --mirror) MIRROR="${2:-}"; shift 2 ;;
     --mirror-first) MIRROR_FIRST=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    # 帮助 = 文件头的注释块（一直打到 set -euo pipefail 之前），这样加参数不用同步改行号
+    -h|--help) awk 'NR > 1 && /^set -euo pipefail$/ {exit} NR > 1 {print}' "$0"; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -48,6 +52,29 @@ step() { printf '\n[%s] %s\n' "$1" "$2"; }
 ok()   { printf '    OK  %s\n' "$*"; }
 warn() { printf '    !!  %s\n' "$*"; }
 die()  { printf '    XX  %s\n' "$*" >&2; exit 1; }
+
+# ------------------------------------------------------------ 模板渲染
+# 把模板里的占位符换成真实路径。**必须用 python3 做字面替换**：
+# sed 的替换串里 & = 整个匹配、# = 分隔符、\ = 转义，安装目录或 HOME 里只要
+# 出现这几个字符（例如 "~/TL & Test"、"a#b"），旧写法就会把 unit/desktop 写坏，
+# 或者 sed 直接报错让安装中断在这里。
+#   render_template <模板> <目标> <占位符> <值> [<占位符> <值> ...]
+render_template() {
+  local src="$1" dst="$2"; shift 2
+  python3 - "$src" "$dst" "$@" <<'PY'
+import pathlib, re, sys
+src, dst, pairs = sys.argv[1], sys.argv[2], sys.argv[3:]
+if len(pairs) % 2:
+    raise SystemExit("render_template: 占位符与值必须成对")
+overrides = {pairs[i]: pairs[i + 1] for i in range(0, len(pairs), 2)}
+text = pathlib.Path(src).read_text(encoding="utf-8")
+if overrides:
+    # 单遍替换：替换进去的值里即使含别的占位符，也不会被二次替换
+    pattern = re.compile("|".join(re.escape(k) for k in sorted(overrides, key=len, reverse=True)))
+    text = pattern.sub(lambda m: overrides[m.group(0)], text)
+pathlib.Path(dst).write_text(text, encoding="utf-8")
+PY
+}
 
 # ------------------------------------------------------------ 1. 依赖
 step 1 "检查环境"
@@ -59,9 +86,29 @@ command -v tar >/dev/null || die "需要 tar"
 ok "tar"
 
 HAS_NV=0; command -v nvidia-smi >/dev/null 2>&1 && HAS_NV=1
-HAS_AMD=0; command -v lspci >/dev/null 2>&1 && lspci 2>/dev/null | grep -qiE 'vga.*(amd|ati)' && HAS_AMD=1
+HAS_AMD=0; HAS_INTEL=0
+if command -v lspci >/dev/null 2>&1; then
+  lspci 2>/dev/null | grep -qiE 'vga.*(amd|ati)' && HAS_AMD=1
+  lspci 2>/dev/null | grep -qiE 'vga.*intel' && HAS_INTEL=1
+fi
+GPU_HINT=""
+[ "$HAS_AMD" = "1" ] && GPU_HINT="AMD"
+[ "$HAS_INTEL" = "1" ] && GPU_HINT="${GPU_HINT:+$GPU_HINT/}Intel"
+
+# Vulkan 运行时探测。旧版只认 Debian 的 /usr/lib/x86_64-linux-gnu，Fedora（/usr/lib64）
+# 和 Arch（/usr/lib）装了 Vulkan 也探测不到，auto 会静默落 CPU。
+# 先用 ldconfig -p（发行版无关），没有再扫常见 lib 目录。
 HAS_VK=0
-[ -n "$(ls /usr/lib/x86_64-linux-gnu/libvulkan.so* 2>/dev/null)" ] && HAS_VK=1
+if command -v ldconfig >/dev/null 2>&1; then
+  ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so' && HAS_VK=1
+fi
+if [ "$HAS_VK" = "0" ]; then
+  for f in /usr/lib/x86_64-linux-gnu/libvulkan.so* /usr/lib64/libvulkan.so* \
+           /usr/lib/libvulkan.so* /usr/lib/*-linux-gnu*/libvulkan.so* \
+           /usr/local/lib/libvulkan.so* /lib/x86_64-linux-gnu/libvulkan.so*; do
+    [ -e "$f" ] && { HAS_VK=1; break; }
+  done
+fi
 command -v vulkaninfo >/dev/null 2>&1 && HAS_VK=1
 
 if [ "$BACKEND" = "auto" ]; then
@@ -71,8 +118,22 @@ if [ "$BACKEND" = "auto" ]; then
   else BACKEND="cpu"; fi
 fi
 ok "计算后端：$BACKEND"
+[ -n "$GPU_HINT" ] && say "    检测到 $GPU_HINT 显卡"
 [ "$BACKEND" = "cuda" ] && [ "$HAS_NV" = "0" ] && warn "选了 cuda 但没找到 nvidia-smi"
-[ "$BACKEND" = "vulkan" ] && [ "$HAS_VK" = "0" ] && warn "没检测到 Vulkan 运行时（可能要装 mesa-vulkan-drivers）"
+if [ "$BACKEND" = "vulkan" ] && [ "$HAS_VK" = "0" ]; then
+  warn "没检测到 Vulkan 运行时（可能要装 mesa-vulkan-drivers / vulkan-loader）"
+  warn "  Debian/Ubuntu: sudo apt install mesa-vulkan-drivers"
+  warn "  Fedora: sudo dnf install mesa-vulkan-drivers vulkan-loader"
+  warn "  Arch: sudo pacman -S vulkan-icd-loader mesa，AMD 再加 vulkan-radeon，Intel 再加 vulkan-intel"
+fi
+# auto 落到 CPU、但机器上明明有 AMD/Intel 显卡：把「为什么没走 Vulkan」和装什么包说清楚，
+# 否则用户只会看到一句「计算后端：cpu」。
+if [ "$BACKEND" = "cpu" ] && [ -n "$GPU_HINT" ] && [ "$HAS_VK" = "0" ]; then
+  warn "检测到 $GPU_HINT 显卡，但没有 Vulkan 运行时，已落 CPU 后端。"
+  warn "  装好 Vulkan 后重跑：./scripts/setup-linux.sh --backend vulkan"
+  warn "  Debian/Ubuntu: sudo apt install mesa-vulkan-drivers；Fedora: sudo dnf install mesa-vulkan-drivers vulkan-loader；"
+  warn "  Arch: sudo pacman -S vulkan-icd-loader mesa + vulkan-radeon（AMD）/ vulkan-intel（Intel）"
+fi
 
 # ------------------------------------------------------------ 2. 下载 llama.cpp
 step 2 "准备 llama.cpp"
@@ -230,10 +291,20 @@ else
   if [ "$DRY" = "1" ]; then
     say "    （dry-run：将生成 scripts/llama.conf.ini）"
   else
-    sed -e 's#models\\#models/#g' \
-        -e "s#^workspace .*#workspace  = $HOME/llama-workspace#" \
-        -e "s#^backend .*#backend      = $BACKEND#" \
-        "$SRC" > "$CONF"
+    # 同样不能用 sed 代值：HOME 里的 & # \ 会被 sed 当元字符。python 里按字面替换，
+    # 行替换用 lambda 返回新值（避免反斜杠被当成转义/反向引用）。
+    python3 - "$SRC" "$CONF" "$HOME" "$BACKEND" <<'PY'
+import pathlib, re, sys
+src, dst, home, backend = sys.argv[1:5]
+text = pathlib.Path(src).read_text(encoding="utf-8")
+# 示例配置里的 Windows 相对路径（models\）改成 Linux 风格；字面替换反斜杠不当转义
+text = text.replace("models\\", "models/")
+text = re.sub(r"^workspace\b.*$", lambda _m: "workspace  = " + home + "/llama-workspace",
+              text, count=1, flags=re.MULTILINE)
+text = re.sub(r"^backend\b.*$", lambda _m: "backend      = " + backend,
+              text, count=1, flags=re.MULTILINE)
+pathlib.Path(dst).write_text(text, encoding="utf-8")
+PY
     mkdir -p "$HOME/llama-workspace"
     ok "已生成 scripts/llama.conf.ini（workspace = ~/llama-workspace）"
   fi
@@ -247,58 +318,71 @@ else
 fi
 
 # ------------------------------------------------------------ 4. 服务与入口
-if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
+# --no-service 只跳过 systemd 单元，桌面入口照装；要连入口一起跳过用 --no-desktop。
+# 旧版把两者绑在同一个开关上，`--no-service` 会把桌面图标也跳过，和帮助文案不符。
+if [ "$DRY" = "0" ] && { [ "$INSTALL_SERVICE" = "1" ] || [ "$INSTALL_DESKTOP" = "1" ]; }; then
   step 4 "安装 systemd 用户服务与桌面入口"
 
-  UNIT_DIR="$HOME/.config/systemd/user"
-  mkdir -p "$UNIT_DIR"
-  # 旧名字迁移（2026-12 改名）：单元 llama-server → tlh-server。
-  # 不迁移的话，旧单元会一直 enabled 并指向旧路径，和新单元抢 8080。
-  if [ -f "$UNIT_DIR/llama-server.service" ]; then
-    say "    迁移旧单元：llama-server → tlh-server"
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl --user stop llama-server 2>/dev/null || true
-      systemctl --user disable llama-server 2>/dev/null || true
+  if [ "$INSTALL_SERVICE" = "1" ]; then
+    # 用户级单元目录与 start-llama.sh、panel/core/systemd.py 用同一规则：XDG_CONFIG_HOME 优先
+    UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$UNIT_DIR"
+    # 旧名字迁移（2026-12 改名）：单元 llama-server → tlh-server。
+    # 不迁移的话，旧单元会一直 enabled 并指向旧路径，和新单元抢 8080。
+    if [ -f "$UNIT_DIR/llama-server.service" ]; then
+      say "    迁移旧单元：llama-server → tlh-server"
+      if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user stop llama-server 2>/dev/null || true
+        systemctl --user disable llama-server 2>/dev/null || true
+      fi
+      rm -f "$UNIT_DIR/llama-server.service"
     fi
-    rm -f "$UNIT_DIR/llama-server.service"
-  fi
-  sed -e "s#%h/llama-local#$ROOT#g" -e "s#%BACKEND%#$BACKEND#g" \
-      "$ROOT/scripts/tlh-server.service" > "$UNIT_DIR/tlh-server.service"
-  ok "已写入 $UNIT_DIR/tlh-server.service"
+    render_template "$ROOT/scripts/tlh-server.service" "$UNIT_DIR/tlh-server.service" \
+      "%h/llama-local" "$ROOT" "%BACKEND%" "$BACKEND"
+    ok "已写入 $UNIT_DIR/tlh-server.service"
 
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user daemon-reload 2>/dev/null || warn "daemon-reload 失败（可能不是 systemd 会话）"
-    say "    启用服务（开机自启）…"
-    systemctl --user enable tlh-server 2>/dev/null && ok "已 enable" || warn "enable 失败"
-    say "    提示：若想不登录也运行，执行  sudo loginctl enable-linger $USER"
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user daemon-reload 2>/dev/null || warn "daemon-reload 失败（可能不是 systemd 会话）"
+      say "    启用服务（开机自启）…"
+      systemctl --user enable tlh-server 2>/dev/null && ok "已 enable" || warn "enable 失败"
+      say "    提示：若想不登录也运行，执行  sudo loginctl enable-linger $USER"
+    else
+      warn "没有 systemctl，跳过服务安装"
+    fi
   else
-    warn "没有 systemctl，跳过服务安装"
+    say "    按 --no-service 跳过 systemd 单元（桌面入口照装）"
   fi
 
-  DESK_DIR="$HOME/.local/share/applications"
-  mkdir -p "$DESK_DIR"
-  rm -f "$DESK_DIR/llama-local.desktop"   # 旧入口，留着菜单里会出现两条
-  chmod +x "$ROOT/scripts/open-tlh.sh" 2>/dev/null || true
-  sed -e "s#@ROOT@#$ROOT#g" -e "s#%#\\\\%#g" \
-      "$ROOT/scripts/tlh.desktop" > "$DESK_DIR/tlh.desktop"
-  chmod +x "$DESK_DIR/tlh.desktop" 2>/dev/null || true
-  ok "已写入 $DESK_DIR/tlh.desktop"
+  if [ "$INSTALL_DESKTOP" = "1" ]; then
+    DESK_DIR="$HOME/.local/share/applications"
+    mkdir -p "$DESK_DIR"
+    rm -f "$DESK_DIR/llama-local.desktop"   # 旧入口，留着菜单里会出现两条
+    chmod +x "$ROOT/scripts/open-tlh.sh" 2>/dev/null || true
+    render_template "$ROOT/scripts/tlh.desktop" "$DESK_DIR/tlh.desktop" "@ROOT@" "$ROOT"
+    # desktop 规范里 Exec 的 % 是字段码（%f/%u…）：路径真带 % 时要转义成 \%。
+    # 这是固定字符串替换、不掺用户路径，sed 在这里是安全的。
+    sed -i 's/%/\\%/g' "$DESK_DIR/tlh.desktop"
+    chmod +x "$DESK_DIR/tlh.desktop" 2>/dev/null || true
+    ok "已写入 $DESK_DIR/tlh.desktop"
 
-  # 桌面图标：GNOME 不把 applications 目录里的条目放到桌面，得单独拷一份。
-  # 入口脚本自己判断原生壳能不能跑，跑不了会退回浏览器（见 scripts/open-tlh.sh）。
-  DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
-  [ -n "$DESKTOP_DIR" ] || DESKTOP_DIR="$HOME/Desktop"
-  # 有些桌面默认没有 ~/Desktop；不创建的话图标会被静默跳过（用户反馈“没有图标”）
-  if [ -n "$DESKTOP_DIR" ]; then
-    mkdir -p "$DESKTOP_DIR"
-    rm -f "$DESKTOP_DIR/llama-local.desktop"
-    cp -f "$DESK_DIR/tlh.desktop" "$DESKTOP_DIR/tlh.desktop"
-    chmod +x "$DESKTOP_DIR/tlh.desktop"
-    # GNOME 需要 trusted 标记才能双击运行；失败不影响菜单入口
-    gio set "$DESKTOP_DIR/tlh.desktop" metadata::trusted true 2>/dev/null || true
-    ok "已放到桌面：$DESKTOP_DIR/tlh.desktop（首次双击若提示，选「允许启动」）"
+    # 桌面图标：GNOME 不把 applications 目录里的条目放到桌面，得单独拷一份。
+    # 入口脚本自己判断原生壳能不能跑，跑不了会退回浏览器（见 scripts/open-tlh.sh）。
+    DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    [ -n "$DESKTOP_DIR" ] || DESKTOP_DIR="$HOME/Desktop"
+    # 有些桌面默认没有 ~/Desktop；不创建的话图标会被静默跳过（用户反馈“没有图标”）
+    if [ -n "$DESKTOP_DIR" ]; then
+      mkdir -p "$DESKTOP_DIR"
+      rm -f "$DESKTOP_DIR/llama-local.desktop"
+      cp -f "$DESK_DIR/tlh.desktop" "$DESKTOP_DIR/tlh.desktop"
+      chmod +x "$DESKTOP_DIR/tlh.desktop"
+      # GNOME 需要 trusted 标记才能双击运行；失败不影响菜单入口
+      gio set "$DESKTOP_DIR/tlh.desktop" metadata::trusted true 2>/dev/null || true
+      ok "已放到桌面：$DESKTOP_DIR/tlh.desktop（首次双击若提示，选「允许启动」）"
+    fi
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESK_DIR" 2>/dev/null || true
+  else
+    say "    按 --no-desktop 跳过桌面入口（systemd 单元照装）"
   fi
-  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESK_DIR" 2>/dev/null || true
 fi
 
 cat <<EOF
@@ -312,6 +396,17 @@ cat <<EOF
               （或从桌面 / 应用菜单点「TL Harness」：有原生壳就开壳，没有就用浏览器）
   看状态：    $ROOT/scripts/start-llama.sh --status
 EOF
+
+# 装了什么、跳过了什么写清楚：--no-service 不再顺带跳过桌面入口
+if [ "$INSTALL_SERVICE" = "0" ] || [ "$INSTALL_DESKTOP" = "0" ]; then
+  echo
+  if [ "$INSTALL_SERVICE" = "0" ]; then
+    warn "按 --no-service 没有安装 systemd 单元（桌面入口已安装）"
+  fi
+  if [ "$INSTALL_DESKTOP" = "0" ]; then
+    warn "按 --no-desktop 没有安装桌面入口（systemd 单元已安装）"
+  fi
+fi
 
 # 二进制没装好时仍然把服务与入口装完，最后用非零退出码提示「还差一步」
 if [ "$BIN_READY" = "0" ]; then
