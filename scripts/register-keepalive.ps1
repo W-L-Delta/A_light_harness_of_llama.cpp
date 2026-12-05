@@ -1,4 +1,4 @@
-# register-keepalive.ps1 —— 注册 / 更新 / 删除保活任务 tlh-keepalive
+﻿# register-keepalive.ps1 —— 注册 / 更新 / 删除保活任务 tlh-keepalive
 #
 # 任务动作必须是 bin\windowless-runner.exe（GUI 子系统），不能直接写
 # powershell.exe 或 .cmd：任务计划会给控制台子系统程序先建一个控制台窗口，
