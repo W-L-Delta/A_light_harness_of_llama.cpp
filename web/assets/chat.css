@@ -271,7 +271,7 @@
   .composer .inner{max-width:860px;margin:0 auto}
 
   /* ---------- 主题化滚动条 ---------- */
-  :root{color-scheme:dark}
+  /* color-scheme 由 skins.js 按主题明暗设置（写死 dark 会让浅色主题的原生控件发黑） */
   ::-webkit-scrollbar{width:10px;height:10px}
   ::-webkit-scrollbar-track{background:transparent}
   ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:999px;

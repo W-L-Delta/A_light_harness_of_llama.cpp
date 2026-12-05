@@ -314,6 +314,11 @@
     const imageUrl = custom.bg
       ? "/api/model-background?role=" + encodeURIComponent(custom.__role || "") + "&rev=" + custom.bg
       : "";
+    // 原生控件（<select>、滚动条、复选框）不吃 CSS 变量，只能靠 color-scheme
+    const _hex = String(themeColor || "#ffffff").replace("#", "");
+    const _rgb = [0, 2, 4].map((i) => parseInt(_hex.substr(i, 2), 16) || 0);
+    const _lum = (0.299 * _rgb[0] + 0.587 * _rgb[1] + 0.114 * _rgb[2]) / 255;
+    document.documentElement.style.colorScheme = _lum < 0.5 ? "dark" : "light";
     const brandName = $("brandName");
     if (brandName) {
       const label = skin.title || "TL Harness";
