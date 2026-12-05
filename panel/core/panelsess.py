@@ -49,6 +49,10 @@ _META_KEYS = ("title", "createdAt", "perm", "autoApprove", "trustAsked",
               "draft", "model", "userPick", "ctxUsed", "queue")
 
 _SESS_LOCK = threading.Lock()
+
+
+class SessionConflict(ValueError):
+    """客户端基于旧版本会话快照写入：拒绝整包覆盖，避免另一个窗口的新会话被归档。"""
 """写锁：多标签页 / 外壳同时保存时串行化，避免索引与文件互相踩。"""
 
 _FINGERPRINTS: dict[str, str] = {}
@@ -365,6 +369,18 @@ def save_sessions(payload) -> int:
 
     written = 0
     with _SESS_LOCK:
+        # 0) 多窗口保护：客户端必须带上它上次看到的 updatedAt；服务端更新过就拒绝，
+        #    否则 B 窗口的旧快照会把 A 窗口刚建的会话从索引里挤掉并归档。
+        base = payload.get("baseUpdatedAt")
+        if base is not None:
+            current = _read_json(SESS_FILE) if SESS_FILE.exists() else None
+            current_upd = int((current or {}).get("updatedAt") or 0) if isinstance(current, dict) else 0
+            try:
+                base_upd = int(base or 0)
+            except (TypeError, ValueError):
+                base_upd = 0
+            if base_upd != current_upd:
+                raise SessionConflict("另一个窗口已经更新过会话，请重新加载")
         # 1) 先写会话文件；失败就抛，索引保持上一次的完整状态
         for cid, body, fp in changed:
             text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))

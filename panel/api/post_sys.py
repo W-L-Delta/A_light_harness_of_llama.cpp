@@ -26,7 +26,11 @@ def post_0_open_app(h, path, payload, A):
 def post_1_sessions(h, path, payload, A):
     if not isinstance(payload, dict) or not isinstance(payload.get("workspaces"), list):
         return h._error("会话数据格式不对：需要 {workspaces: [...]}", 400)
-    size = A.save_sessions(payload)
+    try:
+        size = A.save_sessions(payload)
+    except A.SessionConflict:
+        return h._json({"error": "另一个窗口已经更新过会话，请重新加载",
+                        "conflict": True, "data": A.load_sessions()}, 409)
     return h._json({"ok": True, "bytes": size, "file": str(A.SESS_FILE)})
 
 
