@@ -12,7 +12,10 @@ Type=simple
 # %h 是 systemd 的用户 home 占位符，未替换的模板直接启用会找不到程序。
 # LD_LIBRARY_PATH 指向 bin/<backend>/：预编译包的 llama-server 和 CUDA/Vulkan
 # 运行库都解压在这一层（start-llama.sh 启动时也会把自己所在目录前置进去）。
-WorkingDirectory="%h/llama-local"
+# 注意 WorkingDirectory 不能加引号：systemd 不剥这一项的引号，
+# 会报 `WorkingDirectory= path is not absolute` + `bad unit file setting`，
+# 单元直接起不来（2026-12-05 用 systemd-analyze verify 实测）。
+WorkingDirectory=%h/llama-local
 Environment="LD_LIBRARY_PATH=%h/llama-local/bin/%BACKEND%"
 ExecStart=/usr/bin/env bash "%h/llama-local/scripts/start-llama.sh" --foreground
 
