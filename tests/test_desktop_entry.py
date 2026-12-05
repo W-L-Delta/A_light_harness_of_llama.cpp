@@ -34,6 +34,7 @@ class DesktopEntryTest(unittest.TestCase):
 
     def test_installer_puts_icon_on_desktop(self):
         self.assertIn("xdg-user-dir DESKTOP", SETUP)
+        self.assertIn('mkdir -p "$DESKTOP_DIR"', SETUP)
         self.assertIn('cp -f "$DESK_DIR/tlh.desktop" "$DESKTOP_DIR/tlh.desktop"', SETUP)
         self.assertIn("metadata::trusted", SETUP)
         self.assertIn('chmod +x "$ROOT/scripts/open-tlh.sh"', SETUP)
