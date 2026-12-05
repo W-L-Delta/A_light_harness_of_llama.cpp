@@ -82,6 +82,15 @@ function inNativeShell(hasShellBridge, hasWebView) {
   return !!(hasShellBridge || hasWebView);
 }
 
+// 生成速度：completion ÷ **解码耗时**（不含 prompt 预填充与工具往返）。
+// 以前用「整轮请求耗时」当分母，长上下文/工具调用会把预填充时间算进去，速度被压得很低。
+function decodeTps(tokens, decodeMs) {
+  const n = Number(tokens) || 0;
+  const ms = Number(decodeMs) || 0;
+  if (n <= 1 || ms <= 0) return 0;
+  return (n - 1) / (ms / 1000);
+}
+
 // 一轮 = 一条 user 消息（assistant / tool 都算在同一轮里）
 function countTurns(msgs) {
   return (msgs || []).filter((m) => m.role === "user").length;
@@ -131,6 +140,7 @@ function estimateTokens(convRef, from) {
   window.fmtClock = fmtClock;
   window.looksLikeCode = looksLikeCode;
   window.codeIndent = codeIndent;
+  window.decodeTps = decodeTps;
   window.estimateTokens = estimateTokens;
   window.ctxCut = ctxCut;
   window.countTurns = countTurns;

@@ -166,7 +166,12 @@
     if (!bub || !meta) return;
     const tok = Math.max(0, Number(meta.t) || 0);
     const ms = Math.max(0, Number(meta.ms) || 0);
-    const speed = (Number(meta.c) > 0 && ms > 0) ? (Number(meta.c) / (ms / 1000)) : 0;
+    // 优先用落库时算好的解码速度（不含 prompt 预填充/工具往返）；老消息回退到旧口径
+    const spd = Number(meta.spd) > 0 ? Number(meta.spd)
+      : ((Number(meta.c) > 0 && ms > 0) ? (Number(meta.c) / (ms / 1000)) : 0);
+    const spdTitle = Number(meta.spd) > 0
+      ? "completion ÷ 解码耗时（不含 prompt 预填充与工具往返）"
+      : "completion ÷ 本轮耗时（旧消息：可能含预填充）";
     const box = document.createElement("div");
     box.className = "amsg-meta";
     box.innerHTML =
@@ -176,7 +181,7 @@
                 + '<button class="act del" type="button" title="删除这一轮（提问+回答）">✕ 删除本轮</button>' : "")
       + (tok ? '<span class="tok" title="prompt ' + (Number(meta.p) || 0)
               + " · completion " + (Number(meta.c) || 0) + '">⚡ ' + fmtTok(tok) + " tok</span>" : "")
-      + (speed ? '<span class="spd" title="completion ÷ 本轮耗时">' + speed.toFixed(1) + " tok/s</span>" : "")
+      + (spd ? '<span class="spd" title="' + spdTitle + '">' + spd.toFixed(1) + " tok/s</span>" : "")
       + '<span class="spacer"></span>'
       + (meta.at ? '<span class="atime" title="回答完成时间">' + fmtClock(meta.at) + "</span>" : "");
     const btn = box.querySelector(".copy");

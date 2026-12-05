@@ -30,6 +30,7 @@
 
     let answer = "", reasoning = "", finishReason = null, usage = null;
     let think = null, thinkBody = null;
+    let firstTokAt = 0;               // 第一个 token（正文/思考/工具参数都算）
     const calls = [];
 
     const resp = await fetch(currentBase() + "/v1/chat/completions", {
@@ -80,6 +81,10 @@
         const choice = (j.choices || [])[0] || {};
         if (choice.finish_reason) finishReason = choice.finish_reason;
         const d = choice.delta || {};
+        // 首 token 时间：解码速度的分母从这里开始，不把 prompt 预填充算进去
+        if (!firstTokAt && (d.content || d.reasoning_content || d.tool_calls)) {
+          firstTokAt = performance.now();
+        }
 
         if (d.tool_calls) {
           for (const tc of d.tool_calls) {
@@ -123,6 +128,8 @@
       enhanceCode(bub);
     }
     return { answer, reasoning, finishReason: interrupted ? "abort" : finishReason, usage, ms: Math.max(1, performance.now() - r0),
+             ttft_ms: firstTokAt ? Math.round(firstTokAt - r0) : 0,
+             decode_ms: firstTokAt ? Math.round(Math.max(1, performance.now() - firstTokAt)) : 0,
              toolCalls: interrupted ? [] : calls.filter(Boolean), interrupted, failure };
   }
 
@@ -246,7 +253,9 @@
         const cTok = res.usage ? (Number(res.usage.completion_tokens) || 0) : 0;
         const msg = {
           role: "assistant", content: res.answer || "", model: modelId, interrupted: true,
-          meta: { p: pTok, c: cTok, t: pTok + cTok, ms: Math.round(res.ms || 0), at: Date.now() },
+          meta: { p: pTok, c: cTok, t: pTok + cTok, ms: Math.round(res.ms || 0),
+                  spd: Number((decodeTps(cTok, res.decode_ms) || 0).toFixed(1)),
+                  ttft: Math.round(res.ttft_ms || 0), at: Date.now() },
         };
         if (res.reasoning) msg.reasoning = capReasoning(res.reasoning);
         if (res.failure) msg.failure = String(res.failure).slice(0, 200);
@@ -288,7 +297,9 @@
         const finalMsg = {
           role: "assistant", content: res.answer, model: modelId,
           meta: { p: pTok, c: cTok, t: pTok + cTok,
-                  ms: Math.round(res.ms || 0), at: Date.now() },
+                  ms: Math.round(res.ms || 0),
+                  spd: Number((decodeTps(cTok, res.decode_ms) || 0).toFixed(1)),
+                  ttft: Math.round(res.ttft_ms || 0), at: Date.now() },
         };
         if (res.reasoning) finalMsg.reasoning = capReasoning(res.reasoning);
         if (turnFiles.length) finalMsg.created = turnFiles;
