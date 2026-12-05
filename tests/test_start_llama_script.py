@@ -82,6 +82,9 @@ class StartLlamaTest(unittest.TestCase):
         self.assertIn("systemctl --user is-active", body)
         for state in ("active", "activating", "reloading", "deactivating"):
             self.assertIn(state, body)
+        # mask 的单元 systemd 会拒绝 restart，必须排除（否则 mask 回退验收必挂）
+        self.assertIn("UnitFileState", body)
+        self.assertIn("masked|masked-runtime", body)
 
     def test_instance_args_use_expect_state_machine(self):
         """L-11：${2:-} 在 for 循环里取到的是错位的值，必须靠 EXPECT 消费。"""
