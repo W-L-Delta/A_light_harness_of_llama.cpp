@@ -157,7 +157,9 @@ async function loadModelLook() {
     h = h.replace(/```(\w*)\n([\s\S]*?)```/g, (_, l, code) => {
       let body = code.replace(/\n$/, "").split("\t").join("    ");
       const showSp = !(state && state.settings && state.settings.showSpaces === false);
-      if (showSp && body.length < 20000) body = body.replace(/ /g, '<span class="sp"> </span>');
+      // 只标行首缩进：逐空格包 sp span 会让长代码生成上千个定位元素，
+      // 点的位置互相重叠、字发虚（F-04）。点由 CSS 背景画，不参与布局。
+      if (showSp && body.length < 20000) body = codeIndent(body);
       return stash("<pre><code>" + body + "</code></pre>");
     });
     // 行内代码

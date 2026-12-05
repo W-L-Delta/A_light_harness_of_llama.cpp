@@ -63,6 +63,19 @@ function looksLikeCode(text) {
     return hit / lines.length >= 0.6;
   }
 
+// 代码块缩进标记：只给**行首缩进**包一层 <span class="ind">，点由 CSS 背景画。
+// 旧写法把每个空格都包成 <span class="sp"> 再用绝对定位 ::after 画点，一段 40 行代码
+// 就有上千个定位元素，点和字互相重叠（F-04）；现在 DOM 数量只跟行数有关。
+function codeIndent(html) {
+  const src = String(html == null ? "" : html);
+  if (!src) return "";
+  return src.split("\n").map((line) => {
+    const m = /^ +/.exec(line);
+    if (!m) return line;
+    return '<span class="ind">' + m[0] + "</span>" + line.slice(m[0].length);
+  }).join("\n");
+}
+
 // 是否跑在原生外壳里：Windows 壳只有 WebView2 桥，GTK 壳注入 __llamaShell。
 // 纯浏览器两者都没有 —— 这种情况下聊天页要把「控制台」入口放进设置里。
 function inNativeShell(hasShellBridge, hasWebView) {
@@ -117,6 +130,7 @@ function estimateTokens(convRef, from) {
   window.fmtTok = fmtTok;
   window.fmtClock = fmtClock;
   window.looksLikeCode = looksLikeCode;
+  window.codeIndent = codeIndent;
   window.estimateTokens = estimateTokens;
   window.ctxCut = ctxCut;
   window.countTurns = countTurns;

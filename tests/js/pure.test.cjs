@@ -157,6 +157,34 @@ check("inNativeShell 纯浏览器为 false", () => {
   assert.strictEqual(P.inNativeShell(undefined, undefined), false);
 });
 
+// ---- codeIndent：代码块只标行首缩进（F-04） ----
+check("codeIndent 只包行首缩进", () => {
+  assert.strictEqual(
+    P.codeIndent("    a\n  b\nc"),
+    '<span class="ind">    </span>a\n<span class="ind">  </span>b\nc',
+  );
+});
+check("codeIndent 不碰行内与行尾空格", () => {
+  assert.strictEqual(P.codeIndent("  a = 1  "), '<span class="ind">  </span>a = 1  ');
+  assert.strictEqual(P.codeIndent("a b c"), "a b c");
+});
+check("codeIndent 空输入", () => {
+  assert.strictEqual(P.codeIndent(""), "");
+  assert.strictEqual(P.codeIndent(null), "");
+  assert.strictEqual(P.codeIndent(undefined), "");
+});
+check("codeIndent 元素数量只跟行数有关", () => {
+  const body = Array.from({ length: 50 }, () => "    x = 1  ;").join("\n");
+  const out = P.codeIndent(body);
+  assert.strictEqual((out.match(/class="ind"/g) || []).length, 50);
+  assert.ok(!/class="sp"/.test(out), "不许再用逐空格的 sp span");
+  // 旧写法在这种情况下会生成上千个 span，直接把 DOM 撑爆；现在只有行数那么多
+  assert.ok(out.length < body.length * 3, `输出不该比原文大一个量级：${out.length}`);
+});
+check("codeIndent tab 交给上游换算（这里只认空格）", () => {
+  assert.strictEqual(P.codeIndent("\ta"), "\ta");
+});
+
 if (process.exitCode) {
   console.error(`\n有断言失败（通过 ${passed} 项）`);
 } else {
