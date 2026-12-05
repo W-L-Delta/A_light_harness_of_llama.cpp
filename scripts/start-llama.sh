@@ -7,7 +7,7 @@
 #     ./scripts/start-llama.sh --stop          停止
 #     ./scripts/start-llama.sh --restart       重启（停止后重新拉起）
 #     ./scripts/start-llama.sh --status        查看状态
-#     ./scripts/start-llama.sh --ensure        只在没跑时拉起（给 systemd/timer 用）
+#     ./scripts/start-llama.sh --ensure        只在没跑时拉起（装了 systemd 用户单元就交给 systemctl start）
 #     ./scripts/start-llama.sh --ensure --force  排障用：跳过 systemd 状态判断，强制拉起
 #     ./scripts/start-llama.sh --foreground    前台运行（给 systemd Type=simple 用）
 #     ./scripts/start-llama.sh --base          切到 base 槽位并重启
@@ -31,6 +31,9 @@ LOCK_FILE="$LOGS/.start.lock"
 UNIT_NAME="tlh-server"
 UNIT_STAMP="$LOGS/.unit-activating"     # activating 的首次观测时间，用来判「卡住」
 UNIT_START_TIMEOUT=90                   # 秒；超过还没就绪就当异常，不再静默跳过
+# /health 轮询上限（秒）。默认 240 与旧版一致；测试/排障可用 LLAMA_WAIT_READY_TIMEOUT 缩短
+WAIT_READY_TIMEOUT="${LLAMA_WAIT_READY_TIMEOUT:-240}"
+case "$WAIT_READY_TIMEOUT" in ''|*[!0-9]*) WAIT_READY_TIMEOUT=240 ;; esac
 
 mkdir -p "$LOGS"
 
@@ -138,6 +141,22 @@ user_unit_running() {
   # 被 mask 的单元 systemd 会拒绝 restart：此时必须回退 PID 路径。否则「mask 后
   # 面板仍能切换模型」的 P0 验收会挂——单元还是 active，但 stop/restart 直接报错。
   fstate="$(systemctl --user show -p UnitFileState --value "$UNIT_NAME" 2>/dev/null || true)"
+  case "$fstate" in masked|masked-runtime) return 1 ;; esac
+  return 0
+}
+
+# 用户级单元「装好了、可以交给 systemd 管」：单元文件在、没被 mask、user bus 可用。
+# 与 user_unit_running 的区别是**不看 is-active**——inactive / failed 正是要接手的状态
+# （安装脚本只 enable 不 start、或用户 systemctl --user stop 过），不交给 systemd 就会
+# 手动拉起第二份、让服务逃出托管。没装单元 / 被 mask / 连不上 user bus 时返回 1。
+user_unit_installed() {
+  local unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME.service"
+  [ -f "$unit_file" ] || return 1
+  command -v systemctl >/dev/null 2>&1 || return 1
+  local fstate
+  fstate="$(systemctl --user show -p UnitFileState --value "$UNIT_NAME" 2>/dev/null || true)"
+  # 空输出 = systemd 不认识这个单元（或连不上 user bus）：别赌，回退脚本自己的路径
+  [ -n "$fstate" ] || return 1
   case "$fstate" in masked|masked-runtime) return 1 ;; esac
   return 0
 }
@@ -325,8 +344,8 @@ EOF
 # ------------------------------------------------------------ 动作
 wait_ready() {
   local port; port="${PORT:-${INSTANCE_PORT:-$(gv server port 8080)}}"
-  local i
-  for i in $(seq 1 120); do
+  local tries=$(( WAIT_READY_TIMEOUT / 2 )) i
+  for i in $(seq 1 "$tries"); do
     if curl -fsS --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
       return 0
     fi
@@ -616,7 +635,29 @@ case "$ACTION" in
       esac
     fi
     acquire_lock || { say "另一个启动操作正在进行中，跳过本次 ensure"; exit 0; }
-    if health_ok; then ok "服务正常"; else do_start; fi ;;
+    if health_ok; then ok "服务正常"; exit 0; fi
+    # SYS-01：单元文件装着、没被 mask，只是 is-active=inactive/failed——最常见是安装后
+    # 只 enable 没 start（setup-linux.sh），或用户 systemctl --user stop 过。
+    # 旧版把这种状态当「没人管」，手动 nohup 一份 llama-server：服务从此逃出 systemd
+    # 托管，面板「停止」空转、restart 起第二个实例抢 8080、手动实例继续跑旧配置。
+    # 这里交给 systemctl --user start 并等 /health；start 失败/超时直接报错，绝不偷偷拉第二份。
+    if user_unit_installed; then
+      say "systemd 单元已安装但未运行，改用 systemctl --user start $UNIT_NAME"
+      if ! systemctl --user start "$UNIT_NAME" >/dev/null 2>&1; then
+        warn "systemctl --user start $UNIT_NAME 失败；查：systemctl --user status $UNIT_NAME --no-pager"
+        warn "  journalctl --user -u $UNIT_NAME -n 50 --no-pager"
+        exit 1
+      fi
+      rm -f "$UNIT_STAMP"
+      if wait_ready; then
+        ok "已由 systemd 拉起：http://127.0.0.1:$(gv server port 8080)"
+        exit 0
+      fi
+      warn "systemctl --user start 已发出，但 ${WAIT_READY_TIMEOUT} 秒内 /health 仍不通；看日志：$ERR_LOG"
+      warn "  journalctl --user -u $UNIT_NAME -n 50 --no-pager"
+      exit 1
+    fi
+    do_start ;;
   start)
     acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
     do_start ;;

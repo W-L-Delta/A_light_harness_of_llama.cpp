@@ -21,10 +21,30 @@ class DesktopEntryTest(unittest.TestCase):
         self.wrapper = (ROOT / "scripts" / "open-tlh.sh").read_text(encoding="utf-8")
 
     def test_exec_points_to_wrapper(self):
-        self.assertIn("Exec=@ROOT@/scripts/open-tlh.sh", self.desktop)
+        # P2-26：Exec 的整条路径要加双引号——安装目录含空格时无引号会被拆成多个参数。
+        self.assertIn('Exec="@ROOT@/scripts/open-tlh.sh"', self.desktop)
+        # TryExec 按 desktop 规范只接受路径（不是命令行），不能带引号。
         self.assertIn("TryExec=@ROOT@/scripts/open-tlh.sh", self.desktop)
+        self.assertNotIn('TryExec="', self.desktop)
         self.assertIn("StartupWMClass=tlh", self.desktop)
-        self.assertNotIn("Exec=@ROOT@/scripts/open-panel.sh", self.desktop)
+        self.assertNotIn('Exec="@ROOT@/scripts/open-panel.sh"', self.desktop)
+
+    def test_installer_substitution_keeps_exec_quoted(self):
+        """setup-linux.sh 只把 @ROOT@ 换成真实路径，替换后 Exec 的引号必须还在。
+
+        模板里加引号但安装脚本用 sed 重写时把引号吃掉，装出来的桌面图标在
+        「路径含空格」时依旧起不来——所以这里同时检查替换规则和替换产物。
+        """
+        self.assertIn('s#@ROOT@#$ROOT#g', SETUP,
+                      "安装脚本的桌面条目替换规则变了：确认替换后 Exec 仍带引号")
+        exec_lines = [ln for ln in self.desktop.splitlines() if ln.startswith("Exec=")]
+        self.assertEqual(len(exec_lines), 1, "桌面条目应只有一条 Exec")
+        installed = exec_lines[0].replace("@ROOT@", "/opt/TL Harness")
+        self.assertEqual(installed, 'Exec="/opt/TL Harness/scripts/open-tlh.sh"',
+                         "路径含空格时安装产物仍须是带引号的整条路径")
+        tryexec = [ln for ln in self.desktop.splitlines() if ln.startswith("TryExec=")][0]
+        self.assertEqual(tryexec.replace("@ROOT@", "/opt/TL Harness"),
+                         "TryExec=/opt/TL Harness/scripts/open-tlh.sh")
 
     def test_wrapper_prefers_shell_and_falls_back(self):
         self.assertIn("shell/tlh_shell.py", self.wrapper)

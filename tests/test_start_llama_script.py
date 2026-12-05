@@ -95,6 +95,33 @@ class StartLlamaTest(unittest.TestCase):
         self.assertIn('--instance-port)               ACTION="instance"; EXPECT="port"', self.text)
         self.assertIn('--stop-instance)               ACTION="instance-stop"; EXPECT="port"', self.text)
 
+    def test_ensure_delegates_installed_unit_to_systemd(self):
+        """SYS-01：单元装着但 is-active=inactive/failed 时，--ensure 必须 systemctl start。
+
+        旧版把这种状态当「没人管」→ 手动 nohup 拉第二份，服务逃出 systemd 托管。
+        """
+        start = self.text.index("  ensure)")
+        body = self.text[start:self.text.index("\n  start)", start)]
+        self.assertIn("user_unit_installed", body)
+        self.assertIn('systemctl --user start "$UNIT_NAME"', body)
+        # --force 分支本来就有手动 do_start；这里只看非 force 的主路径：
+        # user_unit_installed 分支必须排在最后兜底的 do_start 之前。
+        branch = body[body.index("if user_unit_installed; then"):]
+        self.assertLess(branch.index('systemctl --user start "$UNIT_NAME"'),
+                        branch.index("do_start"),
+                        "systemctl start 必须排在手动 do_start 之前")
+        self.assertIn("exit 1", branch, "start 失败/超时必须以非零退出，不能静默继续")
+
+    def test_user_unit_installed_ignores_active_state_but_not_mask(self):
+        """新判定只看「装了没 / 被 mask 没」，不看 is-active——inactive 正是要接手的。"""
+        start = self.text.index("user_unit_installed()")
+        body = self.text[start:self.text.index("\n}", start)]
+        self.assertIn("systemd/user/$UNIT_NAME.service", body)
+        self.assertIn("UnitFileState", body)
+        self.assertIn("masked|masked-runtime", body)
+        self.assertNotIn("systemctl --user is-active", body,
+                         "user_unit_installed 不能要求 active，否则 SYS-01 又回来了")
+
 
 if __name__ == "__main__":
     unittest.main()
