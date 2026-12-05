@@ -12,7 +12,7 @@
       start-llama.ps1 -Stop           停止服务
       start-llama.ps1 -Status         查看状态
       start-llama.ps1 -Foreground     前台运行(调试用, Ctrl+C 退出)
-      start-llama.ps1 -EnsureRunning  保活: 只在没跑时拉起(计划任务 llama-keepalive 每 3 分钟调用)
+      start-llama.ps1 -EnsureRunning  保活: 只在没跑时拉起(计划任务 tlh-keepalive 每 3 分钟调用)
 
     退出码: 0 成功 / 1 失败
 #>

@@ -46,7 +46,7 @@
 
 ## 平台专属部分（不打算合并）
 
-- Windows：拉 WebView2 运行时、用 `csc.exe` 编译 `llama-chat.exe`、注册计划任务
+- Windows：拉 WebView2 运行时、用 `csc.exe` 编译 `tlh.exe`、注册计划任务
 - Linux：探测 `nvidia-smi` / `lspci` / Vulkan、注册 systemd 单元、装桌面入口
 
 这些没有共同语义，强行抽公共层只会更难读。

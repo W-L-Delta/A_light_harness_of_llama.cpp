@@ -111,9 +111,9 @@ health_ok() {
 systemd_unit_state() {
   command -v systemctl >/dev/null 2>&1 || return 1
   local st
-  st="$(systemctl is-active llama-server 2>/dev/null || true)"
+  st="$(systemctl is-active tlh-server 2>/dev/null || true)"
   case "$st" in active|activating|reloading|deactivating) printf '%s' "$st"; return 0 ;; esac
-  st="$(systemctl --user is-active llama-server 2>/dev/null || true)"
+  st="$(systemctl --user is-active tlh-server 2>/dev/null || true)"
   case "$st" in active|activating|reloading|deactivating) printf '%s' "$st"; return 0 ;; esac
   return 1
 }

@@ -1,4 +1,4 @@
-﻿# register-keepalive.ps1 —— 注册 / 更新 / 删除保活任务 llama-keepalive
+# register-keepalive.ps1 —— 注册 / 更新 / 删除保活任务 tlh-keepalive
 #
 # 任务动作必须是 bin\windowless-runner.exe（GUI 子系统），不能直接写
 # powershell.exe 或 .cmd：任务计划会给控制台子系统程序先建一个控制台窗口，
@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$TaskName = 'llama-keepalive'
+$TaskName = 'tlh-keepalive'
 $Root     = Split-Path -Parent $PSScriptRoot
 $Runner   = Join-Path $Root 'bin\windowless-runner.exe'
 $Script   = Join-Path $Root 'scripts\start-llama.ps1'
@@ -27,6 +27,13 @@ if ($Remove) {
     Write-Host "已删除任务 $TaskName"
     exit 0
 }
+
+# 旧名字（2026-12 改名）：llama-keepalive 不再使用。留着会和新任务每 3 分钟各拉一次。
+try {
+    Get-ScheduledTask -TaskName 'llama-keepalive' -ErrorAction Stop | Out-Null
+    Unregister-ScheduledTask -TaskName 'llama-keepalive' -Confirm:$false
+    Write-Host "已删除旧保活任务 llama-keepalive"
+} catch { }
 
 if (-not (Test-Path $Runner)) { throw "缺少 $Runner，先按 README 编译 windowless-runner.cs" }
 if (-not (Test-Path $Script)) { throw "缺少 $Script" }

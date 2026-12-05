@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # ============================================================
-#  llama_chat.py —— 独立窗口外壳 v2（GTK3 + WebKit2）
+#  tlh_shell.py —— 独立窗口外壳 v2（GTK3 + WebKit2）
 #
 #  相比 v1 的改动：
 #    · 单实例：重复点击图标不会开第二个窗口（用文件锁）
-#    · 统一图标：设置 WM class = llama-chat，Dock 里就是这个图标
+#    · 统一图标：设置 WM class = tlh，Dock 里就是这个图标
 #    · 两个标签页：聊天 / 控制台 各自独立，互不顶掉
 #    · 控制台页首次切换时才加载，省内存
-#  自检： python3 llama_chat.py --check
+#  自检： python3 tlh_shell.py --check
 # ============================================================
 import fcntl
 import json
@@ -22,7 +22,7 @@ LOCK = os.path.join(HERE, "shell.lock")
 CHAT_URL = "http://127.0.0.1:8090/chat"
 CONSOLE_URL = "http://127.0.0.1:8090/"
 TITLE = "TL Harness"
-WMCLASS = "llama-chat"
+WMCLASS = "tlh"
 _WINDOWS = []   # create 信号打开的额外窗口，保持引用防止被回收
 
 os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1")

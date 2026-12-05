@@ -237,14 +237,24 @@ if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
 
   UNIT_DIR="$HOME/.config/systemd/user"
   mkdir -p "$UNIT_DIR"
+  # 旧名字迁移（2026-12 改名）：单元 llama-server → tlh-server。
+  # 不迁移的话，旧单元会一直 enabled 并指向旧路径，和新单元抢 8080。
+  if [ -f "$UNIT_DIR/llama-server.service" ]; then
+    say "    迁移旧单元：llama-server → tlh-server"
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user stop llama-server 2>/dev/null || true
+      systemctl --user disable llama-server 2>/dev/null || true
+    fi
+    rm -f "$UNIT_DIR/llama-server.service"
+  fi
   sed -e "s#%h/llama-local#$ROOT#g" -e "s#%BACKEND%#$BACKEND#g" \
-      "$ROOT/scripts/llama-server.service" > "$UNIT_DIR/llama-server.service"
-  ok "已写入 $UNIT_DIR/llama-server.service"
+      "$ROOT/scripts/tlh-server.service" > "$UNIT_DIR/tlh-server.service"
+  ok "已写入 $UNIT_DIR/tlh-server.service"
 
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload 2>/dev/null || warn "daemon-reload 失败（可能不是 systemd 会话）"
     say "    启用服务（开机自启）…"
-    systemctl --user enable llama-server 2>/dev/null && ok "已 enable" || warn "enable 失败"
+    systemctl --user enable tlh-server 2>/dev/null && ok "已 enable" || warn "enable 失败"
     say "    提示：若想不登录也运行，执行  sudo loginctl enable-linger $USER"
   else
     warn "没有 systemctl，跳过服务安装"
@@ -252,9 +262,10 @@ if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
 
   DESK_DIR="$HOME/.local/share/applications"
   mkdir -p "$DESK_DIR"
+  rm -f "$DESK_DIR/llama-local.desktop"   # 旧入口，留着菜单里会出现两条
   sed -e "s#@ROOT@#$ROOT#g" -e "s#%#\\\\%#g" \
-      "$ROOT/scripts/llama-local.desktop" > "$DESK_DIR/llama-local.desktop"
-  ok "已写入 $DESK_DIR/llama-local.desktop"
+      "$ROOT/scripts/tlh.desktop" > "$DESK_DIR/tlh.desktop"
+  ok "已写入 $DESK_DIR/tlh.desktop"
 fi
 
 cat <<EOF
@@ -263,7 +274,7 @@ cat <<EOF
 
   放模型：    把 .gguf 放进 $ROOT/models，改 $CONF 的 [model]
   起服务：    $ROOT/scripts/start-llama.sh
-              （或用 systemd：systemctl --user start llama-server）
+              （或用 systemd：systemctl --user start tlh-server）
   开界面：    $ROOT/scripts/open-panel.sh
               （或从应用菜单点「TL Harness」）
   看状态：    $ROOT/scripts/start-llama.sh --status

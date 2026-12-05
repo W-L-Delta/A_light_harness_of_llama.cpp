@@ -1,4 +1,4 @@
-﻿# 编译对话程序外壳（llama-chat.exe）
+﻿# 编译对话程序外壳（tlh.exe）
 #
 # 用系统自带的 .NET Framework 编译器，不需要安装 .NET SDK。
 # 前置：把 WebView2 的托管 DLL 放到 chat-app\lib\（见 lib\README.md）
@@ -15,7 +15,7 @@ foreach ($d in @($coreDll, $formDll)) {
     if (-not (Test-Path $d)) { throw ("缺少依赖: {0}`n请看 chat-app\lib\README.md" -f $d) }
 }
 
-$exe  = Join-Path $PSScriptRoot "llama-chat.exe"
+$exe  = Join-Path $PSScriptRoot "tlh.exe"
 $ico  = Join-Path $PSScriptRoot "assets\app.ico"
 $man  = Join-Path $PSScriptRoot "app.manifest"
 # 源码按类拆成多个 .cs 文件，全部一起编译（csc 接受多个源文件参数）
@@ -23,13 +23,13 @@ $src = @(Get-ChildItem (Join-Path $PSScriptRoot "src\*.cs") | Sort-Object Name |
 if ($src.Count -eq 0) { throw "src\ 下没有 .cs 源码" }
 
 # 只拦「本仓库这个 exe」：同机其它 checkout（如正式安装目录 D:\llama.cpp）的实例不影响本仓库编译
-$running = @(Get-Process llama-chat -ErrorAction SilentlyContinue | Where-Object {
+$running = @(Get-Process tlh -ErrorAction SilentlyContinue | Where-Object {
     $procPath = $null
     try { $procPath = $_.Path } catch { }
     $procPath -eq $exe
 })
 if ($running.Count -gt 0) {
-    throw "llama-chat.exe 正在运行，请先退出再编译"
+    throw "tlh.exe 正在运行，请先退出再编译"
 }
 
 $cscArgs = @(

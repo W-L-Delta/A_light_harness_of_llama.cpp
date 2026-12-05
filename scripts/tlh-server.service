@@ -1,8 +1,8 @@
 [Unit]
 # llama.cpp 推理服务（用户级 systemd）
-# 安装：cp scripts/llama-server.service ~/.config/systemd/user/
+# 安装：cp scripts/tlh-server.service ~/.config/systemd/user/
 #       systemctl --user daemon-reload
-#       systemctl --user enable --now llama-server
+#       systemctl --user enable --now tlh-server
 Description=TL Harness (llama-local-light-harness)
 After=network.target
 

@@ -61,8 +61,8 @@ def control_cmd(action: str, role: str = "") -> list:
     if action == "switch" and role:
         conf_set_active(role)
     if systemd_scope() == "user":
-        return ["systemctl", "--user", verb, "llama-server"]
-    return ["sudo", "-n", "systemctl", verb, "llama-server"]
+        return ["systemctl", "--user", verb, "tlh-server"]
+    return ["sudo", "-n", "systemctl", verb, "tlh-server"]
 
 
 def ensure_ps1_bom(path: Path) -> None:
@@ -146,7 +146,7 @@ def loaded_model(port: int):
         return None
 
 
-KEEPALIVE_TASK = "llama-keepalive"
+KEEPALIVE_TASK = "tlh-keepalive"
 _KA_CACHE = {"at": 0.0, "data": None, "busy": False}
 KA_TTL = 30.0
 
@@ -157,14 +157,14 @@ def _keepalive_query() -> dict:
         data = keepalive_state_linux()
         # Linux 下服务是系统级 systemd 单元，面板无权切换，界面据此置灰
         data["readonly"] = True
-        data.setdefault("note", "Linux 下由 systemd 管理：sudo systemctl enable/disable llama-server")
+        data.setdefault("note", "Linux 下由 systemd 管理：sudo systemctl enable/disable tlh-server")
         return data
 
     script = r"""
 $ErrorActionPreference = 'SilentlyContinue'
-$t = Get-ScheduledTask -TaskName 'llama-keepalive'
+$t = Get-ScheduledTask -TaskName 'tlh-keepalive'
 if (-not $t) { '{"exists":false}'; exit 0 }
-$i = Get-ScheduledTaskInfo -TaskName 'llama-keepalive'
+$i = Get-ScheduledTaskInfo -TaskName 'tlh-keepalive'
 $last = ''
 $next = ''
 if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { $last = $i.LastRunTime.ToString('yyyy-MM-dd HH:mm:ss') }
@@ -212,7 +212,7 @@ def _keepalive_refresh_async() -> None:
 
 
 def keepalive_state(force: bool = False) -> dict:
-    """查询计划任务 llama-keepalive（每 3 分钟 ensure-running）。
+    """查询计划任务 tlh-keepalive（每 3 分钟 ensure-running）。
 
     缓存过期后返回旧值、后台刷新：PowerShell 查询要 2s，直接放在 /api/state 里
     会让面板轮询每隔几十秒卡一次。切换开关时用 force=True 同步拿最新值。
@@ -232,9 +232,9 @@ def keepalive_state(force: bool = False) -> dict:
 def keepalive_state_linux() -> dict:
     prefix = ["systemctl", "--user"] if systemd_scope() == "user" else ["systemctl"]
     try:
-        en = subprocess.run([*prefix, "is-enabled", "llama-server"],
+        en = subprocess.run([*prefix, "is-enabled", "tlh-server"],
                             capture_output=True, timeout=8)
-        ac = subprocess.run([*prefix, "is-active", "llama-server"],
+        ac = subprocess.run([*prefix, "is-active", "tlh-server"],
                             capture_output=True, timeout=8)
         return {
             "exists": True,
@@ -255,7 +255,7 @@ def set_keepalive(enabled: bool) -> dict:
             "exists": True,
             "enabled": bool(st.get("enabled")),
             "readonly": True,
-            "note": "Linux 下由 systemd 管理：sudo systemctl enable/disable llama-server",
+            "note": "Linux 下由 systemd 管理：sudo systemctl enable/disable tlh-server",
         }
 
     action = "/ENABLE" if enabled else "/DISABLE"

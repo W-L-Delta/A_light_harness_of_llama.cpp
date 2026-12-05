@@ -10,4 +10,6 @@ Icon=utilities-terminal
 Terminal=false
 Categories=Development;Utility;Network;
 Keywords=llama;llm;local;ai;chat;
+# 与 shell/llama_chat.py 的 WMCLASS 对齐，否则 Dock 认不出「图标」和「运行中的窗口」是同一个
+StartupWMClass=tlh
 StartupNotify=false

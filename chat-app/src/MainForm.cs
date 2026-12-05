@@ -154,7 +154,7 @@ namespace LlamaChat
                 ApplyLang(Program.ReadLangEn());
 
                 // 截图/调试用：启动后直接浮出控制台（默认不设置这个环境变量，行为不变）
-                if (Environment.GetEnvironmentVariable("LLAMA_CHAT_FLOAT_CONSOLE") == "1")
+                if (Environment.GetEnvironmentVariable("TLH_FLOAT_CONSOLE") == "1")
                 {
                     await System.Threading.Tasks.Task.Delay(900);
                     try { Program.OpenConsoleFloat(); } catch { }
