@@ -102,6 +102,7 @@ from core.panelproc import (
 from core.panelsess import (
     load_sessions,
     save_sessions,
+    SessionConflict,
     web_cfg,
     chat_cfg,
     tools_state,

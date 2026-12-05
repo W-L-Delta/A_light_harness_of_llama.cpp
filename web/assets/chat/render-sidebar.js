@@ -264,7 +264,12 @@
     const bound = c.model || "";
     if (sel && bound) {
       const has = Array.prototype.some.call(sel.options, (o) => o.value === bound);
-      if (has && !busy) sel.value = bound;
+      if (has && !busy) {
+        sel.value = bound;
+        // 常驻多模型：会话绑定的才是真正要用的模型；否则 modelId 会停在上一张卡，
+        // 导致请求发到 Y、权限/工具上限却按 X 算（8 秒轮询窗口内可越权）。
+        if (poolCfg && poolCfg.enabled) window.modelId = bound;
+      }
       if (bound && modelId && bound !== modelId) {
         warn.style.display = "";
         warn.textContent = I18N.t("≠ 原用 {name}", { name: bound });

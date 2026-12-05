@@ -139,6 +139,16 @@
   }
 
   // 删除「半路停止」的那一轮：提问 + 未完成的回答 + 思考 + 中间的工具结果一起删
+  // 删除历史后修正摘要裁剪点：否则 slice(summaryUpTo) 会错位，把最近消息丢掉
+  function dropHistoryRange(c, idx, count) {
+    if (!c || count <= 0) return;
+    const cut = Number(c.summaryUpTo) || 0;
+    if (cut > idx) {
+      c.summaryUpTo = (idx + count <= cut) ? (cut - count) : idx;
+    }
+    c.ctxUsed = 0;
+  }
+
   async function deleteInterruptedTurn(userMsg) {
     if (busy || !userMsg || !userMsg.interrupted) return;
     const c = conv();
@@ -155,7 +165,9 @@
       end += 1;
     }
     if (!found) end = idx + 1;   // 没找到占位就只删提问，别把后面的正常轮次也带走
-    c.messages.splice(idx, end - idx);
+    const removed = end - idx;
+    c.messages.splice(idx, removed);
+    dropHistoryRange(c, idx, removed);
     save();
     renderChat();
     if (typeof refreshCtx === "function") refreshCtx();
@@ -258,9 +270,12 @@
     if (ui < 0) return;
     const ok = await confirmDlg(I18N.t("删除这一轮"), I18N.t("删掉这一轮的提问和回答？此操作不可撤销。"));
     if (!ok) return;
+    const removed = c.messages.length - ui;
     c.messages.splice(ui);
+    dropHistoryRange(c, ui, removed);
     save();
     renderChat();
+    if (typeof refreshCtx === "function") refreshCtx();
     toast("已删除这一轮");
   }
 

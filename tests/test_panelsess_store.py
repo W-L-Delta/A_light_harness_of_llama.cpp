@@ -261,6 +261,21 @@ class SessionStoreTest(unittest.TestCase):
         json.loads((panelsess.MSG_DIR / "c1.json").read_text(encoding="utf-8"))
         self.assertEqual(list(panelsess.MSG_DIR.glob("*.tmp")), [])
 
+    def test_stale_snapshot_rejected_without_archiving(self):
+        # 多窗口：B 基于旧 updatedAt 的整包写必须被拒，不能把 A 的新会话挤掉
+        panelsess.save_sessions(make_payload([make_conv("a")], updated_at=100))
+        p2 = make_payload([make_conv("a"), make_conv("b")], updated_at=200)
+        p2["baseUpdatedAt"] = 100
+        panelsess.save_sessions(p2)
+
+        stale = make_payload([make_conv("a")], updated_at=300)
+        stale["baseUpdatedAt"] = 100
+        with self.assertRaises(panelsess.SessionConflict):
+            panelsess.save_sessions(stale)
+        index = json.loads(panelsess.SESS_FILE.read_text(encoding="utf-8"))
+        ids = [c["id"] for c in index["workspaces"][0]["convs"]]
+        self.assertEqual(ids, ["a", "b"])   # B 的旧快照没把 A 的 b 挤掉
+
     def test_bad_payload_rejected(self):
         with self.assertRaises(ValueError):
             panelsess.save_sessions({"nope": 1})

@@ -132,10 +132,15 @@
     // 卡上没写 tools_level 时，用本机上限兜底（不是默认权限 level）
     return (c && c.tools_level) || toolCfg.ceiling || toolCfg.level || "off";
   }
-  // 会话里选得再高，也不能越过这张卡的上限
+  // 会话里选得再高，也不能越过「这张卡的上限」和「本机上限」中更小的那个
+  function effectivePermCeiling() {
+    const card = cardCeiling();
+    const global = toolCfg.ceiling || "full";
+    return (PERM_RANK[card] <= PERM_RANK[global]) ? card : global;
+  }
   function effectivePerm() {
     const mine = convPerm();
-    const ceil = cardCeiling();
+    const ceil = effectivePermCeiling();
     return (PERM_RANK[mine] <= PERM_RANK[ceil]) ? mine : ceil;
   }
 
@@ -184,8 +189,7 @@
     const menu = $("permMenu");
     const btn = $("btnPerm");
     menu.innerHTML = "";
-    const ceilingRank = Math.min(PERM_RANK[toolCfg.ceiling || "full"] ?? 3,
-                                 PERM_RANK[cardCeiling()] ?? 3);
+    const ceilingRank = PERM_RANK[effectivePermCeiling()] ?? 3;
     let blockedAny = false;
     ["off", "read", "write", "full"].forEach((id) => {
       // 被模型卡上限挡掉的档位也要显示（灰掉），否则用户以为菜单少了东西

@@ -5,9 +5,10 @@
   // 工具策略/权限层（分级、风险、信任等级、会话权限菜单）已拆到 tools-policy.js，
   // 该文件在 chat.html 里先于本文件加载；本文件只保留工具循环与结果渲染。
 
-  async function apiPost(url, body) {
+  async function apiPost(url, body, signal) {
     const r = await fetch(url, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal,
     });
     let j = null;
     try { j = await r.json(); } catch (e) {}
@@ -208,6 +209,23 @@
     }
 
     const convRef = conv();
+    // 停止时要取消「已排队但还没执行」的工具；已经发出的工具调用补一条取消结果，
+    // 否则历史里会留下没有 tool 回执的 assistant.tool_calls，下一轮模板可能直接报错。
+    let pendingTools = null, pendingIdx = 0;
+    const abortErr = () => {
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      return err;
+    };
+    const cancelPendingTools = () => {
+      if (!pendingTools) return;
+      for (let i = pendingIdx; i < pendingTools.length; i++) {
+        convRef.messages.push({
+          role: "tool", tool_call_id: pendingTools[i].id, content: "（已取消：用户停止）",
+        });
+      }
+      pendingTools = null;
+    };
     let userMsgRef = null;
     if (!regen) {
       // at 是「实际发出去/被模型收到」的时间（队列里的任务是在出队发送时才记）
@@ -315,6 +333,8 @@
       };
 
       for (let round = 0; round <= trust.steps; round++) {
+        // 停止后不要再发下一轮（尤其是模型已经吐出 tool_calls 时）
+        if (myCtrl.signal.aborted) throw abortErr();
         // 联网工具用够次数就收走，避免小模型无限搜索
         // 注意：步数用尽也不要收走 tools —— 否则模型会把 <tool_call> 当正文吐出来；
         //       留着工具、在执行前拒绝，能看到「步数已用尽」的干净提示
@@ -356,7 +376,12 @@
                             reasoning: capReasoning(res.reasoning), model: modelId };
           convRef.messages.push(asstMsg);
           save();
-          for (const tc of res.toolCalls) {
+          pendingTools = res.toolCalls;
+          pendingIdx = 0;
+          for (let ti = 0; ti < res.toolCalls.length; ti++) {
+            const tc = res.toolCalls[ti];
+            pendingIdx = ti;
+            if (myCtrl.signal.aborted) { cancelPendingTools(); throw abortErr(); }
             let args = {};
             try { args = JSON.parse(tc.function.arguments || "{}"); } catch (e) {}
             const meta = toolMeta(tc.function.name);
@@ -381,20 +406,24 @@
               };
               let r2 = null;
               try {
-                const chk = await apiPost("/api/tools/check", req);
+                const chk = await apiPost("/api/tools/check", req, myCtrl.signal);
                 let ticket = "";
                 if (chk && chk.needs_confirm) {
-                  const t = await apiPost("/api/tools/confirm/request", req);
+                  const t = await apiPost("/api/tools/confirm/request", req, myCtrl.signal);
                   if (!t || !t.ticket) {
                     r2 = { ok: false, error: (t && t.error) || "无法申请审批票据",
                            hint: "重试一次；一直失败就看控制台日志 panel/data/approval.log" };
                   } else {
                     const ans = await approveTool(tc.function.name, args, chk);
+                    if (myCtrl.signal.aborted) { cancelPendingTools(); throw abortErr(); }
                     const allow = !!(ans && ans.ok);
                     try {
                       await apiPost("/api/tools/confirm/decide",
-                        { ticket: t.ticket, allow, remember: !!(ans && ans.remember) });
-                    } catch (e) { /* 决定没送到后端时下面的 exec 也会被拒（fail closed） */ }
+                        { ticket: t.ticket, allow, remember: !!(ans && ans.remember) }, myCtrl.signal);
+                    } catch (e) {
+                      if (myCtrl.signal.aborted) { cancelPendingTools(); throw abortErr(); }
+                      /* 决定没送到后端时下面的 exec 也会被拒（fail closed） */
+                    }
                     if (!allow) {
                       r2 = { ok: false, error: "用户拒绝执行",
                              hint: "换一种不需要批准的做法，或请用户在弹窗里点允许" };
@@ -405,9 +434,10 @@
                 }
                 if (!r2) {
                   r2 = await apiPost("/api/tools/exec",
-                    { ...req, ticket, lang: I18N.getLang() });
+                    { ...req, ticket, lang: I18N.getLang() }, myCtrl.signal);
                 }
               } catch (e) {
+                if (myCtrl.signal.aborted) { cancelPendingTools(); throw abortErr(); }
                 r2 = { ok: false, error: String(e.message || e) };
               }
               r = r2;
@@ -423,7 +453,9 @@
             { const cp = createdPath(tc, out); if (cp) turnFiles.push({ path: cp, name: cp.split(/[\\/]/).pop() }); }
             if (toolUse[tc.function.name] !== undefined) toolUse[tc.function.name] += 1;
             convRef.messages.push({ role: "tool", tool_call_id: tc.id, content: out });
+            pendingIdx = ti + 1;
           }
+          pendingTools = null;
           if (stepsLeft <= 0 && !stepsWarned) {
             stepsWarned = true;
             // 注意：llama.cpp 的 chat template 要求 system 只能出现在最开头，
@@ -477,6 +509,7 @@
         ? streamBub : null;
       if (e.name === "AbortError") {
         aborted = true;
+        cancelPendingTools();
         // 没走到 streamRound（例如卡在准备请求 / 等工具）也要留一条中断占位，
         // 否则这一轮会变成「有提问、没回答」，之后既删不掉也说不清
         if (!interruptedSaved && finalizer) finalizer({ answer: "", reasoning: "", usage: null, ms: 0 }, bub);

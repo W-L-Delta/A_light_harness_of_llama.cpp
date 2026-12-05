@@ -78,16 +78,19 @@
       const r = normalize(remote);
       const l = local ? normalize(local) : null;
       if (l && (l.updatedAt || 0) > (r.updatedAt || 0)) {
+        syncedAt = Number(r.updatedAt) || 0;
         state = l;
         dirty = true;
         setSync("已恢复本地较新会话，正在写回服务端…", false);
         await flush(true);
         return l;
       }
+      syncedAt = Number(r.updatedAt) || 0;
       setSync("已从服务端加载");
       return r;
     }
 
+    syncedAt = 0;
     const st = normalize(local || {});
     state = st;
     await flush(true);
@@ -100,6 +103,7 @@
     el.classList.toggle("bad", !!bad);
   }
   let retryTimer = null;
+  let syncedAt = 0;   // 上一次成功从服务端读到/写回的 updatedAt（多窗口 CAS 基线）
   function save() {
     dirty = true;
     clearTimeout(saveTimer);
@@ -116,7 +120,23 @@
       const r = await fetch("/api/sessions", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snapshot),
       });
+      if (r.status === 409) {
+        // 另一个窗口先写了：不能用旧快照覆盖（否则它的新会话会被归档）。
+        // 直接接受服务端状态，避免「后写整包覆盖」导致数据丢失。
+        let j = null;
+        try { j = await r.json(); } catch (e) {}
+        if (j && j.data) {
+          state = normalize(j.data);
+          syncedAt = Number(state.updatedAt) || 0;
+          dirty = false;
+          if (typeof renderAll === "function") renderAll();
+          setSync("另一个窗口更新了会话，已重新加载", true);
+          return;
+        }
+        throw new Error("会话冲突");
+      }
       if (!r.ok) throw new Error("HTTP " + r.status);
+      syncedAt = Number(state.updatedAt) || 0;
       setSync("已保存 · " + new Date().toLocaleTimeString());
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     } catch (e) {
@@ -148,6 +168,7 @@
   function stateSnapshot() {
     if (!state || !state.settings) return state;
     const copy = Object.assign({}, state, { settings: Object.assign({}, state.settings) });
+    copy.baseUpdatedAt = syncedAt;   // 多窗口 CAS：服务端只接受基于最新版本的整包写
     delete copy.settings.base;
     return copy;
   }
