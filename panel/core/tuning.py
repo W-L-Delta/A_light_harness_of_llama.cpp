@@ -21,7 +21,7 @@ from core.panelpaths import log
 from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
 from core.panelsess import web_cfg
 from core.recommend import (
-    active_params_b,
+    active_weights_mb,
     compute_buffer_mb,
     estimate_tps,
     gpu_share,
@@ -30,7 +30,6 @@ from core.recommend import (
     params_b as estimate_params_b,
     pick_offload,
     quality_tier,
-    quant_bpp,
 )
 from models import (
     SAMPLING_KEYS,
@@ -396,19 +395,22 @@ def recommend_card(payload: dict) -> dict:
     if nmoe:
         extra = (extra + f" --n-cpu-moe {nmoe}").strip()
 
-    # 速度：优先用这张卡实测过的 tok/s（同量化、同 ctx 档）
+    # 速度：优先用这张卡实测过的 tok/s（同一张卡，ctx 不同也给个数，只是标注出来）
     bench = load_bench().get(role) or {}
     tps_src = ""
     tps = 0.0
-    if bench.get("tps") and abs(int(bench.get("ctx") or 0) - ctx) <= max(4096, ctx // 4):
-        tps, tps_src = float(bench["tps"]), "实测（近似配置）"
+    if bench.get("tps"):
+        tps = float(bench["tps"])
+        bench_ctx = int(bench.get("ctx") or 0)
+        tps_src = f"实测（ctx {bench_ctx or '—'}）"
+        if ctx and bench_ctx and abs(bench_ctx - ctx) > max(4096, ctx // 4):
+            tps_src += "，与当前 ctx 不同"
     else:
-        active_mb = weights_mb * experts_used / experts if (experts and experts_used) else 0.0
-        if not active_mb and experts:
-            # 兜底：从「A3B」这类命名推激活参数量（GGUF 可能没写 expert_used_count）
-            _ab = active_params_b(str(info.get("label") or "") + " " + str(info.get("file") or ""))
-            if _ab:
-                active_mb = _ab * 1e9 * quant_bpp(info.get("quant")) / (1024 * 1024)
+        active_mb = active_weights_mb(
+            weights_mb, experts, experts_used,
+            str(info.get("label") or "") + " " + str(info.get("file") or ""),
+            str(info.get("quant") or ""),
+        )
         tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe,
                                     active_mb=active_mb,
                                     ram_bw_gbs=float(hw.get("ram_bw_gbs") or 0))
