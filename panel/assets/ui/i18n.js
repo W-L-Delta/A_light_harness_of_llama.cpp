@@ -37,15 +37,14 @@
     try {
       var box = document.getElementById("modelList");
       if (box) box.dataset.sig = "";        // 模型卡按文案缓存了签名，语言变了要强制重建
-      var promptEl = document.getElementById("sModelPrompt");
-      var nameEl = document.getElementById("sModelName");
-      var savedPrompt = promptEl ? promptEl.value : null;
-      var savedName = nameEl ? nameEl.value : null;
       if (typeof window.renderModels === "function") window.renderModels();
-      if (typeof window.fillForm === "function") window.fillForm();
-      // 别冲掉还没保存的输入（fillForm 会按模型状态回填）
-      if (promptEl && savedPrompt !== null) promptEl.value = savedPrompt;
-      if (nameEl && savedName !== null) nameEl.value = savedName;
+      // 只重绘文案（控制台 P2-5）：绝不能调 fillForm()——它会按服务端状态重写
+      // 全部输入框，把用户还没保存的参数（ngl / 采样 / 提示词…）整份冲掉。
+      // renderFormTextsFromState 只更新 label / hint / 动态提示，不碰控件值。
+      if (typeof window.renderFormTextsFromState === "function") window.renderFormTextsFromState();
+      // 自绘下拉的按钮文案是 <option> textContent 的快照，data-i18n 改了原生 option
+      // 不会自动同步；这里重建按钮文案和已打开的菜单。
+      if (window.TLSelect && typeof window.TLSelect.refreshAll === "function") window.TLSelect.refreshAll();
       if (typeof window.renderStatus === "function") window.renderStatus();
       if (typeof window.renderTrust === "function") window.renderTrust();
       if (typeof window.refreshTips === "function") window.refreshTips();

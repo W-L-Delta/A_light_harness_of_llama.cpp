@@ -73,9 +73,12 @@
       });
     }
     if (!confirm(tip)) return;
+    const logEl = $("#jobLog");
     try {
-      $("#jobLog").classList.remove("empty");
-      $("#jobLog").textContent = T("正在写入配置…");
+      // 上一次的「无任务」提示作废，避免和本次结果混在一起
+      state.jobNote = "";
+      logEl.classList.remove("empty");
+      logEl.textContent = T("正在写入配置…");
       const r = await api("/api/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (r && r.message) toast(r.message);
       if (r && r.job && r.job.running) {
@@ -84,8 +87,30 @@
         watchJob();
       } else {
         await refresh();
+        // 没有后台任务的成功路径（常驻模式只写配置 / 该模型不在常驻集合）：
+        // 以前这里什么都不写，jobLog 就永远停在「正在写入配置…」。
+        // 把后端 message 固定到 jobLog，renderStatus 的轮询不会再用旧 job 输出盖掉它。
+        const doneText = (r && r.message) || T("配置已写入（无需重启）");
+        state.jobNote = doneText;
+        logEl.classList.remove("empty");
+        logEl.textContent = doneText;
+        const stateEl = $("#jobState");
+        if (stateEl) stateEl.textContent = T("上次操作成功");
+        const timeEl = $("#jobTime");
+        if (timeEl) timeEl.textContent = "";
       }
-    } catch (e) { toast(e.message, true); }
+    } catch (e) {
+      // 同步/写配置失败也要落到 jobLog：只弹 toast 的话日志区会一直停在「正在写入配置…」
+      const failText = T("失败：{msg}", { msg: e.message });
+      state.jobNote = failText;
+      logEl.classList.remove("empty");
+      logEl.textContent = failText;
+      const stateEl = $("#jobState");
+      if (stateEl) stateEl.textContent = T("上次操作失败");
+      const timeEl = $("#jobTime");
+      if (timeEl) timeEl.textContent = "";
+      toast(e.message, true);
+    }
   }
 
   async function doRestart() {
@@ -95,6 +120,7 @@
     const poolMode = !!pool.enabled && n > 0;
     if (poolMode && !confirm(T("重启全部常驻实例（{n} 个）？\n\n会逐个停掉再启动，可能要一两分钟；8080 单实例不参与。继续？", { n }))) return;
     try {
+      state.jobNote = "";
       const r = await api("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (r && r.message) toast(r.message);
       state.data.job = { running: true, kind: (r.job && r.job.kind) || "restart", elapsed: 0, output: [T("正在重启…")] };
@@ -113,6 +139,7 @@
       : T("停止 llama-server？\n保活任务（每 3 分钟）会把它重新拉起。");
     if (!confirm(tip)) return;
     try {
+      state.jobNote = "";
       const r = await api("/api/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       toast(r.message || (r.ok ? T("已停止") : T("停止失败：{out}", { out: (r.output || "") })), !r.ok);
       setTimeout(refresh, 600);
@@ -297,8 +324,13 @@
     const card = ev.target.closest(".model");
     if (!card) return;
     state.selected = card.dataset.role;
+    // 切卡要立刻重绘权限卡并清掉上一张卡的「自定义」草稿（控制台 P2-4）：
+    // 否则 2.5s 轮询之前这里仍显示上一张卡的权限，期间保存会把旧卡的 ask/steps
+    // 写到新卡上。renderTrust 依赖 state.selected，所以必须在赋值之后调用。
+    if (typeof resetTrustDraft === "function") resetTrustDraft();
     renderModels();
     fillForm();
+    if (typeof renderTrust === "function") renderTrust();
     if (typeof refreshTips === "function") refreshTips();
   });
 

@@ -17,6 +17,13 @@
   let trustDraft = null;
   let globalCeiling = "";
 
+  // 切模型卡时立刻作废草稿（控制台 P2-4）：
+  // 以前只靠 2.5s 轮询里 renderTrust 的 role 检查，切卡后这段时间里点「保存」
+  // 会把上一张卡的自定义 ask/steps 写到新卡上；切卡时同步清掉并立即重绘。
+  function resetTrustDraft() {
+    trustDraft = null;
+  }
+
   function trustCard() {
     const ms = (state.data && state.data.models) || {};
     return ms[state.selected] || {};
@@ -170,7 +177,11 @@
         toast(T("工具权限已改：{label}", {
           label: T(TRUST_TOOLS_TEXT[trustToolsSel.value] || trustToolsSel.value),
         }));
-      } catch (e) { toast(e.message, true); }
+      } catch (e) {
+        toast(e.message, true);
+        // 保存失败把下拉回填成服务端值（控制台 P2-6）：否则界面停在没写进去的权限上
+        renderTrust();
+      }
     });
   }
   const trustCeilingSel = $("#trustGlobalCeiling");
