@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import html as html_mod
+import ipaddress
 import json
 import os
 import re
@@ -59,6 +60,77 @@ def find_edge() -> str:
     return ""
 
 
+def _resolver_rule(url: str) -> list[str]:
+    """把渲染目标的主机钉到已校验的 IP 上（--host-resolver-rules）。
+
+    只处理初始 URL 的主机：无头浏览器跟随 302 / meta refresh 是独立的网络客户端，
+    「渲染时再挡重定向」这条路不可靠（--disable-javascript 也拦不住导航级跳转）。
+    主修法是 web_fetch 在直连被 SSRF 拒绝时直接返回、不再进入渲染兜底；
+    这里只降低浏览器侧 DNS 重绑定的窗口：如果第二次解析落到内网地址，直接拒绝渲染。
+    """
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    if not host:
+        return []
+    infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
+                               proto=socket.IPPROTO_TCP)
+    addrs: list[str] = []
+    for info in infos:
+        addr = str(info[4][0])
+        try:
+            ip = ipaddress.ip_address(addr.split("%")[0])
+        except ValueError:
+            continue
+        if WEB.get("block_private", True) and net._ip_blocked(ip):
+            raise net.SSRFBlocked(f"渲染前二次解析落到内网地址：{host} -> {addr}")
+        if addr not in addrs:
+            addrs.append(addr)
+    return [f"--host-resolver-rules=MAP {host} {addrs[0]}"] if addrs else []
+
+
+_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.I)
+_META_URL_RE = re.compile(r"url\s*=\s*([^;\"'\s>]+)", re.I)
+
+
+def _meta_refresh_urls(body: str, base: str) -> list[str]:
+    """提取页面里的 meta refresh 目标（无头浏览器会跟随，--disable-javascript 拦不住）。"""
+    out: list[str] = []
+    for m in _META_TAG_RE.finditer(str(body or "")):
+        tag = m.group(0)
+        low = tag.lower()
+        if "http-equiv" not in low or "refresh" not in low:
+            continue
+        cm = re.search(r"content\s*=\s*([\"'])(.*?)\1", tag, re.I | re.S)
+        if not cm:
+            continue
+        um = _META_URL_RE.search(cm.group(2))
+        if um:
+            out.append(urllib.parse.urljoin(base, um.group(1)))
+    return out
+
+
+def _meta_refresh_to_private(body: str, base: str) -> bool:
+    """页面 meta refresh 是否明确指向本机/内网（是则整个抓取拒绝，不进 Jina/渲染）。"""
+    for target in _meta_refresh_urls(body, base):
+        try:
+            net.safe_url(target)
+        except net.SSRFBlocked:
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _render_fallback_allowed(body: str, base: str) -> bool:
+    """渲染兜底前的 SSRF 兜底：含 meta refresh 的页面不交给无头浏览器。
+
+    直连层的 302 已有逐跳校验；但无头浏览器跟随 meta refresh 是独立网络客户端，
+    可绕过 net.safe_url。含 refresh 的页面通常本身内容也已不可靠，直接放弃渲染，
+    保留 Jina/搜索兜底。
+    """
+    return not _meta_refresh_urls(body, base)
+
+
 def render_html(url: str) -> str:
     """用 Edge 无头模式渲染页面，返回渲染后的 DOM。失败返回空串。"""
     try:
@@ -79,16 +151,13 @@ def render_html(url: str) -> str:
         harden = []
         if WEB.get("block_private", True):
             harden = ["--disable-javascript", "--blink-settings=imagesEnabled=false"]
-        # 把目标主机钉在已校验的 IP 上，降低 DNS 重绑定在浏览器侧的窗口
-        pin = []
+        # 把目标主机钉在已校验的 IP 上，降低 DNS 重绑定在浏览器侧的窗口。
+        # 解析失败时维持旧行为（不 pin，交给浏览器自己解析）。
+        pin: list[str] = []
         try:
-            parsed = urllib.parse.urlsplit(url)
-            host = parsed.hostname or ""
-            if host:
-                infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-                addrs = [i[4][0] for i in infos]
-                if addrs:
-                    pin = [f"--host-resolver-rules=MAP {host} {addrs[0]}"]
+            pin = _resolver_rule(url)
+        except net.SSRFBlocked:
+            return ""
         except Exception:  # noqa: BLE001
             pin = []
         proc = subprocess.run(
@@ -327,6 +396,18 @@ def web_fetch(url: str) -> str:
             else:
                 tried.append(f"直连：正文只有 {len(text.strip())} 字")
     except Exception as exc:
+        if isinstance(exc, net.SSRFBlocked):
+            # SEC-02：目标本身是内网地址，或重定向/连接被 SSRF 防护拒绝时，
+            # 必须立即返回拒绝说明 —— 绝不能进入 Jina / 浏览器渲染兜底：
+            # 它们是独立的网络客户端，无头浏览器会跟随 302 和 meta refresh，
+            # --disable-javascript 也拦不住导航级跳转，等于绕过直连层的逐跳校验。
+            return finish(url, "text/plain", "\n".join([
+                "已拒绝抓取：目标地址属于本机/内网，或重定向到了内网地址。",
+                f"原因：{exc}",
+                "",
+                "出于 SSRF 防护，这类地址不会交给 Jina Reader / 无头浏览器渲染兜底。",
+                "如果这是用户自己配置的本机服务，请改用对应的本地工具/接口访问。",
+            ]), "已拒绝（SSRF 防护）")
         tried.append(f"直连：{exc}")
         body = getattr(exc, "body", "") or ""
         title_hint = _title_of(body)
@@ -363,6 +444,13 @@ def web_fetch(url: str) -> str:
         ]))
         return finish(url, "application/pdf", note, "PDF（未解析）")
 
+    # 1.5) meta refresh 指向内网：直接拒绝，别让浏览器/Jina 跟着跳
+    if body and _meta_refresh_to_private(body, url):
+        return finish(url, "text/plain", "\n".join([
+            "已拒绝抓取：页面包含指向本机/内网的 meta refresh。",
+            "出于 SSRF 防护，不会交给无头浏览器或 Jina 继续跟随。",
+        ]), "已拒绝（SSRF 防护）")
+
     # 1.6) Jina Reader：JS 重页面 / 风控页兜底
     if WEB.get("jina", True) and mode != "off":
         try:
@@ -375,19 +463,22 @@ def web_fetch(url: str) -> str:
 
     # 2) 浏览器渲染
     if mode != "off":
-        html = render_html(url)
-        if html:
-            if not title_hint:
-                title_hint = _title_of(html)
-            text = htmltext.extract_main_text(html)
-            if looks_blocked(text):
-                tried.append("浏览器渲染：遇到登录墙/风控页")
-            elif len(text.strip()) >= 40:
-                return finish(url, "text/html", text, "浏览器渲染")
-            else:
-                tried.append(f"浏览器渲染：正文只有 {len(text.strip())} 字")
+        if not _render_fallback_allowed(body, url):
+            tried.append("浏览器渲染：页面含 meta refresh，出于 SSRF 防护跳过")
         else:
-            tried.append("浏览器渲染：失败或未找到 Edge")
+            html = render_html(url)
+            if html:
+                if not title_hint:
+                    title_hint = _title_of(html)
+                text = htmltext.extract_main_text(html)
+                if looks_blocked(text):
+                    tried.append("浏览器渲染：遇到登录墙/风控页")
+                elif len(text.strip()) >= 40:
+                    return finish(url, "text/html", text, "浏览器渲染")
+                else:
+                    tried.append(f"浏览器渲染：正文只有 {len(text.strip())} 字")
+            else:
+                tried.append("浏览器渲染：失败或未找到 Edge")
 
     # 3) 搜索摘要兜底
     if WEB.get("search_fallback", True):

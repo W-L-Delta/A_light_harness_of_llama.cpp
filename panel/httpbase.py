@@ -173,20 +173,26 @@ class PanelHTTPBase(BaseHTTPRequestHandler):
             return False
         # 可选鉴权：没配 [panel] token 时下面这段等于不存在（默认行为不变）。
         # 防的是「同一台机器上的其它用户/进程」，不是公网访问。
+        #
+        # AUTH-01：/api/ping 例外。启动脚本 / 桌面入口靠它判断「面板有没有在跑」，
+        # 探测请求不带 token；配了口令后如果 ping 也 401，就会被误判成没起来、
+        # 重复拉起抢端口。ping 只回 {"ok": true}，不泄露任何状态；Host / Origin
+        # 校验仍在上面的统一入口里照常生效。
         token = authguard.panel_token()
         if token:
             parsed = urllib.parse.urlparse(self.path)
-            try:
-                allowed = authguard.check(token, self.headers,
-                                          urllib.parse.parse_qs(parsed.query))
-            except Exception:  # noqa: BLE001  鉴权自身出错时：既不放行，也不能把连接掐断
-                allowed = False
-            if not allowed:
-                if parsed.path.startswith("/api/"):
-                    self._error("需要访问口令（[panel] token）", 401)
-                else:
-                    self._send(401, authguard.login_html().encode("utf-8"),
-                               "text/html; charset=utf-8")
-                return False
+            if parsed.path != "/api/ping":
+                try:
+                    allowed = authguard.check(token, self.headers,
+                                              urllib.parse.parse_qs(parsed.query))
+                except Exception:  # noqa: BLE001  鉴权自身出错时：既不放行，也不能把连接掐断
+                    allowed = False
+                if not allowed:
+                    if parsed.path.startswith("/api/"):
+                        self._error("需要访问口令（[panel] token）", 401)
+                    else:
+                        self._send(401, authguard.login_html().encode("utf-8"),
+                                   "text/html; charset=utf-8")
+                    return False
         return True
 

@@ -42,8 +42,11 @@
         onOpen(box, close) {
           const yes = box.querySelector("[data-yes]");
           yes.onclick = () => {
+            // SEC-01：只有真的渲染出「始终允许」复选框时才可能 remember=true。
+            // kind/risk/never 模式没有这个复选框，绝不默认 remember —— 否则一次
+            // 「允许」会被后端当成永久放行（grant）或把同类高危记进 asked。
             const rb = box.querySelector("#apRemember");
-            close({ ok: true, remember: rb ? !!rb.checked : true });
+            close({ ok: true, remember: rb ? !!rb.checked : false });
           };
         },
       }).then((v) => resolve(v));

@@ -1,0 +1,127 @@
+// approval_ui.test.cjs —— SEC-01：审批弹窗的 remember 只能来自显式勾选
+//
+// tools-ui.js 是 classic script，但 approveTool 只依赖少数全局符号。这里用 vm
+// 给一个干净沙箱，把 dialog / trustPolicy 等替换成桩，直接测：
+//   * 没渲染 #apRemember（kind / risk / never 模式）时 remember 必须是 false；
+//   * 「始终允许」复选框存在时，只有勾上才 remember=true。
+// 旧实现是 `remember: rb ? !!rb.checked : true`，一次允许就变成永久/全类授权。
+//
+// 运行：node tests/js/approval_ui.test.cjs   （退出码 0 = 全过）
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const uiPath = path.join(__dirname, "..", "..", "web", "assets", "chat", "tools-ui.js");
+const code = fs.readFileSync(uiPath, "utf8");
+
+const sandbox = {
+  window: {},
+  // 每次用例覆盖这三个桩
+  trustPolicy: () => ({ ask: "kind", level: "standard", steps: 3 }),
+  dialog: () => { throw new Error("dialog 桩没装"); },
+  I18N: { t: (s) => s },
+  esc: (s) => String(s),
+  toolKind: () => "write",
+  riskOf: () => "mid",
+  KIND_LABEL: { write: "写入" },
+  RISK_LABEL: { mid: "中等风险" },
+  TRUST_LABEL: { standard: "标准", strict: "严格", loose: "宽松", never: "从不" },
+  ASK_LABEL: { kind: "按类询问", always: "每次都问", risk: "只问高危", never: "从不询问" },
+};
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox, { filename: "tools-ui.js" });
+const approveTool = sandbox.window.approveTool;
+
+let passed = 0;
+const failures = [];
+function check(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => { passed++; })
+    .catch((e) => { failures.push(`${name}: ${e.message}`); });
+}
+
+// 模拟 dialog：把 body 记到 captured，再按「用户点了允许」触发 onOpen/onclick。
+let captured = null;
+function clickAllow({ hasRemember, rememberChecked }) {
+  captured = null;
+  sandbox.dialog = (opts) => {
+    captured = opts;
+    return new Promise((resolve) => {
+      const yes = {};
+      const checkbox = hasRemember ? { checked: !!rememberChecked } : null;
+      const box = {
+        querySelector(sel) {
+          if (sel === "[data-yes]") return yes;
+          if (sel === "#apRemember") return checkbox;
+          return null;
+        },
+      };
+      opts.onOpen(box, (v) => resolve(v));
+      yes.onclick();     // 用户点「允许」
+    });
+  };
+}
+function setAsk(ask) {
+  sandbox.trustPolicy = () => ({ ask, level: "standard", steps: 3 });
+}
+
+const main = async () => {
+  // kind（标准）：没有「始终允许」复选框 → remember 必须 false
+  await check("kind 模式无复选框时 remember=false", async () => {
+    setAsk("kind");
+    clickAllow({ hasRemember: false });
+    const ans = await approveTool("write", { path: "a.txt" }, { kind: "write", risk: "mid" });
+    assert.strictEqual(ans.ok, true);
+    assert.strictEqual(ans.remember, false, "没有复选框却返回了 remember=true");
+    assert.ok(!/id="apRemember"/.test(captured.body), "kind 模式不该渲染始终允许复选框");
+  });
+
+  // risk（宽松）：同上，批准一次不能变成永久放行
+  await check("risk 模式无复选框时 remember=false", async () => {
+    setAsk("risk");
+    clickAllow({ hasRemember: false });
+    const ans = await approveTool("edit", { path: "a.txt" }, { kind: "write", risk: "high" });
+    assert.strictEqual(ans.remember, false);
+    assert.ok(!/id="apRemember"/.test(captured.body), "risk 模式不该渲染始终允许复选框");
+  });
+
+  // always：复选框存在但没勾 → false
+  await check("always 模式复选框未勾时 remember=false", async () => {
+    setAsk("always");
+    clickAllow({ hasRemember: true, rememberChecked: false });
+    const ans = await approveTool("shell", { command: "echo hi" }, { kind: "exec", risk: "high" });
+    assert.strictEqual(ans.remember, false);
+    assert.ok(/id="apRemember"/.test(captured.body), "always 模式必须渲染复选框");
+  });
+
+  // always：显式勾选 → true（唯一的 grant 入口）
+  await check("always 模式显式勾选才 remember=true", async () => {
+    setAsk("always");
+    clickAllow({ hasRemember: true, rememberChecked: true });
+    const ans = await approveTool("shell", { command: "echo hi" }, { kind: "exec", risk: "high" });
+    assert.strictEqual(ans.remember, true);
+  });
+
+  // never 模式下 shell 被后端强制确认：没有复选框，remember 必须 false
+  await check("never 模式强制确认无复选框时 remember=false", async () => {
+    setAsk("never");
+    clickAllow({ hasRemember: false });
+    const ans = await approveTool("shell", { command: "echo hi" }, { kind: "exec", risk: "high" });
+    assert.strictEqual(ans.remember, false);
+  });
+
+  if (failures.length) {
+    failures.forEach((f) => console.error("FAIL " + f));
+    console.error(`\n有断言失败（通过 ${passed} 项）`);
+    process.exitCode = 1;
+  } else {
+    console.log(`tools-ui.js approveTool: ${passed} 项断言全部通过`);
+  }
+};
+
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

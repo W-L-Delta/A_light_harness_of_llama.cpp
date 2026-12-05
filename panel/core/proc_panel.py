@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import urllib.error
 import urllib.request
 
 from core.panelpaths import IS_WIN, log
@@ -16,10 +17,16 @@ def panel_running(host: str, port: int) -> bool:
 
     用 /api/ping 而不是 /api/state：后者冷启动要跑 nvidia-smi、读 GGUF 头，
     1.5 秒超时经常误判成「没起来」，于是重复拉起一个面板。
+
+    AUTH-01：配了 [panel] token 时，旧版/其它入口的 /api/ping 可能回 401/403。
+    能回 HTTP 状态码就说明 HTTP 服务在监听，这两种状态码也要算「存活」，
+    否则桌面入口会误判面板没跑、重复拉起。
     """
     try:
         data = http_json(f"http://127.0.0.1:{port}/api/ping", 1.5)
         return isinstance(data, dict) and bool(data.get("ok"))
+    except urllib.error.HTTPError as exc:
+        return int(getattr(exc, "code", 0) or 0) in (401, 403)
     except Exception:  # noqa: BLE001
         return False
 

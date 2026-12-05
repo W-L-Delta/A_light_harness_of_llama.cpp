@@ -437,13 +437,39 @@ def run(name: str, args: dict, level: str, workspace: str, web_ok: bool | None =
             target = _resolve(workspace, args.get("path") or "", level)
             if not target.is_file():
                 return _err(name, f"文件不存在：{target}", "先用 glob 找文件名，或 list 看看目录")
-            text = target.read_text(encoding="utf-8", errors="replace")
             old = args.get("old") or ""
             new = args.get("new") or ""
-            if not old or text.count(old) != 1:
-                return _err(name, f"原文本需要唯一匹配，实际命中 {text.count(old)} 次",
+            # DATA-01：按字节编辑，绝不用 UTF-8 + errors="replace" 把整份文件重编码。
+            # 只接受 UTF-8（可带 BOM）；非 UTF-8（GBK/ANSI 等）直接拒绝且原文件不动，
+            # 否则汉字会全变成 EF BF BD、CRLF 也会被统一成 LF。替换只动目标那一处，
+            # 其余字节（BOM、CRLF、正文）原样保留：BOM 在 UTF-8 里就是 U+FEFF，
+            # 不剥掉它 —— read 工具会把 BOM 显示在首行，模型复制原文时能自然匹配，
+            # 而 write 回编码时它仍是同一个 BOM，不会丢也不会多。
+            raw = target.read_bytes()
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                return _err(
+                    name,
+                    f"文件不是 UTF-8 编码（第 {exc.start} 字节：{exc.reason}），"
+                    "edit 已拒绝修改：整份按 UTF-8 重写会把内容变成乱码",
+                    "先让用户把文件转成 UTF-8（如 iconv / 编辑器另存为 UTF-8），"
+                    "确认编码后再改；不要用 write 整篇覆盖非 UTF-8 文件",
+                )
+            # read 工具会把 CRLF 显示成 LF；模型复制的 old 通常是 LF。匹配时统一成 LF，
+            # 写回时再恢复 CRLF——既让多行 old 能命中，又不把文件行尾改成 LF。
+            crlf = "\r\n" in text
+            match_text = text.replace("\r\n", "\n") if crlf else text
+            match_old = old.replace("\r\n", "\n")
+            match_new = new.replace("\r\n", "\n")
+            hits = match_text.count(match_old) if match_old else 0
+            if not match_old or hits != 1:
+                return _err(name, f"原文本需要唯一匹配，实际命中 {hits} 次",
                             "先 read 出来精确复制原文（含缩进和标点）；命中多次就多带几行上下文")
-            target.write_text(text.replace(old, new, 1), encoding="utf-8")
+            out_text = match_text.replace(match_old, match_new, 1)
+            if crlf:
+                out_text = out_text.replace("\n", "\r\n")
+            target.write_bytes(out_text.encode("utf-8"))
             out = f"已修改 {target}"
 
         elif name == "delete":
