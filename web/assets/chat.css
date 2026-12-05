@@ -63,6 +63,16 @@
   @keyframes conv-marquee{from{transform:translateX(0)}to{transform:translateX(calc(-1 * var(--shift,0px)))}}
   .ws .del,.ws .ren,.conv .del,.conv .ren{visibility:hidden;color:var(--dim2)}
   .ws:hover .del,.ws:hover .ren,.conv:hover .del,.conv:hover .ren{visibility:visible}
+  /* 键盘 Tab 进到行内按钮时也要显示（P2-13）：只在 hover 显示的话键盘用户看不见目标 */
+  .ws:focus-within .del,.ws:focus-within .ren,.conv:focus-within .del,.conv:focus-within .ren{visibility:visible}
+  /* 伪按钮（div/span）的键盘焦点环：键盘操作时清楚知道当前在哪（P2-13） */
+  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible,
+  .ws:focus-visible, .conv:focus-visible, .ws .ren:focus-visible, .ws .del:focus-visible,
+  .conv .ren:focus-visible, .conv .del:focus-visible, .side-foot .row:focus-visible,
+  .sumbtn:focus-visible, .chip[role="button"]:focus-visible, .perm-menu .it:focus-visible,
+  .ctx:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px;
+  }
   .ws .del:hover{color:var(--red)}
   .ws .ren:hover{color:var(--accent)}
   .conv .ren:hover{color:var(--accent)}
@@ -131,9 +141,11 @@
     border-radius:6px;padding:0 8px;font-size:11px;line-height:18px;cursor:pointer}
   .queue-dock .qgo:disabled{opacity:.45;cursor:not-allowed}
   .queue-dock .qlist{display:flex;flex-direction:column;gap:4px;max-height:132px;overflow-y:auto}
-  .queue-dock .qrow{display:flex;align-items:center;gap:8px;padding:5px 8px;font-size:12px;color:var(--dim);
+  .queue-dock .qrow{display:flex;align-items:flex-start;gap:8px;padding:5px 8px;font-size:12px;color:var(--dim);
     background:var(--field);border:1px solid var(--line);border-radius:8px}
-  .queue-dock .qtext{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* 队列全文可见（P2-19）：以前 nowrap+ellipsis，长任务只能靠 hover 原生 title，
+     现在直接换行显示完整内容，title 仍保留作辅助。 */
+  .queue-dock .qtext{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
   .queue-dock .qx{background:transparent;border:0;padding:0 2px;color:var(--dim2);cursor:pointer;font-size:13px;line-height:1}
   .queue-dock .qx:hover{color:var(--red)}
   .chat{flex:1;min-height:0;position:relative;overflow:hidden}
@@ -253,11 +265,17 @@
     border-radius:6px;background:none;color:var(--dim2);font:inherit;padding:2px 6px;cursor:pointer}
   .umsg-meta .act:hover{color:var(--red);border-color:var(--line2);background:var(--field)}
   /* 被中断的回答：气泡里补一句说明 */
-  /* 主题化提示：代替原生黑色 title 框（渐变强调色胶囊 + 深色/浅色自适应文字） */
-  .tip{position:fixed;z-index:9999;max-width:min(460px,calc(100vw - 24px));padding:5px 12px;
-    border-radius:999px;background:linear-gradient(180deg,var(--accent-soft),var(--accent-faint));
+  /* 请求失败（非用户中止）落库后的失败说明（P2-9） */
+  .failure-mark{margin-top:8px;padding-top:6px;border-top:1px dashed var(--line2);color:var(--red);
+    font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+  .failure-hint{margin-top:6px;color:var(--amber);font-size:11.5px;line-height:1.6}
+  /* 主题化提示：代替原生黑色 title 框（渐变强调色胶囊 + 深色/浅色自适应文字）。
+     长文本（权限 chip 的「已按上限收着」、文件路径等）必须能换行看到全文（P2-19）：
+     tooltip.js 已经把 title 摘掉，这里再 nowrap+ellipsis 的话信息就彻底看不到了。 */
+  .tip{position:fixed;z-index:9999;max-width:min(520px,calc(100vw - 24px));padding:6px 12px;
+    border-radius:12px;background:linear-gradient(180deg,var(--accent-soft),var(--accent-faint));
     border:1px solid var(--accent);color:var(--accent-text);font-size:11.5px;line-height:1.55;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
+    white-space:normal;overflow-wrap:anywhere;text-align:left;pointer-events:none;
     box-shadow:0 6px 18px rgba(0,0,0,.16),0 0 0 1px var(--accent-faint)}
   .tip[hidden]{display:none}
   .interrupted-mark{margin-top:8px;padding-top:6px;border-top:1px dashed var(--line2);
@@ -285,7 +303,7 @@
   ::-webkit-scrollbar-corner{background:transparent}
   ::-webkit-scrollbar-button{display:none;width:0;height:0}
 
-  #lightbox{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;align-items:center;
+  #lightbox{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.82);display:none;align-items:center;
     justify-content:center;z-index:200;cursor:zoom-out}
   #lightbox.show{display:flex}
   #lightbox img{max-width:92vw;max-height:92vh;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
@@ -360,7 +378,7 @@
   .ctx-pop-foot{margin-top:7px;padding-top:7px;border-top:1px solid var(--line);color:var(--dim2);font-size:10.5px}
 
   /* 通用弹层 */
-  .dlg-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:flex;
+  .dlg-mask{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.55);z-index:40;display:flex;
             align-items:center;justify-content:center;padding:20px}
   .dlg{width:520px;max-width:100%;max-height:86vh;background:var(--panel);border:1px solid var(--line2);
        border-radius:12px;display:flex;flex-direction:column;overflow:hidden;
@@ -393,10 +411,10 @@
   .toast.on{opacity:1;transform:translateX(-50%)}
 
   /* ---------- 皮肤层：背景图 + 主题色 + 磨砂 ---------- */
-  .bglayer { position: absolute; inset: 0; z-index: 0; background-size: cover; background-position: center;
+  .bglayer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 0; background-size: cover; background-position: center;
              opacity: 0; transition: opacity .9s ease; pointer-events: none; }
   .bglayer.on { opacity: 1; }
-  #tint { position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  #tint { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; pointer-events: none;
           background: linear-gradient(155deg, var(--bg0) 0%, var(--bg1) 52%, var(--bg0) 100%);
           transition: opacity .9s ease, background .9s ease; }
   #app { position: relative; z-index: 2; }

@@ -153,7 +153,9 @@
     container.appendChild(row);
   }
 
-  function renderTrace(bub, tc, result) {
+  // container：批量重绘时传 DocumentFragment（renderChat 末尾一次插入 + 一次滚动），
+  // 不再每加一条轨迹就强制 scrollBottom。
+  function renderTrace(bub, tc, result, container) {
     const info = traceLabel(tc, result);
     const row = document.createElement("div");
     row.className = "trace-row";
@@ -202,8 +204,7 @@
     }
     box.appendChild(body);
     row.appendChild(box);
-    $("thread").appendChild(row);
-    scrollBottom();
+    (container || $("thread")).appendChild(row);
   }
 
   // 一次流式请求；返回这一轮的文本/思考/tool_calls

@@ -65,6 +65,23 @@ async function loadModelLook() {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
+  // ---- 键盘可访问性（P2-13）----
+  // 会话/工作区/权限菜单这些「伪按钮」是 div/span：只有 click 的话键盘用户根本到不了。
+  // 统一用这个绑定：Tab 能聚焦（调用方加 tabindex/role），Enter/Space 等同点击。
+  function isActivateKey(e) {
+    return e.key === "Enter" || e.key === " " || e.key === "Spacebar"
+      || e.keyCode === 13 || e.keyCode === 32;
+  }
+  function bindActivate(el, fn) {
+    if (!el) return;
+    el.addEventListener("click", (ev) => fn(ev));
+    el.addEventListener("keydown", (ev) => {
+      // 子元素（行内的重命名/删除）自己的键盘事件不在这里重复触发
+      if (ev.target !== el || !isActivateKey(ev)) return;
+      ev.preventDefault();
+      fn(ev);
+    });
+  }
   // ---- 数学公式：$...$ 行内，$$...$$ 块级 ----
   const MATH_ENTITIES = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&#39;": "'" };
   function unescMath(t) {
@@ -88,7 +105,10 @@ async function loadModelLook() {
     // 行内：$ 后不能是空白、$ 前不能是空白；结尾后不跟数字（避开 $5 这种金额）。
     // 注意：不能要求开头不是数字，否则 "$1 + x + \frac{...}$" 这种公式会被漏掉，
     // 所以改成在回调里排除「纯金额」的情况。
-    h = h.replace(/(^|[^\\$])\$(?![\s])([^$\n]+?)(?<!\s)\$(?!\d)/g,
+    // 旧 WebKit 兼容（P2-14）：这里原来用正则后顾断言（lookbehind），Safari 16.4 之前的
+    // WebKit / 老 WebKitGTK 在解析期就会抛 SyntaxError，整个脚本不执行。改成等价的
+    // 「正文至少一个字符、且最后一个字符不是空白」的前瞻写法，不依赖后顾断言。
+    h = h.replace(/(^|[^\\$])\$(?!\s)([^$\n]*?[^$\n\s])\$(?!\d)/g,
       (all, pre, tex) => {
         if (/^\d[\d.,]*\s*$/.test(tex)) return all;   // $5 / $1,200 当金额，不渲染
         if (/^[A-Za-z_][A-Za-z0-9_]*:?$/.test(tex)) return all;   // $PATH: 这类环境变量
@@ -392,6 +412,8 @@ window.DEFAULT_ACCENT = DEFAULT_ACCENT;
   window.loadModelLook = loadModelLook;
   window.toast = toast;
   window.esc = esc;
+  window.isActivateKey = isActivateKey;
+  window.bindActivate = bindActivate;
   window.unescMath = unescMath;
   window.renderMath = renderMath;
   window.stashMath = stashMath;

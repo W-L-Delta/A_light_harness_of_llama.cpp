@@ -39,7 +39,8 @@
       e.target.value = toolCfg.level || "off";
     }
   });
-  $("btnSum").addEventListener("click", summarizeNow);
+  // 摘要按钮是 span（P2-13）：Tab 可聚焦 + Enter/Space 触发
+  bindActivate($("btnSum"), summarizeNow);
   // 上下文环：点一下弹明细，点别处/按 Esc 关闭
   $("mCtx").addEventListener("click", (ev) => { ev.stopPropagation(); toggleCtxPop(); });
   document.addEventListener("click", (ev) => {
@@ -127,6 +128,7 @@
     saveDraft();
     // 流式期间新建会话：不中止的话新会话的输入框/发送会被 busy 锁住
     stopStream();
+    clearAttachments();   // 新会话是空上下文：旧会话的待发附件不能带过来（P2-17）
     const c = newConv();
     ws().convs.unshift(c);
     state.activeConv = c.id;
@@ -135,7 +137,8 @@
 
 
 
-  $("chipListing").addEventListener("click", () => {
+  // 清单开关是 span（P2-13）：Tab 可聚焦 + Enter/Space 触发
+  bindActivate($("chipListing"), () => {
     const w = ws();
     w.includeListing = !w.includeListing;
     save(); renderHeader();

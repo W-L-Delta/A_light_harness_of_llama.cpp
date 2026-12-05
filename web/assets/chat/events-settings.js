@@ -129,7 +129,8 @@
   }
   $("sOpenConsole").onclick = () => openConsole();
 
-  $("openSettings").addEventListener("click", () => {
+  // 「设置」入口是 div（P2-13）：Tab 可聚焦 + Enter/Space 打开
+  bindActivate($("openSettings"), () => {
     fillSettings();
     updateConsoleEntry();
     setMask.style.display = "flex";
@@ -214,7 +215,9 @@
   };
   $("sReset").onclick = () => {
     const keepRoot = state.settings.rootWorkspace || "";
-    state.settings = Object.assign({}, DEF_SETTINGS, { rootWorkspace: keepRoot });
+    // accentMigrated 是「已经做过旧 accent 语义迁移」的服务端标记，恢复默认时也要保留：
+    // 否则下次在别的浏览器打开会再清一次（那次清的是用户刚设置的新值）。
+    state.settings = Object.assign({}, DEF_SETTINGS, { rootWorkspace: keepRoot, accentMigrated: true });
     accentCustom = false;
     userAvatarDraft = "";
     I18N.setLang("zh", { persist: true });
@@ -228,6 +231,7 @@
     state.workspaces = state.workspaces.filter((x) => x.id !== w.id);
     state.activeWs = state.workspaces[0].id;
     state.activeConv = state.workspaces[0].convs[0].id;
+    clearAttachments();   // 切到别的工作区：待发附件属于旧会话（P2-17）
     save(); renderAll(); setClose();
   };
 

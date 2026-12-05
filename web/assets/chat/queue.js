@@ -2,24 +2,41 @@
 // queue.js —— 提前布置任务：AI 还在回答时先排队，本轮结束后按顺序自动发送
 // 说明：与同目录模块共享全局作用域（classic script），加载顺序见 HTML。
 
-  // 被「停止」暂停的会话 id；只影响自动发送，队列本身还在，点 ▶ 可以继续。
+  // 被「停止 / 请求失败」暂停的会话 id；只影响自动发送，队列本身还在，点 ▶ 可以继续。
   // 刷新后不保留（队列持久化在会话里，暂停状态不持久化）。
   let pausedConv = "";
+  // 正在等待 send() 返回的队列发送：防止「立即发送」按钮和自动发送同时出队两条
+  let queueSending = false;
 
-  function queueList() {
-    const c = conv();
+  // 按会话 id 找会话。队列必须操作「排队时那个会话」：以前 queueAfterTurn 用当前
+  // 选中的会话，用户中途切走后会拿错会话的队列、甚至把 A 的排队消息发到 B（P2-16）。
+  function convById(id) {
+    const want = String(id || "");
+    if (!want || !state || !Array.isArray(state.workspaces)) return null;
+    for (const w of state.workspaces) {
+      const hit = (w.convs || []).find((c) => c && c.id === want);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  function convForQueue(convId) {
+    return convId ? convById(convId) : conv();
+  }
+
+  function queueList(convId) {
+    const c = convForQueue(convId);
     return c && Array.isArray(c.queue) ? c.queue : [];
   }
 
-  function queueCount() { return queueList().length; }
+  function queueCount(convId) { return queueList(convId).length; }
 
-  function queuePaused() {
-    const c = conv();
+  function queuePaused(convId) {
+    const c = convForQueue(convId);
     return !!c && pausedConv === c.id;
   }
 
-  function queueSetPaused(on) {
-    const c = conv();
+  function queueSetPaused(on, convId) {
+    const c = convForQueue(convId);
     if (!c) return;
     pausedConv = on ? c.id : "";
     renderQueue();
@@ -40,49 +57,97 @@
     return true;
   }
 
-  function queueRemove(id) {
-    const c = conv();
+  function queueRemove(id, convId) {
+    const c = convForQueue(convId || (conv() && conv().id));
     if (!c) return;
-    c.queue = queueList().filter((it) => it.id !== id);
-    if (!c.queue.length) pausedConv = "";
+    c.queue = queueList(c.id).filter((it) => it && it.id !== id);
+    if (!c.queue.length && pausedConv === c.id) pausedConv = "";
     save();
     renderQueue();
   }
 
-  function queueTakeNext() {
-    const c = conv();
+  function queueTakeNext(convId) {
+    const c = convForQueue(convId);
     if (!c) return null;
-    const list = queueList().slice();
+    const list = queueList(c.id).slice();
     if (!list.length) return null;
     const item = list.shift();
     c.queue = list;
-    if (!list.length) pausedConv = "";
+    if (!list.length && pausedConv === c.id) pausedConv = "";
     save();
     renderQueue();
     return item;
   }
 
-  // 现在就把下一条发出去（用户点 ▶，或上一轮正常结束后自动调用）
-  function queueStartNext() {
+  // 发送失败 / 早退：把条目放回队首（保留原 id），等用户点 ▶ 或下一轮再发。
+  // 以前 queueTakeNext 先出队再 send，send 的早退路径会把它静默丢掉（P2-16）。
+  function queueRestoreFront(convId, item) {
+    const c = convForQueue(convId);
+    if (!c || !item) return;
+    const list = queueList(c.id);
+    if (list.some((x) => x && x.id === item.id)) { renderQueue(); return; }
+    c.queue = [item].concat(list);
+    save();
+    renderQueue();
+  }
+
+  // 现在就把下一条发出去（用户点 ▶，或上一轮正常结束后自动调用）。
+  // 返回 Promise<boolean>：true = 这一轮真的开始了（条目已被消费）。
+  async function queueStartNext(opts) {
+    const convId = (opts && opts.convId) ? String(opts.convId)
+      : ((conv() && conv().id) || "");
+    if (queueSending) return false;
     if (busy) return false;
+    if (!convId || !convById(convId)) return false;
+    // 不在当前会话的队列不自动发：否则回答会跑到另一个会话里（串会话）
+    if (!conv() || conv().id !== convId) return false;
     if (!modelId) {
       toast(I18N.t("模型还没连上，稍后再试"));
       return false;
     }
-    const item = queueTakeNext();
+    const item = queueTakeNext(convId);
     if (!item) return false;
-    queueSetPaused(false);
-    send({ text: item.text, fromQueue: true });
-    return true;
+    queueSetPaused(false, convId);
+    queueSending = true;
+    try {
+      // send 的早退（连不上模型 / 换模型弹窗被取消 / 准备失败）都会返回 false：
+      // 这时条目要放回队列并暂停，不能静默消失。
+      const started = await send({ text: item.text, fromQueue: true, queueId: item.id, convId });
+      if (!started) {
+        queueRestoreFront(convId, item);
+        queueSetPaused(true, convId);
+        toast(I18N.t("这条排队消息没有发出去，已放回队列"));
+        return false;
+      }
+      return true;
+    } catch (e) {
+      // send 自己兜住了大部分错误；真抛出来时也不能把条目弄丢
+      queueRestoreFront(convId, item);
+      queueSetPaused(true, convId);
+      toast(I18N.t("这条排队消息没有发出去，已放回队列"));
+      return false;
+    } finally {
+      queueSending = false;
+    }
   }
 
-  // 本轮结束后的钩子：被停止 → 暂停队列；正常结束 → 自动发下一条
-  function queueAfterTurn(aborted) {
-    if (!queueCount()) return;
-    if (aborted) { queueSetPaused(true); return; }
-    if (queuePaused()) return;
+  // 本轮结束后的钩子：被停止/失败 → 暂停；正常结束 → 自动发下一条。
+  // convId 必须是「刚结束的这一轮所属会话」：用户中途切走后不能再按当前会话找队列（P2-16）。
+  function queueAfterTurn(aborted, convId, failed) {
+    const cid = String(convId || (conv() && conv().id) || "");
+    if (!cid) return;
+    if (!queueCount(cid)) return;
+    if (aborted || failed) {
+      queueSetPaused(true, cid);   // 停止/失败都不继续自动发下一条
+      return;
+    }
+    if (queuePaused(cid)) return;
+    // 用户已经切到别的会话：队列保留，但不自动发（回答会落在看不见的会话里）
+    if (!conv() || conv().id !== cid) return;
     setTimeout(() => {
-      if (!busy && queueCount() && !queuePaused()) queueStartNext();
+      if (!busy && queueCount(cid) && !queuePaused(cid) && conv() && conv().id === cid) {
+        queueStartNext({ convId: cid }).catch(() => {});
+      }
     }, 200);
   }
 
@@ -112,7 +177,7 @@
     if (go) {
       go.addEventListener("click", () => {
         queueSetPaused(false);
-        queueStartNext();
+        queueStartNext().catch(() => {});
       });
     }
     dock.querySelectorAll(".qx").forEach((btn) => {
@@ -131,5 +196,11 @@
   window.queueCount = queueCount;
   window.queuePaused = queuePaused;
   window.queueSetPaused = queueSetPaused;
+  window.queueRestoreFront = queueRestoreFront;
+  window.convById = convById;
   window.renderQueue = renderQueue;
+  // 可变量用访问器导出：别的文件赋值也能落到本文件的闭包里
+  Object.defineProperty(window, "queueSending", {
+    get: () => queueSending, set: (v) => { queueSending = v; }, configurable: true,
+  });
 })();

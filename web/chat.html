@@ -6,6 +6,9 @@
 <title>TL Harness</title>
 <link rel="stylesheet" href="/assets/chat.css">
 <link rel="stylesheet" href="/vendor/katex/katex.min.css">
+<!-- 前端语法基线（P2-14）：WebKit ≥ 13.1（可选链 ?. / 空值合并 ?? 可用），
+     但不用正则后顾断言 (?<=) / (?<!)，也不用 CSS inset 简写 —— 更老的 WebKitGTK/WebKit
+     会在解析期失败导致整页不可用。 -->
 <!-- 首屏配色：同步读 localStorage 里上次的调色板，避免刷新时先闪一下黑/默认色 -->
 <script src="/assets/chat/theme-boot.js"></script>
 </head>
@@ -25,7 +28,7 @@
       <div id="convList"></div>
     </div>
     <div class="side-foot">
-      <div class="row" id="openSettings"><span>⚙</span><span data-i18n="设置">设置</span></div>
+      <div class="row" id="openSettings" role="button" tabindex="0"><span aria-hidden="true">⚙</span><span data-i18n="设置">设置</span></div>
     </div>
     <div class="sync" id="sync">正在读取服务端会话…</div>
   </aside>
@@ -34,7 +37,7 @@
     <div class="top">
       <h2 id="convTitle"></h2>
       <span class="chip" id="chipFolder" title="当前工作区目录（只读）">—</span>
-      <span class="chip" id="chipListing" title="是否把目录清单放进上下文">清单 关</span>
+      <span class="chip" id="chipListing" role="button" tabindex="0" title="是否把目录清单放进上下文">清单 关</span>
       <div class="spacer"></div>
       <span class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span></span>
       <span class="model-warn" id="modelWarn" style="display:none" title="">≠ 本会话原模型</span>
@@ -69,7 +72,7 @@
             </svg><b id="ctxPct">0%</b>
           </button>
           <span class="maxtok-info" id="maxtokInfo"></span>
-          <span id="btnSum" class="sumbtn" title="立即把较早的对话压缩成要点（不会删除聊天记录）" data-i18n="摘要" data-i18n-title="立即把较早的对话压缩成要点（不会删除聊天记录）">摘要</span></div>
+          <span id="btnSum" class="sumbtn" role="button" tabindex="0" title="立即把较早的对话压缩成要点（不会删除聊天记录）" data-i18n="摘要" data-i18n-title="立即把较早的对话压缩成要点（不会删除聊天记录）">摘要</span></div>
       </div>
     </div>
 

@@ -14,27 +14,35 @@
     state.workspaces.forEach((w) => {
       const el = document.createElement("div");
       el.className = "ws" + (w.id === state.activeWs ? " active" : "");
+      // 键盘可访问性（P2-13）：整行可 Tab 聚焦，Enter/Space 等同点击；
+      // 行内的重命名/删除也是独立可聚焦按钮（span 用 role=button 模拟）。
       el.innerHTML = WS_ICON + '<span class="nm"></span>'
-        + '<span class="ren" title="' + I18N.t("重命名工作区") + '">✎</span>'
-        + '<span class="del" title="' + I18N.t("删除工作区") + '">×</span>';
+        + '<span class="ren" role="button" tabindex="0" title="' + I18N.t("重命名工作区")
+        + '" aria-label="' + I18N.t("重命名工作区") + '">✎</span>'
+        + '<span class="del" role="button" tabindex="0" title="' + I18N.t("删除工作区")
+        + '" aria-label="' + I18N.t("删除工作区") + '">×</span>';
       el.querySelector(".nm").textContent = w.name;
       el.title = (w.folder || w.name) + (w.legacy ? I18N.t("（旧路径）") : "");
-      el.addEventListener("click", (e) => {
-        if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", w.name);
+      bindActivate(el, (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest(".ren,.del")) return;
         if (w.id === state.activeWs) return;
         saveDraft();
         stopStream();
+        clearAttachments();   // 切工作区：A 的待发附件不能带到 B（P2-17）
         state.activeWs = w.id;
         state.activeConv = w.convs[0].id;
         save(); renderAll(); applyDraft();
         $("input").focus();
       });
-      el.querySelector(".ren").addEventListener("click", (e) => {
-        e.stopPropagation();
+      bindActivate(el.querySelector(".ren"), (ev) => {
+        ev.stopPropagation();
         renameWs(w);
       });
-      el.querySelector(".del").addEventListener("click", async (e) => {
-        e.stopPropagation();
+      bindActivate(el.querySelector(".del"), async (ev) => {
+        ev.stopPropagation();
         const ok = await confirmDlg(I18N.t("删除工作区"), I18N.t("删除「{name}」及其 {n} 个会话？此操作不可撤销。", { name: w.name, n: w.convs.length }));
         if (!ok) return;
         state.workspaces = state.workspaces.filter((x) => x.id !== w.id);
@@ -45,6 +53,7 @@
         if (!state.workspaces.some((x) => x.id === state.activeWs)) {
           state.activeWs = state.workspaces[0].id;
           state.activeConv = state.workspaces[0].convs[0].id;
+          clearAttachments();
         }
         save(); renderAll(); applyDraft();
       });
@@ -110,6 +119,7 @@
     target.convs.unshift(c);
     state.activeWs = target.id;
     state.activeConv = c.id;
+    clearAttachments();   // 会话被移动到别的工作区：待发附件属于旧上下文（P2-17）
     save(); renderAll(); applyDraft();
     toast("已移动到「" + target.name + "」");
   }
@@ -179,20 +189,27 @@
       el.className = "conv" + (c.id === state.activeConv ? " active" : "");
       // 标题默认居中；名字长到放不下时改成左对齐（露出开头），悬停时来回滚动
       el.innerHTML = '<span class="t"><span class="tt"></span></span>' +
-        '<span class="ren" title="' + I18N.t("会话操作（重命名 / 复制 / 移动）") + '">✎</span><span class="del" title="' + I18N.t("删除会话") + '">×</span>';
-      el.querySelector(".tt").textContent = c.title || "新会话";
-      el.addEventListener("click", (e) => {
-        if (e.target.classList.contains("del") || e.target.classList.contains("ren")) return;
+        '<span class="ren" role="button" tabindex="0" title="' + I18N.t("会话操作（重命名 / 复制 / 移动）")
+        + '" aria-label="' + I18N.t("会话操作（重命名 / 复制 / 移动）") + '">✎</span>'
+        + '<span class="del" role="button" tabindex="0" title="' + I18N.t("删除会话")
+        + '" aria-label="' + I18N.t("删除会话") + '">×</span>';
+      el.querySelector(".tt").textContent = c.title || I18N.t("新会话");
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", I18N.t("会话：{name}", { name: c.title || I18N.t("新会话") }));
+      bindActivate(el, (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest(".ren,.del")) return;
         if (c.id === state.activeConv) return;
         saveDraft();
         stopStream();
+        clearAttachments();   // 切会话：A 的待发附件不能带到 B（P2-17）
         state.activeConv = c.id;
         save(); renderAll(); applyDraft();
         $("input").focus();
       });
-      el.querySelector(".ren").addEventListener("click", (e) => { e.stopPropagation(); convActions(c); });
-      el.querySelector(".del").addEventListener("click", async (e) => {
-        e.stopPropagation();
+      bindActivate(el.querySelector(".ren"), (ev) => { ev.stopPropagation(); convActions(c); });
+      bindActivate(el.querySelector(".del"), async (ev) => {
+        ev.stopPropagation();
         // 空会话（没消息也没草稿）删掉不用问：本来就没有可丢的内容
         const empty = !(c.messages || []).length && !(c.draft || "").trim();
         // 先问再停：点「取消」不该把正在输出的流一起中止
@@ -204,7 +221,10 @@
         const w = ws();
         w.convs = w.convs.filter((x) => x.id !== c.id);
         if (!w.convs.length) w.convs.push(newConv());
-        if (!w.convs.some((x) => x.id === state.activeConv)) state.activeConv = w.convs[0].id;
+        if (!w.convs.some((x) => x.id === state.activeConv)) {
+          state.activeConv = w.convs[0].id;
+          clearAttachments();
+        }
         save(); renderAll(); applyDraft();
       });
       box.appendChild(el);

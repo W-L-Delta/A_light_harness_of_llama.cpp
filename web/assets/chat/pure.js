@@ -82,6 +82,18 @@ function inNativeShell(hasShellBridge, hasWebView) {
   return !!(hasShellBridge || hasWebView);
 }
 
+// 中止错误的统一判定/构造：fetch 的 AbortError 规范上 name === "AbortError"，
+// 但各浏览器/包装层抛出的对象不一定带 detail，所以统一按 name 判断，避免各处自己拼字符串。
+function isAbortError(e) {
+  return !!(e && e.name === "AbortError");
+}
+
+function abortError(message) {
+  const err = new Error(message || "aborted");
+  err.name = "AbortError";
+  return err;
+}
+
 // 生成速度：completion ÷ **解码耗时**（不含 prompt 预填充与工具往返）。
 // 以前用「整轮请求耗时」当分母，长上下文/工具调用会把预填充时间算进去，速度被压得很低。
 function decodeTps(tokens, decodeMs) {
@@ -140,6 +152,8 @@ function estimateTokens(convRef, from) {
   window.fmtClock = fmtClock;
   window.looksLikeCode = looksLikeCode;
   window.codeIndent = codeIndent;
+  window.isAbortError = isAbortError;
+  window.abortError = abortError;
   window.decodeTps = decodeTps;
   window.estimateTokens = estimateTokens;
   window.ctxCut = ctxCut;
