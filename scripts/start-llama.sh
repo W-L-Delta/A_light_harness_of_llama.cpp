@@ -477,11 +477,13 @@ INSTANCE_PORT=""
 ACTION="start"
 PRINT_ARGS=0
 FORCE=0
-EXPECT=""          # 上一个参数需要消费下一个值（for 循环里 shift 不管用）
+EXPECT=""          # 上一个参数要消费下一个值（conf / role / port）；for 循环里 shift 不管用
 for a in "$@"; do
   if [ -n "$EXPECT" ]; then
     case "$EXPECT" in
       conf) CONF="$a" ;;
+      role) INSTANCE_ROLE="$a" ;;
+      port) INSTANCE_PORT="$a" ;;
     esac
     EXPECT=""; continue
   fi
@@ -494,9 +496,9 @@ for a in "$@"; do
     --ensure|-EnsureRunning|ensure)ACTION="ensure" ;;
     --foreground|-Foreground)      ACTION="foreground" ;;
     --base|-Base)                  ACTION="switch"; ROLE_ARG="base" ;;
-    --instance-role)               ACTION="instance"; INSTANCE_ROLE="${2:-}"; shift 2 ;;
-    --instance-port)               ACTION="instance"; INSTANCE_PORT="${2:-}"; shift 2 ;;
-    --stop-instance)               ACTION="instance-stop"; INSTANCE_PORT="${2:-}"; shift 2 ;;
+    --instance-role)               ACTION="instance"; EXPECT="role" ;;
+    --instance-port)               ACTION="instance"; EXPECT="port" ;;
+    --stop-instance)               ACTION="instance-stop"; EXPECT="port" ;;
     --conf)                        EXPECT="conf" ;;
     --print-args|-PrintArgs)       PRINT_ARGS=1; ACTION="printargs" ;;
     --[a-z0-9_]*|-*)               # 自建模型卡：--<槽位名>
