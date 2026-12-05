@@ -132,10 +132,14 @@ user_unit_running() {
   local unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME.service"
   [ -f "$unit_file" ] || return 1
   command -v systemctl >/dev/null 2>&1 || return 1
-  local st
+  local st fstate
   st="$(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || true)"
-  case "$st" in active|activating|reloading|deactivating) return 0 ;; esac
-  return 1
+  case "$st" in active|activating|reloading|deactivating) : ;; *) return 1 ;; esac
+  # 被 mask 的单元 systemd 会拒绝 restart：此时必须回退 PID 路径。否则「mask 后
+  # 面板仍能切换模型」的 P0 验收会挂——单元还是 active，但 stop/restart 直接报错。
+  fstate="$(systemctl --user show -p UnitFileState --value "$UNIT_NAME" 2>/dev/null || true)"
+  case "$fstate" in masked|masked-runtime) return 1 ;; esac
+  return 0
 }
 
 running_pid() {
