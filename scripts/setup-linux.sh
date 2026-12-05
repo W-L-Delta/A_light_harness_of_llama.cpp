@@ -288,7 +288,9 @@ if [ "$INSTALL_SERVICE" = "1" ] && [ "$DRY" = "0" ]; then
   # 入口脚本自己判断原生壳能不能跑，跑不了会退回浏览器（见 scripts/open-tlh.sh）。
   DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
   [ -n "$DESKTOP_DIR" ] || DESKTOP_DIR="$HOME/Desktop"
-  if [ -d "$DESKTOP_DIR" ]; then
+  # 有些桌面默认没有 ~/Desktop；不创建的话图标会被静默跳过（用户反馈“没有图标”）
+  if [ -n "$DESKTOP_DIR" ]; then
+    mkdir -p "$DESKTOP_DIR"
     rm -f "$DESKTOP_DIR/llama-local.desktop"
     cp -f "$DESK_DIR/tlh.desktop" "$DESKTOP_DIR/tlh.desktop"
     chmod +x "$DESKTOP_DIR/tlh.desktop"
