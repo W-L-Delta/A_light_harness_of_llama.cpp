@@ -185,6 +185,24 @@ check("codeIndent tab 交给上游换算（这里只认空格）", () => {
   assert.strictEqual(P.codeIndent("\ta"), "\ta");
 });
 
+// ---- decodeTps：生成速度只用解码时间，不含 prompt/工具 ----
+check("decodeTps 用解码耗时", () => {
+  // 100 个 token（首 token 免费）在 5 秒内 → 19.8 tok/s
+  assert.ok(Math.abs(P.decodeTps(100, 5000) - 19.8) < 1e-9);
+});
+check("decodeTps 边缘输入归零", () => {
+  assert.strictEqual(P.decodeTps(1, 5000), 0);
+  assert.strictEqual(P.decodeTps(0, 5000), 0);
+  assert.strictEqual(P.decodeTps(100, 0), 0);
+  assert.strictEqual(P.decodeTps(null, null), 0);
+});
+check("decodeTps 不把工具/预填充时间算进分母", () => {
+  // 解码 5 秒、整轮 60 秒：按解码算应远高于「整轮平均」
+  const decode = P.decodeTps(100, 5000);
+  const naive = 100 / 60;
+  assert.ok(decode > naive * 5, `decode=${decode} naive=${naive}`);
+});
+
 if (process.exitCode) {
   console.error(`\n有断言失败（通过 ${passed} 项）`);
 } else {
