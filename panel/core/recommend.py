@@ -75,7 +75,8 @@ def pick_offload(weights_mb: float, kv_total_mb: float, layers: int, experts: in
 
 
 def estimate_tps(weights_mb: float, gpu_name: str, ngl: int, layers: int,
-                 nmoe: int, active_mb: float = 0.0) -> tuple[float, str]:
+                 nmoe: int, active_mb: float = 0.0,
+                 ram_bw_gbs: float = 0.0) -> tuple[float, str]:
     """按显存带宽粗估 tok/s；返回 (tps, 来源说明)。
 
     MoE 模型每个 token 只读「激活专家」那部分权重。如果知道激活参数量
@@ -85,6 +86,13 @@ def estimate_tps(weights_mb: float, gpu_name: str, ngl: int, layers: int,
     """
     bw = 320.0 if "5060" in (gpu_name or "") else 300.0
     if active_mb and active_mb > 0:
+        if nmoe and ram_bw_gbs > 0:
+            # roofline：专家走内存、注意力走显存，两段串行相加；实测利用率约 0.5
+            cpu_gb = active_mb / 1024 * 0.9
+            gpu_gb = max(0.01, active_mb / 1024 * 0.1)
+            sec = cpu_gb / ram_bw_gbs + gpu_gb / bw
+            return (round(0.5 / max(1e-6, sec), 1),
+                    "按激活参数 + 内存带宽粗估（含专家下 CPU）")
         eff = 0.06 if nmoe else 0.55
         return (round(bw / max(0.1, active_mb / 1024) * eff, 1),
                 "按激活参数粗估" + ("（含专家下 CPU）" if nmoe else ""))

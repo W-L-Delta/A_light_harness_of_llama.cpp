@@ -16,7 +16,7 @@ from config import (ROOT, parse_conf, cfg_get, backup_conf, update_conf,
                      resolve_path)
 from core.bench import load_bench, save_bench  # noqa: F401  re-export：app/ops 仍从 core.tuning 导入
 from core.gguf import gguf_meta
-from core.panelhwinfo import gpu_info, gpu_process_mem, memory_info
+from core.panelhwinfo import gpu_info, gpu_process_mem, memory_channels, memory_info
 from core.panelpaths import log
 from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
 from core.panelsess import web_cfg
@@ -86,6 +86,10 @@ def hardware_snapshot(exclude_role: str = "") -> dict:
         procs = {}
     foreign, foreign_names = foreign_vram_mb(procs)
     try:
+        ch = memory_channels()
+    except Exception:  # noqa: BLE001
+        ch = {"count": 0, "bandwidth_gbs": 0.0}
+    try:
         free_disk = shutil.disk_usage(str(ROOT)).free / (1024 ** 3)
     except OSError:
         free_disk = 0.0
@@ -99,6 +103,8 @@ def hardware_snapshot(exclude_role: str = "") -> dict:
         "vram_free_mb": max(0, total - others - foreign - 400),   # 留 400MB 给桌面
         "ram_total_gb": float(mem.get("total_gb") or 0),
         "ram_used_gb": float(mem.get("used_gb") or 0),
+        "ram_channels": ch.get("count", 0),
+        "ram_bw_gbs": ch.get("bandwidth_gbs", 0.0),
         "cpu_threads": os.cpu_count() or 0,
         "disk_free_gb": round(free_disk, 1),
     }
@@ -409,7 +415,8 @@ def recommend_card(payload: dict) -> dict:
             if _ab:
                 active_mb = _ab * 1e9 * quant_bpp(info.get("quant")) / (1024 * 1024)
         tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe,
-                                    active_mb=active_mb)
+                                    active_mb=active_mb,
+                                    ram_bw_gbs=float(hw.get("ram_bw_gbs") or 0))
         if experts and not active_mb:
             # MoE 但既没有激活专家数、名字里也没有 A3B：宁可说「待实测」也不给错数
             tps, tps_src = 0.0, "MoE 激活参数未知，先跑一次对话测速"

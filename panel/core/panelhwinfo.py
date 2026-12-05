@@ -119,6 +119,68 @@ def gpu_process_mem(force: bool = False) -> dict:
     return mem
 
 
+_CH_CACHE = {"at": 0.0, "data": None}
+
+
+def memory_channels(force: bool = False) -> dict:
+    """内存通道数与理论带宽（GB/s）。
+
+    MoE 把专家放 CPU 时，真正的瓶颈是内存带宽：单通道和双通道能差一倍，
+    所以估算必须知道这个数。探不到就返回 count=0，调用方回退到保守系数。
+
+    返回 {count, speed_mts, bandwidth_gbs, source}
+    """
+    import subprocess
+    import time as _t
+
+    if not force and _CH_CACHE["data"] and _t.time() - _CH_CACHE["at"] < 600:
+        return dict(_CH_CACHE["data"])
+    out = {"count": 0, "speed_mts": 0, "bandwidth_gbs": 0.0, "source": "unknown"}
+    try:
+        if IS_WIN:
+            ps = ("Get-CimInstance Win32_PhysicalMemory | "
+                  "Select-Object Capacity,Speed | ConvertTo-Json -Compress")
+            done = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                                  capture_output=True, text=True, timeout=8)
+            import json as _json
+            raw = (done.stdout or "").strip() or "[]"
+            rows = _json.loads(raw)
+            if isinstance(rows, dict):
+                rows = [rows]
+            rows = [r for r in rows if int(r.get("Capacity") or 0) > 0]
+            if rows:
+                out["count"] = len(rows)
+                speeds = [int(r.get("Speed") or 0) for r in rows if int(r.get("Speed") or 0) > 0]
+                out["speed_mts"] = max(speeds) if speeds else 0
+                out["source"] = "Win32_PhysicalMemory"
+        else:
+            done = subprocess.run(["dmidecode", "-t", "memory"],
+                                  capture_output=True, text=True, timeout=6)
+            if done.returncode == 0:
+                size = speed = 0
+                cnt = 0
+                for line in done.stdout.splitlines():
+                    s = line.strip()
+                    if s.startswith("Size:") and "No Module" not in s and "Unknown" not in s:
+                        cnt += 1
+                    elif s.startswith("Speed:") and "MT/s" in s:
+                        try:
+                            speed = max(speed, int(s.split()[1]))
+                        except (IndexError, ValueError):
+                            pass
+                size = cnt
+                if size:
+                    out.update(count=size, speed_mts=speed, source="dmidecode")
+    except Exception:  # noqa: BLE001
+        pass
+    if out["count"] and out["speed_mts"]:
+        # DDR: 带宽 = MT/s × 8 Byte × 通道数 / 1000
+        out["bandwidth_gbs"] = round(out["speed_mts"] * 8 * out["count"] / 1000.0, 1)
+    _CH_CACHE["at"] = _t.time()
+    _CH_CACHE["data"] = dict(out)
+    return out
+
+
 def memory_info(pid: int = 0):
     """系统内存占用（GB）+ llama-server 进程工作集，用于面板的内存条。"""
     info = {"total_gb": 0.0, "used_gb": 0.0, "percent": 0, "proc_gb": 0.0}
