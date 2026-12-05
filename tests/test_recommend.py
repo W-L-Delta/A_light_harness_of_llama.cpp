@@ -68,7 +68,8 @@ class EstimateTest(unittest.TestCase):
 
     def test_tps_moe_penalty(self):
         tps, src = estimate_tps(5120, "RTX 4090", 32, 32, 8)
-        self.assertAlmostEqual(tps, round(300 / 5 * 0.5 * 0.55, 1), places=1)
+        # 全上卡 eff=0.85，专家下 CPU 再乘 0.55（旧版固定 0.5，已按实测定标）
+        self.assertAlmostEqual(tps, round(300 / 5 * 0.85 * 0.55, 1), places=1)
         self.assertIn("专家下 CPU", src)
 
     def test_params_and_tier(self):
