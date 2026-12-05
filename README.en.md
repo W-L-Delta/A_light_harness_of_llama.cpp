@@ -9,35 +9,13 @@ LM Studio is too bulky, and llama.cpp's built-in frontend isn't pleasant to use.
 
 On Windows it runs as a native window (WinForms + WebView2); **on Linux the default entry point is the browser** (`open-panel.sh` opens `127.0.0.1:8090/chat`), and the repo also ships an **optional GTK3 + WebKit2 shell** (`shell/tlh_shell.py`; you install the GTK/WebKit dependencies yourself, and it is not part of the default setup flow). Chat, console, tool approvals and trust levels all share the same panel and frontend. The Linux build lives on the `linux` branch and is installed differently from Windows (`install-linux.sh` / `setup-linux.sh` + a systemd user service); see [Linux](#linux-linux-branch) below. Everything runs on your machine: no account, no cloud connection.
 
-> Current version **v0.2.5 (unreleased)** · Aimed at **everyone running LLMs locally with llama.cpp**: a single GPU with little VRAM, multiple GPUs with plenty of VRAM, and MoE setups are all supported.
-> v0.2.5: security and data-integrity fixes (approval policy is no longer silently widened; Stop cancels queued tools; SSRF render fallback; `edit` encoding guard; multi-window session conflict protection; recommendation/VRAM estimate fixes; GTK floating-console blank fix); version and README updated, screenshots to be retaken before release.
+> Current version **v0.2.5** · Aimed at **everyone running LLMs locally with llama.cpp**: a single GPU with little VRAM, multiple GPUs with plenty of VRAM, and MoE setups are all supported.
+> v0.2.5: security and data-integrity fixes (approval policy is no longer silently widened; Stop cancels queued tools; SSRF render fallback; `edit` encoding guard; multi-window session conflict protection; recommendation/VRAM estimate fixes; GTK floating-console blank fix).
 > v0.2.4: **new default appearance — white theme + blue accent** (old accent-colour semantics are migrated once); each model card can set its own display name / avatar / chat background / theme colour / accent colour in the console's "Model appearance"; the floating console's title bar follows the theme, and native menus / window titles follow the UI language; pre-release audit fixes (shell timeout, non-ASCII token, theme variables, workspace-confirmation bypass, etc.); internal modularisation refactor (no behaviour change).
 > v0.2.3.1: UI language (Simplified Chinese / English, switched in Settings, for both chat and console); bilingual README; English backend API errors and tool results; dynamic tuning reference based on local hardware and the current model; console display fixes.
 > v0.2.3: workspaces reorganized into three levels ("master workspace → workspace → session"); model cards / user avatars; token info for each answer; settings / floating console; unit tests + API smoke tests.
 > How models are placed, how large the context is and how parameters are tuned can all be changed, tested and saved in the console; **one parameter set per model card**, so switching models needs no re-tuning.
 > Factory defaults are tuned for a single 8 GB GPU; for anything else, one click on "One-click recommendation" recalculates them for your actual VRAM.
-
-Chat (default appearance: white theme + blue accent; user / AI avatars are customisable, code blocks have a copy button):
-
-![Chat · default appearance](docs/img/chat-1.png)
-
-Chat (same page, model card with a custom appearance: black theme + orange accent + chat background; formulas rendered with KaTeX):
-
-![Chat · custom appearance](docs/img/chat-2.jpg)
-
-Console (top: model cards / parameters / one-click recommendation / trust level / service status / speed test; bottom: model appearance / prompt / sampling / logs / command audit):
-
-The console also has a **Model appearance** card (display name / avatar / chat background / theme & accent colour, per model card) and a **Command audit** card (shell runs and refusals).
-![Console · top](docs/img/console-1.png)
-![Console · bottom](docs/img/console-2.png)
-
-Settings (profile / default theme & accent colour / language / master workspace / system prompt / default tool permissions):
-
-![Settings](docs/img/settings.png)
-
-Floating console (a separate window from the shell; can be dragged to a second monitor; its title bar follows the theme):
-
-![Floating console](docs/img/console-float.png)
 
 Appearance: the default is a **white theme + blue accent**; each model card can set its own theme colour / accent / chat background / avatar in the console's "Model appearance",
 and unconfigured cards fall back to "Settings → default theme / default accent". "Reset" returns to white + blue.
@@ -335,7 +313,6 @@ to the left of the input box wraps the selected text in a code block.
   plus `nosniff` / `no-referrer` / a tightened `Permissions-Policy`
 - **Sharing screenshots**: adding `?privacy=1` to the console URL (`http://127.0.0.1:8090/?privacy=1`) hides local paths,
   the GPU model, VRAM/RAM figures, process IDs, generation speed and the model prompt
-- The screenshots in this document were generated from a **separate demo data directory** (sample model cards + two demo sessions) and contain no real conversations
 
 > Note: approval dialogs and tool step counts are **flow control in the chat page**, not a security boundary. The real capability boundary is
 > the card tool limit + session permission (also validated on the panel side). To defend against malicious pages, use it locally only and never expose the panel port to the outside.
@@ -368,7 +345,7 @@ llama-local/
 │   ├── llama.conf.example.ini
 │   └── linux/           Linux legacy/dev-troubleshooting scripts (not needed by regular users)
 ├── shell/               optional Linux GTK shell (dual panel + float-out; install dependencies yourself)
-├── docs/                architecture, config notes, screenshots
+├── docs/                architecture, config notes
 ├── bin/                 llama.cpp binaries (download them yourself)
 └── models/              GGUF models (place them yourself)
 ```
@@ -389,6 +366,7 @@ python -m unittest discover -s tests -v
 ## Known limitations
 
 - Factory defaults are tuned for a single 8 GB GPU; for multi-GPU / large-VRAM / MoE use "One-click recommendation" to recalculate for your actual VRAM instead of applying the defaults directly
+- The file tool `edit` accepts UTF-8 only (BOM allowed); convert GBK / ANSI files to UTF-8 first to avoid re-encoding the whole file
 - Small models (below 7B) often get tool calls wrong; consider setting the trust level to Conservative
 - Without SearXNG or a custom search API, web search relies on public Bing / 360 pages and can intermittently return irrelevant results (relevance checks and retries with reworded queries are already in place); a self-hosted SearXNG is the most stable choice
 - Page rendering depends on a local Edge / chromium; it still works without one, but JS-heavy pages will not yield body text
@@ -399,7 +377,6 @@ python -m unittest discover -s tests -v
 
 The repository contains **only source code and documentation**: no model weights, no llama.cpp binaries, no chat history, and no personal information.
 Configuration uses the `scripts/llama.conf.example.ini` template, and all paths and model names are placeholders.
-The README screenshots were generated from a separate demo data directory (sample model cards and two demo sessions); they contain no real conversations.
 
 ## Appearance and assets
 
