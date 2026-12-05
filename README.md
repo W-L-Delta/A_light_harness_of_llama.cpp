@@ -295,17 +295,22 @@ bash scripts/setup-linux.sh --dry-run
 > `scripts/linux/` 只保留开发/自检用的三个脚本（`run.sh`、`06-check-server.sh`、`26-update-ui.sh`）；
 > 其余 24 个编号脚本是开发/排障时按作者环境写的（`~/WinD`、`~/llama-ui`、固定模型名），
 > 已移到 `scripts/linux/legacy/`，普通用户不需要，也不建议直接跑；
-> 日常只用 `setup-linux.sh`、`open-panel.sh`、`start-llama.sh`。
+> 日常只用 `setup-linux.sh`、`open-panel.sh` 和 `systemctl --user …` 管服务；
+> `start-llama.sh` 只在没有 systemd 会话（SSH / 容器）或排障时用。
 
 装完：
 
 ```bash
 cd ~/llama-local
-./scripts/start-llama.sh          # 起推理服务
-./scripts/open-panel.sh           # 打开界面（会确保面板在跑）
-./scripts/start-llama.sh --status # 状态
-systemctl --user status tlh-server
+systemctl --user start tlh-server   # 起推理服务（安装时只 enable，不会自动启动）
+./scripts/open-panel.sh             # 打开界面（会确保面板在跑）
+systemctl --user status tlh-server  # 状态；换模型 / 改启动参数后 restart
 ```
+
+> 服务由 systemd 用户单元 `tlh-server` 管着，**不要**再手动跑 `./scripts/start-llama.sh` 起服务：
+> 两份进程会抢 8080，单元还会被 `Restart=on-failure` 拉回来。换模型用控制台的「应用并重启」，
+> 或 `systemctl --user restart tlh-server`；脚本的 `--stop/--switch/--restart` 在单元 active 时
+> 也已经改走 systemd。
 
 Linux 上仍然保留：工具审批、信任等级、主题 / 聊天背景、Markdown / KaTeX、图片粘贴（浏览器能力）。
 默认浏览器入口没有原生窗口外观（暗色标题栏、窗口尺寸记忆）；需要窗口可以手动跑可选 GTK 外壳
