@@ -32,11 +32,13 @@
     if (modelPrompt) parts.push(modelPrompt);
     if (state.settings.system) parts.push(state.settings.system);
     if (w.folder) {
-      let extra = "当前工作区目录（也是文件工具的沙箱根）：" + w.folder;
+      // 只说「工具用」+ 明确禁止复述：否则小模型会先报一遍工作区路径再回答（用户反馈）
+      let extra = "文件工具的工作区（沙箱根，仅调用文件工具时使用）：" + w.folder
+        + "\n不要在回答里主动复述工作区路径、目录内容或系统配置，除非用户明确问起。";
       if (w.includeListing) {
         try {
           const t = await dirListing(w.folder);
-          if (t) extra += "\n目录内容（顶层，最多 80 项）：\n" + t;
+          if (t) extra += "\n目录内容（顶层，最多 80 项；仅供你定位文件，不要主动罗列）：\n" + t;
         } catch (e) {}
       }
       parts.push(extra);
@@ -53,7 +55,8 @@
     if (!w.folder) {
       const sandbox = (toolCfg.workspace || "").trim();
       if (sandbox) {
-        let s = "文件工具的沙箱根目录：" + sandbox + "（未设置工作区文件夹，使用控制台的默认值）";
+        let s = "文件工具的沙箱根目录：" + sandbox + "（未设置工作区文件夹，使用控制台的默认值）"
+          + "\n不要在回答里主动复述这个路径或系统配置，除非用户明确问起。";
         if (toolCfg.workspace_note) s += "\n注意：" + toolCfg.workspace_note;
         parts.push(s);
       }

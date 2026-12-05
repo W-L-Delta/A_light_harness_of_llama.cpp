@@ -42,6 +42,12 @@ class ProfileDisplayOnlyTest(unittest.TestCase):
         self.assertNotIn("userAvatar", body)
         self.assertIn("m.content", body)
 
+    def test_workspace_prompt_tells_model_not_to_echo(self):
+        # 用户反馈：模型回答前先把工作区路径报一遍。提示词里要明确禁止复述。
+        body = between(read("send.js"), "async function buildSystem()", "function autoTitle")
+        self.assertIn("不要在回答里主动复述工作区路径", body)
+        self.assertNotIn("当前工作区目录（也是文件工具的沙箱根）", body)
+
 
 if __name__ == "__main__":
     unittest.main()
