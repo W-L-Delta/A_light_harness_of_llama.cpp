@@ -28,6 +28,7 @@ from core.panelproc import (CACHE_TYPES, health, keepalive_state, last_eval,
 from core.panelsess import chat_cfg, tools_state, web_cfg
 from core.systemd import monotonic_uptime, unit_state
 from core.tuning import SAMPLING_KEYS
+from param_meta import PARAM_APPLIES
 from core.workspace import normalize_workspace  # noqa: F401  (保持与 app 原导入一致)
 from models import (
     all_roles,
@@ -301,6 +302,8 @@ def build_state() -> dict:
         "memory": memory_info(pid),
         "active": active,
         "models": models,
+        # 生效方式元数据：前端据此把参数分成「启动 / 请求 / 外观」三栏
+        "param_applies": PARAM_APPLIES,
         "pool": {**pool_cfg(values), "instances": pool_instance_info(values)},
         "other_files": others,
         "platform": "win" if IS_WIN else "linux",

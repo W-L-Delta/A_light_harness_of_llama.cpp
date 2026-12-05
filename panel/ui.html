@@ -59,6 +59,7 @@
     <div class="card-head param-head">
       <h2 data-i18n="模型参数">模型参数</h2>
       <span class="hint" id="sectHint">写入 [gpu] 段</span>
+      <span class="hint" data-i18n="启动参数 · 改完要重启">启动参数 · 改完要重启</span>
       <span class="spacer"></span>
       <span class="hint" id="applyNote" data-i18n="改动写入 llama.conf.ini 后重启服务">改动写入 llama.conf.ini 后重启服务</span>
       <button class="btn" id="btnRecommend" type="button" title="按这台机器的硬件和你这张卡的用途，给出一套参数" data-i18n-title="按这台机器的硬件和你这张卡的用途，给出一套参数" data-i18n="一键推荐">一键推荐</button>
@@ -218,6 +219,7 @@
         <div class="ctl">
           <input type="number" id="sMaxTok" min="16" max="32768" step="512" style="width:120px">
           <span class="hint" data-i18n="对话程序的默认上限">对话程序的默认上限</span>
+          <span class="hint" data-i18n="请求参数 · 保存即生效">请求参数 · 保存即生效</span>
         </div>
       </div>
 
@@ -235,6 +237,9 @@
 
       <div class="field">
         <label><b data-i18n="采样参数">采样参数</b><span class="k" id="samplingHint" data-i18n="该模型自己的段">该模型自己的段</span></label>
+        <div class="ctl" style="margin-bottom:6px">
+          <span class="hint" data-i18n="也是启动参数（--temp / --top-p …），改完要重启">也是启动参数（--temp / --top-p …），改完要重启</span>
+        </div>
         <div class="ctl">
           <div class="sampler">
             <div><label>temperature</label><input type="number" id="sTemp" step="0.05" min="0" max="2"></div>
