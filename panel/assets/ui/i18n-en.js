@@ -6,6 +6,8 @@ window.UI_I18N_EN = {
   "启动参数 · 改完要重启": "Startup parameters · restart required",
   "也是启动参数（--temp / --top-p …），改完要重启": "Also startup parameters (--temp / --top-p …); restart required",
   "请求参数 · 保存即生效": "Request parameters · applied on save",
+  "请求参数（保存即生效）": "Request parameters (applied on save)",
+  "不改命令行，下一条消息生效": "No command-line change; applies to the next message",
   "检测中": "Checking",
   "保活任务：每 3 分钟检查一次 llama-server": "Keep-alive task: checks llama-server every 3 minutes",
   "保活": "Keep-alive",

@@ -155,6 +155,38 @@
       </div>
 
       <div class="field">
+        <label><b data-i18n="采样参数">采样参数</b><span class="k" id="samplingHint" data-i18n="该模型自己的段">该模型自己的段</span></label>
+        <div class="ctl" style="margin-bottom:6px">
+          <span class="hint" data-i18n="也是启动参数（--temp / --top-p …），改完要重启">也是启动参数（--temp / --top-p …），改完要重启</span>
+        </div>
+        <div class="ctl">
+          <div class="sampler">
+            <div><label>temperature</label><input type="number" id="sTemp" step="0.05" min="0" max="2"></div>
+            <div><label>top_p</label><input type="number" id="sTopP" step="0.05" min="0" max="1"></div>
+            <div><label>top_k</label><input type="number" id="sTopK" step="1" min="0" max="256"></div>
+            <div><label>min_p</label><input type="number" id="sMinP" step="0.01" min="0" max="1"></div>
+            <div><label>presence_penalty</label><input type="number" id="sPres" step="0.1" min="-2" max="2"></div>
+            <div><label>frequency_penalty</label><input type="number" id="sFreq" step="0.1" min="-2" max="2"></div>
+            <div><label>repeat_penalty</label><input type="number" id="sRep" step="0.05" min="0" max="2"></div>
+            <div><label>repeat_last_n</label><input type="number" id="sRepN" step="1" min="0" max="8192"></div>
+            <div><label>dry_multiplier</label><input type="number" id="sDry" step="0.1" min="0" max="5" placeholder="空=关闭" data-i18n-placeholder="空=关闭"></div>
+          </div>
+          <span class="hint" data-i18n="Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6">Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <section class="card" id="requestCard">
+    <div class="card-head param-head">
+      <h2 data-i18n="请求参数（保存即生效）">请求参数（保存即生效）</h2>
+      <span class="hint" data-i18n="不改命令行，下一条消息生效">不改命令行，下一条消息生效</span>
+      <span class="spacer"></span>
+    </div>
+    <div class="params">
+
+      <div class="field">
         <label><b data-i18n="联网">联网</b><span class="k">web_search / web_fetch</span></label>
         <div class="ctl">
           <label class="switch"><input type="checkbox" id="webEnabled"><span class="track"></span><span class="lbl" id="webLbl" data-i18n="关闭">关闭</span></label>
@@ -235,26 +267,6 @@
         </div>
       </div>
 
-      <div class="field">
-        <label><b data-i18n="采样参数">采样参数</b><span class="k" id="samplingHint" data-i18n="该模型自己的段">该模型自己的段</span></label>
-        <div class="ctl" style="margin-bottom:6px">
-          <span class="hint" data-i18n="也是启动参数（--temp / --top-p …），改完要重启">也是启动参数（--temp / --top-p …），改完要重启</span>
-        </div>
-        <div class="ctl">
-          <div class="sampler">
-            <div><label>temperature</label><input type="number" id="sTemp" step="0.05" min="0" max="2"></div>
-            <div><label>top_p</label><input type="number" id="sTopP" step="0.05" min="0" max="1"></div>
-            <div><label>top_k</label><input type="number" id="sTopK" step="1" min="0" max="256"></div>
-            <div><label>min_p</label><input type="number" id="sMinP" step="0.01" min="0" max="1"></div>
-            <div><label>presence_penalty</label><input type="number" id="sPres" step="0.1" min="-2" max="2"></div>
-            <div><label>frequency_penalty</label><input type="number" id="sFreq" step="0.1" min="-2" max="2"></div>
-            <div><label>repeat_penalty</label><input type="number" id="sRep" step="0.05" min="0" max="2"></div>
-            <div><label>repeat_last_n</label><input type="number" id="sRepN" step="1" min="0" max="8192"></div>
-            <div><label>dry_multiplier</label><input type="number" id="sDry" step="0.1" min="0" max="5" placeholder="空=关闭" data-i18n-placeholder="空=关闭"></div>
-          </div>
-          <span class="hint" data-i18n="Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6">Qwen 官方：temp 1.0 / top_p 0.95 / top_k 20 / presence 1.5 / repeat 1.0；代码任务把 presence 改 0、temp 改 0.6</span>
-        </div>
-      </div>
     </div>
   </section>
 
