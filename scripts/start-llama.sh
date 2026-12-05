@@ -125,6 +125,19 @@ systemd_unit_state() {
   return 1
 }
 
+# 用户级单元是否「装着且由 systemd 管着」：只有这种时候启停才该走 systemctl。
+# 先看单元文件（安装脚本装的是 $XDG_CONFIG_HOME/systemd/user 或 ~/.config/systemd/user），
+# 再看状态——没装 / 被 mask / 连不上 user bus 时返回 1，回退到脚本自己的 PID 路径。
+user_unit_running() {
+  local unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME.service"
+  [ -f "$unit_file" ] || return 1
+  command -v systemctl >/dev/null 2>&1 || return 1
+  local st
+  st="$(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || true)"
+  case "$st" in active|activating|reloading|deactivating) return 0 ;; esac
+  return 1
+}
+
 running_pid() {
   [ -f "$PID_FILE" ] || return 1
   local pid; pid="$(cat "$PID_FILE" 2>/dev/null)"
@@ -369,6 +382,18 @@ do_foreground() {
 
 do_stop() {
   local pid
+  # 单元 active 时先 kill 进程会被 Restart=on-failure 在 3 秒后拉回来，切换模型时
+  # 新旧实例还会抢同一个端口（L-06）。交给 systemd 停；失败就报错，不要偷偷去 kill。
+  if user_unit_running; then
+    if systemctl --user stop "$UNIT_NAME" >/dev/null 2>&1; then
+      rm -f "$PID_FILE" "$UNIT_STAMP"
+      guard "stop unit=$UNIT_NAME"
+      ok "已停止（systemd 单元 $UNIT_NAME）"
+      return 0
+    fi
+    warn "systemctl --user stop $UNIT_NAME 失败；查：systemctl --user status $UNIT_NAME --no-pager"
+    return 1
+  fi
   if pid="$(running_pid)"; then
     kill "$pid" 2>/dev/null || true
     for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
@@ -425,6 +450,22 @@ else:
 p.write_text(s, encoding="utf-8")
 PY
   ok "已切换到 $role"
+  # 单元在管：restart 会重新读配置里的 [models] active，比「先 stop 再手动拉起」稳（L-06）
+  if user_unit_running; then
+    say "由 systemd 管理，改用 systemctl --user restart $UNIT_NAME"
+    if ! systemctl --user restart "$UNIT_NAME" >/dev/null 2>&1; then
+      die "systemctl --user restart $UNIT_NAME 失败；查：systemctl --user status $UNIT_NAME --no-pager"
+    fi
+    rm -f "$UNIT_STAMP"
+    PORT="$(gv server port 8080)"
+    if wait_ready; then
+      ok "已就绪：http://127.0.0.1:$PORT"
+      return 0
+    fi
+    warn "restart 已发出，但 240 秒内没就绪；看日志：$ERR_LOG"
+    warn "  journalctl --user -u $UNIT_NAME -n 50 --no-pager"
+    return 1
+  fi
   do_stop >/dev/null 2>&1 || true
   do_start
 }
@@ -509,6 +550,15 @@ case "$ACTION" in
   restart)
     acquire_lock || die "另一个启动操作正在进行中（$LOCK_FILE），稍后重试"
     rm -f "$UNIT_STAMP"
+    if user_unit_running; then
+      say "由 systemd 管理，改用 systemctl --user restart $UNIT_NAME"
+      if ! systemctl --user restart "$UNIT_NAME" >/dev/null 2>&1; then
+        die "systemctl --user restart $UNIT_NAME 失败；查：systemctl --user status $UNIT_NAME --no-pager"
+      fi
+      if wait_ready; then ok "已就绪"; exit 0; fi
+      warn "restart 已发出，但 240 秒内没就绪；看日志：$ERR_LOG"
+      exit 1
+    fi
     do_stop >/dev/null 2>&1 || true
     do_start ;;
   status)     do_status ;;

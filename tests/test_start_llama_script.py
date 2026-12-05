@@ -55,6 +55,34 @@ class StartLlamaTest(unittest.TestCase):
         # 旧写法：exec "$server" "${ARGS[@]}" —— 不带重定向、不写 PID
         self.assertNotRegex(self.text, re.compile(r'exec "\$server" "\$\{ARGS\[@\]\}"'))
 
+    def test_stop_delegates_to_systemd(self):
+        """L-06：单元 active 时先 kill 会被 Restart=on-failure 拉回来。"""
+        start = self.text.index("do_stop()")
+        body = self.text[start:self.text.index("\ndo_status()", start)]
+        self.assertIn("user_unit_running", body)
+        sys_at = body.index('systemctl --user stop "$UNIT_NAME"')
+        kill_at = body.index('kill "$pid"')
+        self.assertLess(sys_at, kill_at, "单元在管时必须先 systemctl stop，不能先 kill")
+
+    def test_switch_and_restart_use_systemd_restart(self):
+        self.assertGreaterEqual(
+            self.text.count('systemctl --user restart "$UNIT_NAME"'), 2,
+            "do_switch 和 --restart 都要走 systemd restart",
+        )
+        start = self.text.index("do_switch()")
+        body = self.text[start:self.text.index("\n}", start)]
+        self.assertIn('systemctl --user restart "$UNIT_NAME"', body)
+
+    def test_user_unit_running_requires_unit_file(self):
+        """没装单元 / 被 mask / 连不上 user bus 时必须回退脚本路径。"""
+        start = self.text.index("user_unit_running()")
+        body = self.text[start:self.text.index("\n}", start)]
+        self.assertIn("systemd/user/$UNIT_NAME.service", body)
+        self.assertIn("command -v systemctl", body)
+        self.assertIn("systemctl --user is-active", body)
+        for state in ("active", "activating", "reloading", "deactivating"):
+            self.assertIn(state, body)
+
 
 if __name__ == "__main__":
     unittest.main()
