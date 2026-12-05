@@ -1,7 +1,7 @@
 // i18n.js —— 聊天页英文词表
 // 键是中文源文；没收录的会原样显示，方便逐步补全。
 I18N.register({
-  "llama.cpp 对话": "llama.cpp Chat",
+  "TL Harness": "TL Harness",
   "本地对话": "Local chat",
   "工作区": "Workspaces",
   "新建工作区": "New workspace",

@@ -1,5 +1,5 @@
 ﻿# ============================================================
-#  llama-local-chat 一键安装
+#  TL Harness 一键安装
 #
 #  用法（在项目根目录）：
 #     powershell -ExecutionPolicy Bypass -File setup.ps1
@@ -172,7 +172,7 @@ if (Test-Path $serverExe) {
     $pat = [string]$spec.pattern
     $rel = $null; $pkg = $null
     if (-not $DryRun) {
-        foreach ($r in (Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'llama-local-chat-setup' } -TimeoutSec 60)) {
+        foreach ($r in (Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'tlh-setup' } -TimeoutSec 60)) {
             $cand = $r.assets | Where-Object { $_.name -match $pat } | Select-Object -First 1
             if ($cand) { $rel = $r; $pkg = $cand; break }
         }

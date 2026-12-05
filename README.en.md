@@ -1,6 +1,9 @@
-# llama.cpp Local Chat + Console
+# TL Harness
 
 [简体中文](README.md) | [English](README.en.md)
+
+> Full name `llama-local-light-harness`; written as **TL Harness** in prose and **TLH** where space is tight.
+> Triple L = **llama** + **local** + **light**.
 
 LM Studio is too bulky, and llama.cpp's built-in frontend isn't pleasant to use. So I built this: a lightweight, ready-to-use local chat client that still lets you tune parameters in depth.
 

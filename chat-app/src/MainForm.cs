@@ -32,7 +32,7 @@ namespace LlamaChat
                                         Color.FromArgb(15, 17, 21));
             Color startAccent = ColorFromHex(savedTheme.Length > 2 ? savedTheme[2] : "",
                                              Color.FromArgb(77, 106, 255));
-            Text = "llama.cpp 对话";
+            Text = "TL Harness";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1280, 860);
             MinimumSize = new Size(900, 600);
@@ -167,7 +167,7 @@ namespace LlamaChat
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "启动失败：" + ex.Message, "llama.cpp 对话",
+                MessageBox.Show(this, "启动失败：" + ex.Message, "TL Harness",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
@@ -287,9 +287,9 @@ namespace LlamaChat
         {
             bool console = consoleView != null && consoleView.Visible;
             if (langEn)
-                Text = console ? "llama.cpp Chat · Console" : "llama.cpp Chat";
+                Text = console ? "TL Harness · Console" : "TL Harness";
             else
-                Text = console ? "llama.cpp 对话 · 控制台" : "llama.cpp 对话";
+                Text = console ? "TL Harness · 控制台" : "TL Harness";
         }
 
         private void ApplyMenuTheme(string captionHex, string textHex, string accentHex)

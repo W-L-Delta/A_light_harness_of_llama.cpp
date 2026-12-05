@@ -1,6 +1,9 @@
-# llama.cpp 本地对话 + 控制台
+# TL Harness
 
 [简体中文](README.md) | [English](README.en.md)
+
+> 全名 `llama-local-light-harness`，简称 **TL Harness**，空间紧张的地方写 **TLH**。
+> Triple L 取自 **llama** / **local** / **light**。下文统一用简称。
 
 因为LM studio体量太大，而llama.cpp的原生前端又不好用。所以我做了这个：一个轻量、开箱即用、又能深度调参的本地对话客户端。
 

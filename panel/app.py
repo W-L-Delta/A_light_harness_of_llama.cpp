@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""llama.cpp 控制台 —— 本地 Web 面板（仅用 Python 标准库）。
+"""TL Harness 控制台 —— 本地 Web 面板（仅用 Python 标准库）。
 
 功能:
   * 查看 llama-server 运行状态 / 已加载模型 / 显存占用
@@ -298,7 +298,7 @@ def shutdown():
 
 def main():
     global PANEL_PORT, SERVER
-    parser = argparse.ArgumentParser(description="llama.cpp 控制台")
+    parser = argparse.ArgumentParser(description="TL Harness 控制台")
     parser.add_argument("--port", type=int, default=int(os.environ.get("LLAMA_PANEL_PORT", "8090")))
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--open", action="store_true", help="启动后自动打开浏览器；已在运行则只打开浏览器")

@@ -2,7 +2,7 @@
 // 纯数据：只把词条挂到 window.UI_I18N_EN，由 ui/i18n.js 注册（中文源文作 key）。
 window.UI_I18N_EN = {
   // ---------------- 顶部 / 外壳 ----------------
-  "llama.cpp 控制台": "llama.cpp Console",
+  "TL Harness 控制台": "TL Harness Console",
   "检测中": "Checking",
   "保活任务：每 3 分钟检查一次 llama-server": "Keep-alive task: checks llama-server every 3 minutes",
   "保活": "Keep-alive",

@@ -90,7 +90,7 @@ namespace LlamaChat
                     "【是】停止 llama-server、关闭保活任务，并退出面板\n" +
                     "         （下次打开会自动恢复到现在的保活状态）\n" +
                     "【否】只关闭窗口，模型继续在后台运行",
-                    "llama.cpp 对话", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    "TL Harness", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (r != DialogResult.Yes) return;
                 confirmed = true;
                 // 面板可能已经退出、或者配了 token（旧版面板还没重启）——失败就自己禁用保活任务，

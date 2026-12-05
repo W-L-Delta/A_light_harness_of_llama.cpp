@@ -7,9 +7,9 @@
       state = await loadState();
       // 用上次持久化的信任签名做基线：没变就不要清「已批准」记录
       I18N.setLang((state.settings && state.settings.language) || I18N.getLang(), { persist: false });
-      document.title = I18N.t("llama.cpp 对话");
+      document.title = I18N.t("TL Harness");
       document.addEventListener("llama-langchange", () => {
-        document.title = I18N.t("llama.cpp 对话");
+        document.title = I18N.t("TL Harness");
         // 动态文案（顶栏/设置/tool hint）和模型下拉都要按新语言重建
         try { if (typeof renderAll === "function") renderAll(); } catch (e) {}
         try { if (typeof connect === "function") connect(); } catch (e) {}
