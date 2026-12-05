@@ -31,6 +31,7 @@ window.UI_I18N_EN = {
   "关闭面板": "Close panel",
   "关闭面板后端？llama-server 不受影响。": "Close the panel backend? llama-server is not affected.",
   "面板已关闭，可关闭此标签页。": "Panel closed. You can close this tab.",
+  "配置文件为空或无法解析：{conf}（当前按默认值显示；写配置前请先检查该文件是否损坏）": "Config file is empty or could not be parsed: {conf} (showing defaults; check that file before writing config)",
 
   // ---------------- 模型卡 ----------------
   "加载的模型": "Loaded models",

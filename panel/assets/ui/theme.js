@@ -69,7 +69,13 @@
   const FIELDS = ["--bg", "--panel", "--panel-2", "--line", "--line-soft", "--text",
     "--muted", "--dim", "--accent", "--accent-soft",
     "--field", "--sunken", "--hover", "--line-strong", "--on-accent",
-    "--accent-strong", "--accent-border", "--accent-faint", "--stripe"];
+    "--accent-strong", "--accent-border", "--accent-faint", "--stripe",
+    // 别名（不带连字符）：ui.css 里大量权限说明/边框用这三个名字，和聊天页 skins.js
+    // 对齐。以前没生成，深色主题下会落回 :root 的浅色默认值——深色底上写深灰字，
+    // 「自动判定」「本机上限」「只对这张卡生效」这些安全说明几乎看不见。
+    "--panel2", "--line2", "--dim2",
+    // 配置警告横幅（配置文件为空/损坏时的 #confBanner）：深色主题下也要可读
+    "--banner-bg", "--banner-line", "--banner-fg"];
 
   // 把当前配色发给外壳（WinForms 标题栏 + 菜单栏只能由外壳自己画）。
   // 以前只有聊天页发 theme，浮出的控制台窗口因此一直是深色标题栏。
@@ -115,6 +121,15 @@
       "--accent-border": fade(accent, 0.45),
       "--accent-faint": fade(accent, 0.06),
       "--stripe": light ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)",
+      // 别名：公式与 web/assets/chat/skins.js 保持一致（panel2 明度 ±3/-9；
+      // line2 固定 0.24；dim2 固定 0.52），浅色底用深色半透明、深色底用浅色半透明。
+      "--panel2": fade(shade(base, light ? 3 : -9), 0.82),
+      "--line2": light ? "rgba(15,17,21,0.24)" : "rgba(247,249,252,0.24)",
+      "--dim2": light ? "rgba(15,17,21,0.52)" : "rgba(247,249,252,0.52)",
+      // 配置警告横幅：#confBanner 用琥珀色系；浅色主题给深琥珀字，深色主题给亮琥珀字
+      "--banner-bg": fade("#f0b64b", light ? 0.12 : 0.10),
+      "--banner-line": fade("#f0b64b", light ? 0.45 : 0.32),
+      "--banner-fg": shade("#f0b64b", light ? -35 : 18),
     };
     FIELDS.forEach((k) => root.style.setProperty(k, vars[k]));
     root.style.colorScheme = light ? "light" : "dark";

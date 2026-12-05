@@ -35,6 +35,10 @@
     --panel2: rgba(255, 255, 255, .82);
     --line2: rgba(15, 17, 21, .15);
     --dim2: rgba(15, 17, 21, .52);
+    /* 配置警告横幅（配置文件为空/损坏）：颜色跟主题走，theme.js 会按明暗重算 */
+    --banner-bg: rgba(240, 182, 75, .10);
+    --banner-line: rgba(240, 182, 75, .45);
+    --banner-fg: #8a5a00;
     --green: #4ade80;
     --amber: #f0b64b;
     --red: #ef6b6b;
@@ -431,7 +435,7 @@
   .model{position:relative}
   .banner {
     margin-bottom: 14px; padding: 9px 12px; border-radius: 10px; font-size: 12px;
-    background: rgba(240,182,75,.08); border: 1px solid rgba(240,182,75,.28); color: #e8c382;
+    background: var(--banner-bg); border: 1px solid var(--banner-line); color: var(--banner-fg);
   }
   .hidden { display: none !important; }
 

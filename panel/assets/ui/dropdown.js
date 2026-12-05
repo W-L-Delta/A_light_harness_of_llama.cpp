@@ -36,6 +36,10 @@
         if (sel.disabled || opt.disabled) return;
         if (sel.selectedIndex !== i) {
           sel.selectedIndex = i;
+          // 模拟原生 <select> 的用户选择：先 input 后 change，两个都冒泡。
+          // 以前只派发 change，监听 input 的模块收不到更新——「自定义」信任里选完
+          // 「只问高危」后 trustDraft 不更新，2.5s 轮询又用服务端旧值把下拉弹回去。
+          sel.dispatchEvent(new Event("input", { bubbles: true }));
           sel.dispatchEvent(new Event("change", { bubbles: true }));
         }
         close(sel);

@@ -27,6 +27,33 @@
     return T(r);
   }
 
+  // /api/state.warning：配置文件为空/损坏时后端只给一句提示（照常出页面），
+  // 以前前端从不读它，#confBanner 是死元素——用户会把它当成「全新安装」继续写坏配置。
+  function confWarningText(warning) {
+    const w = String(warning || "");
+    if (!w) return "";
+    const broken = w.match(/^配置文件为空或无法解析：(.*)（当前按默认值显示；写配置前请先检查该文件是否损坏）$/);
+    if (broken) {
+      return T("配置文件为空或无法解析：{conf}（当前按默认值显示；写配置前请先检查该文件是否损坏）",
+        { conf: broken[1] });
+    }
+    return T(w);
+  }
+
+  function renderConfBanner(warning) {
+    const el = $("#confBanner");
+    if (!el) return;
+    const text = confWarningText(warning);
+    if (text) {
+      // 2.5s 轮询会反复进来：文字没变就别重写节点，否则 role="alert" 会反复读屏播报
+      if (el.textContent !== text) el.textContent = text;
+      el.classList.remove("hidden");
+    } else {
+      el.textContent = "";
+      el.classList.add("hidden");
+    }
+  }
+
   // ---------------- 渲染 ----------------
   function renderModels() {
     const d = state.data;
@@ -99,6 +126,7 @@
       const d = await api("/api/state");
       const first = !state.data;
       state.data = d;
+      renderConfBanner(d && d.warning);
       if (first) {
         state.selected = d.active;
         fillForm();
