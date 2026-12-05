@@ -21,6 +21,15 @@ MAX_REDIRECTS = 5
 BLOCK_HOSTS = ("localhost", "localhost.localdomain")
 
 
+class SSRFBlocked(ValueError):
+    """目标被 SSRF 防护拒绝：内网/回环/保留地址，或重定向/连接实际落在这些地址上。
+
+    继承 ValueError，原有按 ValueError 捕获的调用方行为不变；需要区分「安全拒绝」
+    与普通 URL/网络错误的调用方（fetch.web_fetch 不再进入 Jina/浏览器兜底）
+    用 isinstance(exc, net.SSRFBlocked) 判断。
+    """
+
+
 # 显式拒绝网段（is_global 对它们不可靠，见 CVE-2024-4032 的语义变更）
 _DENY_NETS = [
     ipaddress.ip_network(n) for n in (
@@ -65,7 +74,7 @@ def safe_url(url: str, *, trusted_local: bool = False) -> str:
         raise ValueError("URL 缺少主机名")
     if not trusted_local and (host in BLOCK_HOSTS or host.endswith(".local")
                               or host.endswith(".internal")):
-        raise ValueError(f"禁止访问本机/内网主机：{host}")
+        raise SSRFBlocked(f"禁止访问本机/内网主机：{host}")
 
     if not trusted_local and WEB.get("block_private", True):
         try:
@@ -80,7 +89,7 @@ def safe_url(url: str, *, trusted_local: bool = False) -> str:
             except ValueError:
                 continue
             if _ip_blocked(ip):
-                raise ValueError(f"禁止访问内网地址：{host} -> {addr}")
+                raise SSRFBlocked(f"禁止访问内网地址：{host} -> {addr}")
     return parsed.geturl()
 
 
@@ -179,9 +188,7 @@ def _http_get(url: str, timeout: float | None = None, headers: dict | None = Non
                     resp.close()
                 except Exception:  # noqa: BLE001
                     pass
-                err = ValueError(f"连接到的地址被拦截（疑似 DNS 重绑定）：{peer}")
-                err.blocked = True
-                raise err
+                raise SSRFBlocked(f"连接到的地址被拦截（疑似 DNS 重绑定）：{peer}")
 
         raw = resp.read(MAX_BYTES)
         truncated = False

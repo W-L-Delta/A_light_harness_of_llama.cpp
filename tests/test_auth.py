@@ -22,8 +22,102 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "panel"))
 
 from core import authguard  # noqa: E402
+from core import proc_panel  # noqa: E402
+from httpbase import PanelHTTPBase  # noqa: E402
 
 TOKEN = "s3cret-token"
+
+
+class _FakeGuardHandler:
+    """只实现 _guard() 用到的属性/方法，用来单测统一入口。"""
+
+    panel_port = 8090
+    bind_host = "127.0.0.1"
+
+    def __init__(self, path, headers=None):
+        self.path = path
+        self.headers = headers or {}
+        self.replies = []
+
+    def _error(self, message, status=400):
+        self.replies.append((status, message))
+
+    def _send(self, status, body, content_type, extra=None):
+        self.replies.append((status, body))
+
+
+class PingExemptionTest(unittest.TestCase):
+    """AUTH-01：/api/ping 免 token（Host/Origin 校验保留），其它接口不受影响。"""
+
+    def _guard(self, path, headers=None, token=TOKEN):
+        handler = _FakeGuardHandler(path, headers)
+        with mock.patch.object(authguard, "panel_token", return_value=token):
+            ok = PanelHTTPBase._guard(handler)
+        return ok, handler
+
+    def test_ping_without_token_is_allowed(self):
+        ok, handler = self._guard("/api/ping")
+        self.assertTrue(ok)
+        self.assertEqual(handler.replies, [])
+
+    def test_ping_with_query_is_allowed(self):
+        ok, _handler = self._guard("/api/ping?ts=1")
+        self.assertTrue(ok)
+
+    def test_other_api_still_requires_token(self):
+        ok, handler = self._guard("/api/state")
+        self.assertFalse(ok)
+        self.assertEqual(handler.replies[0][0], 401)
+
+    def test_page_still_needs_token(self):
+        ok, handler = self._guard("/")
+        self.assertFalse(ok)
+        self.assertEqual(handler.replies[0][0], 401)
+        self.assertIn("访问口令", handler.replies[0][1].decode("utf-8"))
+
+    def test_ping_still_checks_host(self):
+        ok, handler = self._guard("/api/ping", {"Host": "evil.example:8090"})
+        self.assertFalse(ok, "ping 免 token 不等于放开反 DNS rebinding 的 Host 校验")
+        self.assertEqual(handler.replies[0][0], 403)
+
+    def test_ping_still_checks_origin(self):
+        ok, handler = self._guard("/api/ping", {"Origin": "http://evil.example"})
+        self.assertFalse(ok)
+        self.assertEqual(handler.replies[0][0], 403)
+
+    def test_no_token_configured_allows_everything(self):
+        ok, _handler = self._guard("/api/state", token="")
+        self.assertTrue(ok)
+
+
+class PanelRunningProbeTest(unittest.TestCase):
+    """AUTH-01：探测 /api/ping 得到 401/403 也算面板存活（能回 HTTP 就说明在监听）。"""
+
+    def _probe(self, **kwargs):
+        with mock.patch.object(proc_panel, "http_json", **kwargs):
+            return proc_panel.panel_running("127.0.0.1", 8090)
+
+    def _http_error(self, code):
+        return urllib.error.HTTPError("http://127.0.0.1:8090/api/ping", code,
+                                      "err", None, None)
+
+    def test_ok_body_is_alive(self):
+        self.assertTrue(self._probe(return_value={"ok": True}))
+
+    def test_not_ok_body_is_dead(self):
+        self.assertFalse(self._probe(return_value={"ok": False}))
+        self.assertFalse(self._probe(return_value=[]))
+
+    def test_401_means_alive(self):
+        self.assertTrue(self._probe(side_effect=self._http_error(401)))
+
+    def test_403_means_alive(self):
+        self.assertTrue(self._probe(side_effect=self._http_error(403)))
+
+    def test_other_http_error_means_dead(self):
+        self.assertFalse(self._probe(side_effect=self._http_error(500)))
+        self.assertFalse(self._probe(side_effect=urllib.error.URLError("refused")))
+        self.assertFalse(self._probe(side_effect=OSError("down")))
 
 
 class SuppliedTest(unittest.TestCase):
@@ -199,6 +293,15 @@ class PanelAuthIntegrationTest(unittest.TestCase):
         status, body, _ = self._get("/api/state")
         self.assertEqual(status, 401)
         self.assertIn("token", body.decode("utf-8", "replace"))
+
+    def test_ping_without_token_is_200(self):
+        """AUTH-01：配了口令后启动脚本不带 token 也能探测到面板在跑。"""
+        status, body, _ = self._get("/api/ping")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body.decode("utf-8"))["ok"])
+
+    def test_panel_running_true_for_token_panel(self):
+        self.assertTrue(proc_panel.panel_running("127.0.0.1", self.port))
 
     def test_page_without_token_is_401_html(self):
         status, body, headers = self._get("/")

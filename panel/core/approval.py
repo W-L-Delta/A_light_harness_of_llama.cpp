@@ -11,8 +11,10 @@
   票据只能成功核销一次、五分钟过期；参数/工作区/级别/模型卡任何一项被改过都拒绝
   （防「批准 A 执行 B」，包括「批准在 A 目录写、实际在 B 目录写」）。
 - **fail closed**：没票、票过期、票被拒、参数不符 —— 一律不执行，返回明确原因。
-- **授权状态也在后端**：`grant()` 记录「本会话始终允许这个工具」，`asked` 记录同类已问过；
-  存在 `panel/data/approval-state.json`，不再混在客户端可整体覆盖的会话快照里。
+- **授权状态也在后端**：`grant()` 记录「本会话始终允许这个工具」（只有用户显式勾选
+  「始终允许」才会写入），`asked` 只记录 `kind` 模式下已经问过的同类操作；
+  `risk` / `always` 模式每次都重新判定，不写 `asked`。状态存在
+  `panel/data/approval-state.json`，不再混在客户端可整体覆盖的会话快照里。
 - **审计**：asked / decided / consumed / refused / grant / revoke 写 `panel/data/approval.log`
   （JSONL，4MB 轮转），和 shell 审计是同一套写法。
 
@@ -276,6 +278,9 @@ def check(conv: str, name: str, args: dict, level: str, role: str,
         return info
 
     ask = _ask_mode(role)
+    # 票据/前端都会读这个字段：decide() 靠它区分「kind 模式记住同类」和
+    # 「risk/always 每次都要重新判定」。放在 needs_confirm 分支之前，保证要问人时一定有值。
+    info["ask"] = ask
     level = str(level or "").strip().lower()
     # 「完全权限 + 从不询问」是最容易被 prompt injection 打穿的一条路：
     # 命令执行在这条路上仍然强制确认一次（除非用户显式勾了「始终允许」）。
@@ -289,7 +294,10 @@ def check(conv: str, name: str, args: dict, level: str, role: str,
     if ask == "always":
         info.update(needs_confirm=True, reason="这张卡设置为每次都问")
         return info
-    if info["ask_key"] in (rec.get("asked") or []):
+    # 只有 kind 模式才看「已经问过」：risk/always 必须每次重新判定。
+    # 这里同时防旧版状态文件：以前 risk 模式也会写 asked，若不加 ask 判断，
+    # 升级后批准过一次高危操作的会话仍会被旧的 asked 静默放行。
+    if ask == "kind" and info["ask_key"] in (rec.get("asked") or []):
         info["reason"] = "本会话已经问过这一类操作"
         return info
     if ask == "kind":
@@ -376,6 +384,9 @@ def request(conv: str, name: str, args: dict, level: str, role: str,
             "conv": conv, "name": str(name or ""),
             "hash": _args_hash(name, args, lvl, rl, wk),
             "level": lvl, "role": rl, "workspace": wk,
+            # 记录这张票是在哪种询问模式下发起的：decide() 只给 kind 模式的同类记账，
+            # risk/always 每次都要重新判定（否则批准过一次高危 = 同类高危永久静默）。
+            "ask": str(verdict.get("ask") or "kind").strip().lower(),
             "created": now, "expires": now + TICKET_TTL,
             "allow": None, "ask_key": verdict["ask_key"], "used": False,
         }
@@ -397,9 +408,13 @@ def decide(ticket: str, allow: bool, remember: bool = False) -> dict:
             return {"ok": False, "allow": False, "error": "这次审批已经决定过了"}
         rec["allow"] = bool(allow)
         conv, name, key = rec["conv"], rec["name"], rec.get("ask_key") or ""
+        ask = str(rec.get("ask") or "").strip().lower()
     if allow and remember:
+        # 只有前端显式勾了「始终允许」才会走到这里：grant 是用户明示的本会话永久放行
         grant(conv, name)
-    elif allow and key:
+    elif allow and key and ask == "kind":
+        # 「同类只问一次」只属于 kind（标准）模式；risk/always 不记 asked，
+        # 否则批准过一次高危操作后，同类的下一次高危调用会被静默放行。
         with _STATE_LOCK:
             r = _conv_rec(conv, create=True)
             if key not in r["asked"]:
@@ -407,7 +422,7 @@ def decide(ticket: str, allow: bool, remember: bool = False) -> dict:
                 r["updatedAt"] = round(time.time(), 3)
                 _save_state()
     _audit({"event": "decided", "ticket": tid, "conv": conv, "tool": name,
-            "allow": bool(allow), "remember": bool(remember)})
+            "allow": bool(allow), "remember": bool(remember), "ask": ask})
     return {"ok": True, "allow": bool(allow)}
 
 

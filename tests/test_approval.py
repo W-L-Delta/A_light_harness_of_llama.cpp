@@ -130,6 +130,87 @@ class PolicyTest(ApprovalCase):
         self.assertIn("write", data["convs"]["c1"]["grants"])
 
 
+class AskedAccountingTest(ApprovalCase):
+    """SEC-01 回归：asked 只属于 kind 模式，risk/always 每次都要重新问。
+
+    旧版 decide() 只要 remember=False 就把 ask_key 写进 asked，check() 又在风险
+    判断之前命中 asked —— 结果是「宽松（只问高危）」模式下批准过一次越界写，
+    之后同类高危操作全部静默放行。这里锁死修正后的语义。
+    """
+
+    def _outside_args(self):
+        return {"path": str(self.tmp / "outside.txt"), "content": "x"}
+
+    def test_risk_mode_second_high_risk_still_asks(self):
+        self.ask = "risk"
+        args = self._outside_args()
+        first = self.check("write", args)
+        self.assertTrue(first["needs_confirm"], first)
+        self.assertEqual(first["ask"], "risk")
+
+        req = approval.request("c1", "write", args, "write", "", str(self.workspace))
+        self.assertEqual(req["ask"], "risk", "票据必须记录发起时的询问模式")
+        self.assertTrue(approval.decide(req["ticket"], True, False)["ok"])
+        # remember=False：不许记 asked，也不许 grant
+        self.assertEqual(approval.snapshot("c1")["asked"], [])
+        self.assertEqual(approval.snapshot("c1")["grants"], [])
+
+        second = self.check("write", args)
+        self.assertTrue(second["needs_confirm"], "risk 模式第二次高危仍必须弹窗")
+        # 第二次票还能正常签发/核销（策略回退成需要问人，而不是拒绝执行）
+        req2 = approval.request("c1", "write", args, "write", "", str(self.workspace))
+        self.assertTrue(req2.get("ticket"))
+        self.assertTrue(approval.decide(req2["ticket"], True, False)["ok"])
+        self.assertEqual(
+            approval.consume(req2["ticket"], "c1", "write", args, "write", "",
+                             str(self.workspace)), "")
+
+    def test_always_mode_never_writes_asked(self):
+        self.ask = "always"
+        req = approval.request("c1", "write", {"path": "a.txt", "content": "x"},
+                               "write", "", str(self.workspace))
+        self.assertEqual(req["ask"], "always")
+        approval.decide(req["ticket"], True, False)
+        self.assertEqual(approval.snapshot("c1")["asked"], [])
+        self.assertTrue(self.check("write")["needs_confirm"], "always 模式每次都问")
+
+    def test_kind_mode_writes_asked_once(self):
+        self.ask = "kind"
+        req = approval.request("c1", "write", {"path": "a.txt", "content": "x"},
+                               "write", "", str(self.workspace))
+        self.assertEqual(req["ask"], "kind")
+        approval.decide(req["ticket"], True, False)
+        self.assertEqual(approval.snapshot("c1")["asked"], ["write"])
+        self.assertFalse(self.check("write")["needs_confirm"])
+
+    def test_explicit_remember_grants_without_asked(self):
+        """显式勾选「始终允许」才 grant；grant 与 asked 是两条独立记录。"""
+        self.ask = "always"
+        req = approval.request("c1", "write", {"path": "a.txt", "content": "x"},
+                               "write", "", str(self.workspace))
+        approval.decide(req["ticket"], True, True)
+        snap = approval.snapshot("c1")
+        self.assertEqual(snap["grants"], ["write"])
+        self.assertEqual(snap["asked"], [])
+        self.assertFalse(self.check("write")["needs_confirm"])
+
+    def test_denied_ticket_does_not_account(self):
+        self.ask = "kind"
+        req = approval.request("c1", "write", {"path": "a.txt", "content": "x"},
+                               "write", "", str(self.workspace))
+        approval.decide(req["ticket"], False, False)
+        snap = approval.snapshot("c1")
+        self.assertEqual(snap["asked"], [])
+        self.assertEqual(snap["grants"], [])
+        self.assertTrue(self.check("write")["needs_confirm"])
+
+    def test_stale_asked_from_old_version_does_not_silence_risk(self):
+        """旧版状态文件里可能残留 risk 模式的 asked，升级后不能继续放行高危。"""
+        self.ask = "risk"
+        approval._conv_rec("c1", create=True)["asked"].append("write!")
+        self.assertTrue(self.check("write", self._outside_args())["needs_confirm"])
+
+
 class TicketTest(ApprovalCase):
     def test_allow_then_consume_once(self):
         ticket = self.ticket()
