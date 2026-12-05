@@ -330,11 +330,23 @@ def main():
         nb.append_page(chat, Gtk.Label(label="聊天"))
         nb.append_page(console, Gtk.Label(label="控制台"))
 
+        def ensure_console_loaded():
+            """控制台页首次真正需要时才 load_uri（省内存）。
+
+            以前只在 switch-page 里加载：启动后不点「控制台」直接点「浮出」，
+            浮出去的 WebView 是空白页；浮出状态下点「刷新」也只会刷聊天页（F-06 / GTK-01）。
+            切页 / 浮出 / 浮出状态刷新都先走这里；已加载过就什么都不做，避免重复 load
+            把控制台的页面状态刷掉。
+            """
+            if console_state["loaded"]:
+                return
+            console_state["loaded"] = True
+            console.load_uri(CONSOLE_URL)
+            log("加载控制台")
+
         def on_switch(_nb, _page, idx):
-            if idx == 1 and not console_state["loaded"]:
-                console.load_uri(CONSOLE_URL)
-                console_state["loaded"] = True
-                log("加载控制台")
+            if idx == 1:
+                ensure_console_loaded()
 
         nb.connect("switch-page", on_switch)
 
@@ -360,6 +372,7 @@ def main():
             if float_win["win"] is not None:
                 float_win["win"].present()
                 return
+            ensure_console_loaded()   # 没点过「控制台」也要先加载，否则浮出去是空白 WebKit
             w = Gtk.Window(title="TL Harness 控制台")
             w.set_default_size(1280, 860)
             try:
@@ -406,9 +419,15 @@ def main():
             if w is not None:          # 已浮出：聚焦那个窗口，不再切/不用再开
                 w.present()
                 return
+            ensure_console_loaded()
             nb.set_current_page(1)
 
         def reload_current():
+            # 浮出时窗口里只有控制台：刷新必须刷它，不能按 notebook 的当前页（聊天）来
+            if float_win["win"] is not None:
+                ensure_console_loaded()
+                console.reload()
+                return
             idx = nb.get_current_page()
             (console if idx == 1 else chat).reload()
 
