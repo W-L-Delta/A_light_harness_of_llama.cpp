@@ -102,6 +102,8 @@ class MonotonicTest(unittest.TestCase):
         self.assertEqual(sd.monotonic_uptime(9_000_000, 5_000_000), 0)
 
 
+@unittest.skipUnless((ROOT / "scripts" / "tlh-server.service").exists(),
+                     "main 分支没有 Linux 单元模板")
 class UnitTemplateTest(unittest.TestCase):
     """L-09：WorkingDirectory 带引号会被 systemd 判成「路径不是绝对路径」。
 
