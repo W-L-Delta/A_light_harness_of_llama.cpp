@@ -21,6 +21,7 @@ from core.panelpaths import log
 from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
 from core.panelsess import web_cfg
 from core.recommend import (
+    active_params_b,
     compute_buffer_mb,
     estimate_tps,
     gpu_share,
@@ -29,6 +30,7 @@ from core.recommend import (
     params_b as estimate_params_b,
     pick_offload,
     quality_tier,
+    quant_bpp,
 )
 from models import (
     SAMPLING_KEYS,
@@ -401,8 +403,16 @@ def recommend_card(payload: dict) -> dict:
         tps, tps_src = float(bench["tps"]), "实测（近似配置）"
     else:
         active_mb = weights_mb * experts_used / experts if (experts and experts_used) else 0.0
+        if not active_mb and experts:
+            # 兜底：从「A3B」这类命名推激活参数量（GGUF 可能没写 expert_used_count）
+            _ab = active_params_b(str(info.get("label") or "") + " " + str(info.get("file") or ""))
+            if _ab:
+                active_mb = _ab * 1e9 * quant_bpp(info.get("quant")) / (1024 * 1024)
         tps, tps_src = estimate_tps(weights_mb, hw["gpu_name"], ngl, layers, nmoe,
                                     active_mb=active_mb)
+        if experts and not active_mb:
+            # MoE 但既没有激活专家数、名字里也没有 A3B：宁可说「待实测」也不给错数
+            tps, tps_src = 0.0, "MoE 激活参数未知，先跑一次对话测速"
 
     # 质量档：参数量 × 量化（经验值）
     pb = estimate_params_b(weights_mb, info.get("quant"))

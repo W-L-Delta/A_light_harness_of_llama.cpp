@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import re
+
 KV_BYTES = {"f16": 2.0, "bf16": 2.0, "q8_0": 1.0625, "q5_1": 0.75, "q5_0": 0.6875,
             "q4_1": 0.625, "q4_0": 0.5625, "iq4_nl": 0.5625}
 QUANT_BPP = (("q2", 0.36), ("q3", 0.45), ("q4", 0.58), ("q5", 0.72),
@@ -86,13 +88,30 @@ def estimate_tps(weights_mb: float, gpu_name: str, ngl: int, layers: int,
         eff = 0.06 if nmoe else 0.55
         return (round(bw / max(0.1, active_mb / 1024) * eff, 1),
                 "按激活参数粗估" + ("（含专家下 CPU）" if nmoe else ""))
-    eff = 0.85 if (ngl >= layers and not nmoe) else 0.5
+    # 部分上卡不该一刀切 0.5：按实际上卡比例打折；>=90% 视为全上卡
+    share = min(1.0, ngl / layers) if layers else 0.0
+    if share >= 0.9:
+        share = 1.0
+    eff = 0.85 * max(0.15, share)
     tps = round(bw / max(0.1, weights_mb / 1024) * eff, 1)
     src = "按带宽粗估"
     if nmoe:
         tps = round(tps * 0.55, 1)
         src += "（含专家下 CPU）"
     return tps, src
+
+
+_ACTIVE_RE = re.compile(r"[Aa](\d+(?:\.\d+)?)[Bb](?![a-zA-Z0-9])")
+
+
+def active_params_b(text: str) -> float:
+    """从名字里解析「激活参数量」：Qwen4-35B-A3B → 3.0。
+
+    有些量化版 GGUF 不写 expert_used_count，但社区命名里 A3B 就是激活 3B，
+    比「读不到就按全量权重算」靠谱得多。
+    """
+    m = _ACTIVE_RE.search(str(text or ""))
+    return float(m.group(1)) if m else 0.0
 
 
 def quant_bpp(quant: str) -> float:
