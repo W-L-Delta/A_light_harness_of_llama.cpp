@@ -140,6 +140,14 @@
     });
   }
 
+  // 切换会话/工作区时清空待发附件（P2-17）：pendingAtts 是全局的，
+  // 不清的话在 A 会话挂的图会跟着发到 B 会话去。
+  function clearAttachments() {
+    if (!pendingAtts.length) return;
+    pendingAtts = [];
+    renderAttach();
+  }
+
   function downscale(file) {
     return new Promise((resolve) => {
       const fr = new FileReader();
@@ -307,6 +315,7 @@
   window.showImage = showImage;
   window.attachLabel = attachLabel;
   window.renderAttach = renderAttach;
+  window.clearAttachments = clearAttachments;
   window.downscale = downscale;
   window.uiLog = uiLog;
   window.isWinClient = isWinClient;

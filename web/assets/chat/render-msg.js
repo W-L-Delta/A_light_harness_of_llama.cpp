@@ -29,11 +29,13 @@
     return t.length > 16 ? t.slice(0, 15) + "…" : t;
   }
 
-  function addRow(role, text, images, files, reasoning, model) {
+  // opts.container：批量渲染时传入 DocumentFragment，避免每行都往已经挂载的线程里插
+  // （renderChat 一次插入并只滚一次；逐行 scrollBottom 在长会话里会强制 N 次重排）。
+  function addRow(role, text, images, files, reasoning, model, opts) {
     const row = document.createElement("div");
     row.className = "row " + role;
     const isUser = role === "user";
-    const userName = (state && state.settings && state.settings.userName) || "我";
+    const userName = (state && state.settings && state.settings.userName) || I18N.t("我");
     const label = isUser ? userName : shortModel(model);
     const av = isUser ? userAvatar() : modelAvatar(model);
     row.innerHTML = '<div class="av' + (isUser ? "" : " model") + '" title="'
@@ -68,8 +70,7 @@
       });
       bub.appendChild(box);
     }
-    $("thread").appendChild(row);
-    scrollBottom();
+    (opts && opts.container ? opts.container : $("thread")).appendChild(row);
     return bub;
   }
 
@@ -104,6 +105,18 @@
     const d = document.createElement("div");
     d.className = "interrupted-mark";
     d.textContent = interruptedNote(msg);
+    bub.appendChild(d);
+  }
+
+  // 请求失败（非用户中止）：气泡里显示落库的失败原因；刷新后按消息里的 failure 重画。
+  function failureNote(msg) {
+    return I18N.t("请求失败：{msg}", { msg: String((msg && msg.failure) || "").slice(0, 600) });
+  }
+  function appendFailureMark(bub, msg) {
+    if (!bub || !msg || bub.querySelector(".failure-mark")) return;
+    const d = document.createElement("div");
+    d.className = "failure-mark";
+    d.textContent = failureNote(msg);
     bub.appendChild(d);
   }
 
@@ -161,7 +174,8 @@
     let found = false;
     while (end < c.messages.length) {
       const m = c.messages[end];
-      if (m.role === "assistant" && m.interrupted) { end += 1; found = true; break; }
+      // 失败占位（failed）和中断占位（interrupted）都算这一轮的结尾，一起删掉
+      if (m.role === "assistant" && (m.interrupted || m.failed)) { end += 1; found = true; break; }
       end += 1;
     }
     if (!found) end = idx + 1;   // 没找到占位就只删提问，别把后面的正常轮次也带走
@@ -182,28 +196,36 @@
     const spd = Number(meta.spd) > 0 ? Number(meta.spd)
       : ((Number(meta.c) > 0 && ms > 0) ? (Number(meta.c) / (ms / 1000)) : 0);
     const spdTitle = Number(meta.spd) > 0
-      ? "completion ÷ 解码耗时（不含 prompt 预填充与工具往返）"
-      : "completion ÷ 本轮耗时（旧消息：可能含预填充）";
+      ? I18N.t("completion ÷ 解码耗时（不含 prompt 预填充与工具往返）")
+      : I18N.t("completion ÷ 本轮耗时（旧消息：可能含预填充）");
+    const pTok = Number(meta.p) || 0;
+    const cTok = Number(meta.c) || 0;
     const box = document.createElement("div");
     box.className = "amsg-meta";
     box.innerHTML =
-      '<button class="copy" type="button" title="复制这条回答的原文">⧉ 复制</button>'
+      '<button class="copy" type="button" title="' + esc(I18N.t("复制这条回答的原文")) + '">⧉ '
+      + esc(I18N.t("复制")) + "</button>"
       // 只有最后一条回答能重新生成/删除：中间的轮次一改，后面的对话和工具调用就接不上了
-      + (isLast ? '<button class="act regen" type="button" title="重新生成这条回答">↻ 重新生成</button>'
-                + '<button class="act del" type="button" title="删除这一轮（提问+回答）">✕ 删除本轮</button>' : "")
-      + (tok ? '<span class="tok" title="prompt ' + (Number(meta.p) || 0)
-              + " · completion " + (Number(meta.c) || 0) + '">⚡ ' + fmtTok(tok) + " tok</span>" : "")
-      + (spd ? '<span class="spd" title="' + spdTitle + '">' + spd.toFixed(1) + " tok/s</span>" : "")
+      + (isLast ? '<button class="act regen" type="button" title="' + esc(I18N.t("重新生成这条回答"))
+                  + '">↻ ' + esc(I18N.t("重新生成")) + "</button>"
+                + '<button class="act del" type="button" title="' + esc(I18N.t("删除这一轮（提问+回答）"))
+                  + '">✕ ' + esc(I18N.t("删除本轮")) + "</button>" : "")
+      + (tok ? '<span class="tok" title="' + esc(I18N.t("prompt {p} · completion {c}", { p: pTok, c: cTok }))
+              + '">⚡ ' + fmtTok(tok) + " tok</span>" : "")
+      + (spd ? '<span class="spd" title="' + esc(spdTitle) + '">' + spd.toFixed(1) + " tok/s</span>" : "")
       + '<span class="spacer"></span>'
-      + (meta.at ? '<span class="atime" title="回答完成时间">' + fmtClock(meta.at) + "</span>" : "");
+      + (meta.at ? '<span class="atime" title="' + esc(I18N.t("回答完成时间")) + '">' + fmtClock(meta.at) + "</span>" : "");
     const btn = box.querySelector(".copy");
     if (btn) {
       btn.addEventListener("click", async () => {
         const ok = await copyText(text);
         btn.classList.toggle("ok", ok);
-        btn.textContent = ok ? "✓ 已复制" : "× 复制失败";
+        btn.textContent = ok ? "✓ " + I18N.t("已复制") : "× " + I18N.t("复制失败");
         clearTimeout(btn._t);
-        btn._t = setTimeout(() => { btn.textContent = "⧉ 复制"; btn.classList.remove("ok"); }, 1500);
+        btn._t = setTimeout(() => {
+          btn.textContent = "⧉ " + I18N.t("复制");
+          btn.classList.remove("ok");
+        }, 1500);
       });
     }
     const regen = box.querySelector(".regen");
@@ -223,15 +245,15 @@
       const btn = document.createElement("button");
       btn.className = "code-copy";
       btn.type = "button";
-      btn.textContent = "复制";
+      btn.textContent = I18N.t("复制");
       btn.title = I18N.t("复制这段代码");
       btn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         const ok = await copyText(code.textContent.replace(/\n$/, ""));
         btn.classList.toggle("ok", ok);
-        btn.textContent = ok ? "已复制" : "失败";
+        btn.textContent = ok ? I18N.t("已复制") : I18N.t("复制失败");
         clearTimeout(btn._t);
-        btn._t = setTimeout(() => { btn.textContent = "复制"; btn.classList.remove("ok"); }, 1400);
+        btn._t = setTimeout(() => { btn.textContent = I18N.t("复制"); btn.classList.remove("ok"); }, 1400);
       });
       pre.appendChild(btn);
     });
@@ -276,7 +298,7 @@
     save();
     renderChat();
     if (typeof refreshCtx === "function") refreshCtx();
-    toast("已删除这一轮");
+    toast(I18N.t("已删除这一轮"));
   }
 
   // 这个会话里参与过的模型（去重，含当前选中的）
@@ -292,6 +314,12 @@
       // 让模型知道这一轮没说完：半截回答后面补一句说明，空回答就只留占位
       const base = String(m.content || "").trim();
       const note = "（用户中断了这一轮，上面的回答没有写完）";
+      return { role: "assistant", content: base ? base + "\n\n" + note : note };
+    }
+    if (m.role === "assistant" && m.failed) {
+      // 请求失败落库的占位：把失败原因简要告诉模型，避免历史里出现一条空回答
+      const base = String(m.content || "").trim();
+      const note = "（上一次生成请求失败：" + String(m.failure || "").slice(0, 200) + "）";
       return { role: "assistant", content: base ? base + "\n\n" + note : note };
     }
     if (m.role === "assistant" && m.tool_calls) {
@@ -316,11 +344,17 @@
       box.innerHTML = '<div class="empty"><b>开始新的对话</b></div>';
       return;
     }
+    // 批量插入（P2-12）：行先进 DocumentFragment，末尾一次 append + 一次滚到底，
+    // 不再每加一行就强制 scrollBottom（长会话/长回答会让滚动和布局反复抖动）。
+    const frag = document.createDocumentFragment();
     c.messages.forEach((m, i) => {
       if (m.role === "tool" || m.role === "system") return;
       const hasText = !!(m.content && m.content.trim());
       const bub = (m.tool_calls && !hasText && !m.reasoning)
-        ? null : addRow(m.role, m.content, m.images, m.files, m.reasoning, m.model || c.model || "");
+        ? null : addRow(m.role, m.content, m.images, m.files, m.reasoning, m.model || c.model || "",
+                        { container: frag });
+      // 失败原因要显示在用量条上面（P2-9）：刷新后仍能一眼看到「为什么没回答」
+      if (bub && m.failed) appendFailureMark(bub, m);
       // 历史回答：用量条跟思考过程一样从消息里恢复（只有最后一条显示重新生成/删除）；
       // 被中断的那条不提供重新生成，删除入口放在对应的提问上
       if (bub && m.role === "assistant" && m.meta) {
@@ -328,14 +362,16 @@
       }
       if (bub && m.role === "user") appendUserMeta(bub, m);
       if (bub && m.interrupted) appendInterruptedMark(bub, m);
-      if (m.role === "assistant" && Array.isArray(m.created)) m.created.forEach((f) => renderFilePill($("thread"), f));
+      if (m.role === "assistant" && Array.isArray(m.created)) m.created.forEach((f) => renderFilePill(frag, f));
       if (m.tool_calls) {
         m.tool_calls.forEach((tc) => {
           const tr = c.messages.slice(i + 1).find((x) => x.role === "tool" && x.tool_call_id === tc.id);
-          renderTrace(bub, tc, tr ? tr.content : "");
+          renderTrace(bub, tc, tr ? tr.content : "", frag);
         });
       }
     });
+    box.appendChild(frag);
+    scrollBottom();
   }
   function scrollBottom() { const c = $("chatScroll"); if (c) c.scrollTop = c.scrollHeight; }
 
@@ -349,6 +385,8 @@
   window.appendMsgMeta = appendMsgMeta;
   window.appendUserMeta = appendUserMeta;
   window.appendInterruptedMark = appendInterruptedMark;
+  window.failureNote = failureNote;
+  window.appendFailureMark = appendFailureMark;
   window.deleteInterruptedTurn = deleteInterruptedTurn;
   window.enhanceCode = enhanceCode;
   window.clipToolOutput = clipToolOutput;

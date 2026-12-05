@@ -203,6 +203,27 @@ check("decodeTps 不把工具/预填充时间算进分母", () => {
   assert.ok(decode > naive * 5, `decode=${decode} naive=${naive}`);
 });
 
+// ---- isAbortError / abortError：中止判定的唯一入口（P2-10） ----
+check("isAbortError 认 AbortError", () => {
+  const e = new Error("x");
+  e.name = "AbortError";
+  assert.strictEqual(P.isAbortError(e), true);
+  assert.strictEqual(P.isAbortError(P.abortError("stop")), true);
+});
+check("isAbortError 不认普通错误/空值", () => {
+  assert.strictEqual(P.isAbortError(new Error("HTTP 500")), false);
+  assert.strictEqual(P.isAbortError(null), false);
+  assert.strictEqual(P.isAbortError(undefined), false);
+  assert.strictEqual(P.isAbortError("AbortError"), false);
+});
+check("abortError 构造带 name 的错误", () => {
+  const e = P.abortError("自定义");
+  assert.strictEqual(e.name, "AbortError");
+  assert.strictEqual(e.message, "自定义");
+  assert.strictEqual(typeof e.stack, "string");
+  assert.strictEqual(P.abortError().message, "aborted");
+});
+
 if (process.exitCode) {
   console.error(`\n有断言失败（通过 ${passed} 项）`);
 } else {

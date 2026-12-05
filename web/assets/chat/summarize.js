@@ -8,7 +8,10 @@
 
   // 摘要 [from, upto) 这一段。第一次 from=0；之后只把新增的那段并进已有摘要，
   // 避免每轮都把整段历史重新压一遍（那是「越用越慢」的直接原因）。
-  async function summarizeHistory(convRef, from, upto) {
+  // signal：发送流程里点「停止」要能连带取消摘要请求（以前 fetch 不带 signal，
+  // 摘要阶段点停止没反应，还会在 await 之后补一条空的「用户中断」占位）。
+  async function summarizeHistory(convRef, from, upto, signal) {
+    if (signal && signal.aborted) throw abortError("aborted");
     const older = convRef.messages.slice(from, upto)
       .filter((m) => m.role === "user" || m.role === "assistant");
     if (!older.length) return "";
@@ -29,9 +32,12 @@
     const r = await fetch(currentBase() + "/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: signal || undefined,
     });
+    if (signal && signal.aborted) throw abortError("aborted");
     if (!r.ok) throw new Error("HTTP " + r.status);
     const j = await r.json();
+    if (signal && signal.aborted) throw abortError("aborted");
     return ((j.choices || [])[0] || {}).message?.content?.trim() || "";
   }
 
@@ -76,7 +82,10 @@
     }
   }
 
-  async function maybeSummarize(convRef) {
+  // 发送前的自动摘要。signal 由发送流程传入：用户点停止时这里要立刻中断，
+  // 且每个 await 之后都不能继续往后走（否则会在已中止的请求上继续拼 payload）。
+  async function maybeSummarize(convRef, signal) {
+    const checkAbort = () => { if (signal && signal.aborted) throw abortError("aborted"); };
     if (chatCfg.summarize === false) return "";
     const keep = Math.max(1, Number(chatCfg.sum_keep) || 4);
     const need = Number(chatCfg.sum_threshold) || 0.5;
@@ -85,14 +94,20 @@
     const from = ctxCut(convRef);
     if (cut <= from) return convRef.summary || "";   // 没有新的可压，别重复调用模型
     try {
-      const sum = await summarizeHistory(convRef, from, cut);
+      checkAbort();
+      const sum = await summarizeHistory(convRef, from, cut, signal);
+      checkAbort();                                    // await 之后：用户可能刚点停止
       if (sum) {
         applySummary(convRef, sum, cut);
-        try { await flush(true); } catch (e) {}   // 摘要立即落盘，不等 500ms 防抖
+        try { await flush(true); } catch (e) {}        // 摘要立即落盘，不等 500ms 防抖
+        checkAbort();
         refreshCtx();
       }
       return sum || convRef.summary || "";
     } catch (e) {
+      // 中止必须继续往上抛：发送流程要靠它判断「这一轮没真正开始」，
+      // 不能吞掉后当成摘要失败返回旧摘要继续发请求。
+      if (isAbortError(e)) throw e;
       return convRef.summary || "";
     }
   }

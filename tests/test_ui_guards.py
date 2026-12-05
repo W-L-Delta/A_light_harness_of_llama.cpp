@@ -195,7 +195,8 @@ class QueueTest(unittest.TestCase):
     def test_send_accepts_queue_payload(self):
         tools = (ROOT / "web/assets/chat/tools.js").read_text(encoding="utf-8")
         self.assertIn("fromQueue", tools)
-        self.assertIn("queueAfterTurn(aborted)", tools)
+        # P2-16：队列钩子必须带「这一轮所属会话 id」和 failed 标记，不能拿当前会话顶替
+        self.assertIn("queueAfterTurn(aborted, convRef.id, failed)", tools)
 
     def test_backend_persists_queue(self):
         sess = (ROOT / "panel/core/panelsess.py").read_text(encoding="utf-8")

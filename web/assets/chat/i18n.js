@@ -291,4 +291,23 @@ I18N.register({
   "删除本轮": "Delete this turn",
   "没有可用的模型": "No model available",
   "正在连接模型…": "Connecting to model…",
+  // ---- P2-9/12/13/15/16/19：失败落库、流式思考、键盘提示、回答底栏、队列 ----
+  "思考中…": "Thinking…",
+  "请求失败，已记录在会话里（可重新生成或删除这一轮）":
+    "Request failed; saved in this chat (you can regenerate or delete this turn).",
+  "看起来是模型输出被截断（单次生成上限 {n} token），工具调用参数不完整。可以把任务拆小（例如分章写入），或在设置里调大 max_tokens。":
+    "The model output looks truncated (max {n} tokens per reply), so the tool call arguments are incomplete. Split the task (e.g. write chapter by chapter) or raise max_tokens in Settings.",
+  "复制这条回答的原文": "Copy the original text of this answer",
+  "重新生成这条回答": "Regenerate this answer",
+  "删除这一轮（提问+回答）": "Delete this turn (question + answer)",
+  "prompt {p} · completion {c}": "prompt {p} · completion {c}",
+  "completion ÷ 解码耗时（不含 prompt 预填充与工具往返）":
+    "completion ÷ decode time (excludes prompt prefill and tool round-trips)",
+  "completion ÷ 本轮耗时（旧消息：可能含预填充）":
+    "completion ÷ turn time (legacy message: may include prefill)",
+  "回答完成时间": "Answer completed at",
+  "已删除这一轮": "Removed this turn",
+  "会话：{name}": "Conversation: {name}",
+  "这条排队消息没有发出去，已放回队列":
+    "This queued message was not sent; it has been put back in the queue.",
 });

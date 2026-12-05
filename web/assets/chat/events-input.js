@@ -104,11 +104,11 @@
   $("input").addEventListener("paste", async (e) => {
     const cd = e.clipboardData || {};
     try {
+      // 调试埋点只记类型/数量：剪贴板正文和 file:// 路径可能含隐私（P2-11），
+      // 以前把前 120 字 POST 到 panel/data/ui-debug.log，浏览器里谁都可能看到。
       const types = cd.types ? Array.from(cd.types) : [];
       uiLog("paste types=" + JSON.stringify(types) +
-            " files=" + (cd.files ? cd.files.length : 0) +
-            " uri=" + JSON.stringify((cd.getData && (cd.getData("text/uri-list") || "")) || "").slice(0, 120) +
-            " text=" + JSON.stringify(((cd.getData && cd.getData("text")) || "").slice(0, 120)));
+            " files=" + (cd.files ? cd.files.length : 0));
     } catch (err) {}
     let files = Array.from(cd.items || [])
       .filter((i) => i.kind === "file" && (i.type || "").startsWith("image/"))
@@ -156,10 +156,10 @@
     const dt = e.dataTransfer;
     if (!dt) return;
     try {
+      // 同上：拖放埋点也只记类型/数量，不把文件名之外的正文/URI 写进日志（P2-11）
       const types = dt.types ? Array.from(dt.types) : [];
       uiLog("drop types=" + JSON.stringify(types) +
-            " files=" + (dt.files ? dt.files.length : 0) +
-            " uri=" + JSON.stringify((dt.getData && (dt.getData("text/uri-list") || "")) || "").slice(0, 120));
+            " files=" + (dt.files ? dt.files.length : 0));
     } catch (err) {}
     if (dt.files && dt.files.length) {
       e.preventDefault();

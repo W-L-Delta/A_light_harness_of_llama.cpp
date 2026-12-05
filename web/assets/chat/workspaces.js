@@ -255,6 +255,7 @@
     state.workspaces.push(w);
     state.activeWs = w.id;
     state.activeConv = w.convs[0].id;
+    clearAttachments();   // 新工作区/新会话：旧会话的待发附件不能带过来（P2-17）
     return w;
   }
 
@@ -344,6 +345,7 @@
     state.workspaces.push(w);
     state.activeWs = w.id;
     state.activeConv = w.convs[0].id;
+    clearAttachments();   // 新建工作区会切到新会话：旧会话的待发附件不能带过来（P2-17）
     save();
     renderAll();
     return w;
