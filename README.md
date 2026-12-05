@@ -266,8 +266,10 @@ cp -a "$tmp"/*/. ~/llama-local/
 ```bash
 # 指定后端（cuda / vulkan / rocm / cpu）
 bash scripts/setup-linux.sh --backend vulkan
-# 只装环境，不动 systemd
+# 只装环境 + 桌面入口，不动 systemd
 bash scripts/setup-linux.sh --no-service
+# 连桌面入口也不装
+bash scripts/setup-linux.sh --no-service --no-desktop
 # 先看它会做什么
 bash scripts/setup-linux.sh --dry-run
 ```

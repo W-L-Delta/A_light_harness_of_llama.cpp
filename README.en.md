@@ -224,8 +224,10 @@ git clone -b linux --depth 1 https://github.com/W-L-Delta/llama-local-light-harn
 ```bash
 # pick a backend (cuda / vulkan / rocm / cpu)
 bash scripts/setup-linux.sh --backend vulkan
-# set up the environment only, leave systemd alone
+# set up the environment + desktop entry only, leave systemd alone
 bash scripts/setup-linux.sh --no-service
+# skip the desktop entry too
+bash scripts/setup-linux.sh --no-service --no-desktop
 # just see what it would do
 bash scripts/setup-linux.sh --dry-run
 ```
