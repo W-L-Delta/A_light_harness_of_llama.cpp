@@ -253,17 +253,22 @@ bash scripts/setup-linux.sh --dry-run
 
 > `scripts/linux/` keeps only three development/self-check scripts (`run.sh`, `06-check-server.sh`, `26-update-ui.sh`).
 > The other 24 numbered scripts were written for the author's environment during development/troubleshooting (`~/WinD`, `~/llama-ui`, fixed model names) and now live in `scripts/linux/legacy/`.
-> Regular users don't need them and shouldn't run them directly; day to day you only use `setup-linux.sh`, `open-panel.sh` and `start-llama.sh`.
+> Regular users don't need them and shouldn't run them directly; day to day you manage the service through `setup-linux.sh`, `open-panel.sh` and `systemctl --user …` — `start-llama.sh` is only for sessions without systemd (SSH / containers) or troubleshooting.
 
 After installing:
 
 ```bash
 cd ~/llama-local
-./scripts/start-llama.sh          # start the inference service
-./scripts/open-panel.sh           # open the UI (makes sure the panel is running)
-./scripts/start-llama.sh --status # status
-systemctl --user status tlh-server
+systemctl --user start tlh-server   # start the inference service (install only enables it)
+./scripts/open-panel.sh             # open the UI (makes sure the panel is running)
+systemctl --user status tlh-server  # status; restart after switching models / changing launch args
 ```
+
+> The service is owned by the systemd user unit `tlh-server`; **do not** start it manually with
+> `./scripts/start-llama.sh` — the two processes fight over port 8080 and the unit's
+> `Restart=on-failure` pulls it back. Switch models from the console (Apply & restart) or run
+> `systemctl --user restart tlh-server`; the script's `--stop/--switch/--restart` now goes through
+> systemd as well when the unit is active.
 
 Linux still keeps: tool approvals, trust levels, theming / chat backgrounds, Markdown / KaTeX, image paste (browser capabilities).
 The default browser entry point has no native-window chrome (dark title bar, window-size memory); if you want a window, run the optional GTK shell manually
