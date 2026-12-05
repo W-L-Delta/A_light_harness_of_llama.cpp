@@ -42,8 +42,6 @@
       + (v === cur.ctx_per ? " selected" : "") + ">" + (v / 1024) + "K</option>").join("");
     const sesOpts = [1, 2, 3, 4].map((v) => '<option value="' + v + '"'
       + (v === cur.sessions ? " selected" : "") + ">" + (v === 1 ? esc(T("1（单会话）")) : esc(T("{n} 个", { n: v }))) + "</option>").join("");
-    const toolsOpts = [["off", "关闭"], ["read", "只读"], ["write", "可写"], ["full", "可执行"]]
-      .map(([v, l]) => '<option value="' + v + '"' + (v === cur.tools_level ? " selected" : "") + ">" + esc(T(l)) + "</option>").join("");
     const purposes = REC_PURPOSES.map(([v, l]) => '<label class="rec-opt' + (cur.purposes.indexOf(v) >= 0 ? " on" : "")
       + '"><input type="checkbox" name="recP" value="' + v + '"' + (cur.purposes.indexOf(v) >= 0 ? " checked" : "")
       + ">" + esc(T(l)) + "</label>").join("");
@@ -64,7 +62,6 @@
       + (vDisabled ? " disabled" : "") + "> " + esc(T("图片")) + "</label>"
       + '<label class="rec-opt' + (cur.web ? " on" : "") + '"><input type="checkbox" id="recWeb"'
       + (cur.web ? " checked" : "") + "> " + esc(T("联网")) + "</label></div></div>"
-      + '<div><div class="rec-q">' + esc(T("工具权限上限")) + '</div><select id="recTools">' + toolsOpts + "</select></div>"
       + '<div class="full"><details><summary class="rec-q" style="cursor:pointer">' + esc(T("高级：KV 量化 / extra_args")) + '</summary>'
       + '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">'
       + '<label class="rec-row">KV <select id="recKv">' + REC_KV.map((v) => '<option value="' + v + '"'
@@ -97,7 +94,7 @@
       ctx_per: nearestCtx(Number(m.ctx) || 32768),
       sessions: Math.max(1, Math.min(4, Number(m.parallel) || 1)),
       offload: true, vision: !!m.vision, web: m.web !== false,
-      tools_level: m.tools_level || "read", kv: "auto", extra: m.extra_args || "",
+      kv: "auto", extra: m.extra_args || "",
     };
     $("#recTitle").textContent = (m.label || state.selected)
       + T("（{section}）", { section: m.section || state.selected });
@@ -121,14 +118,12 @@
       offload: $("#recOffload").checked,
       vision: visionEl ? visionEl.checked : false,
       web: $("#recWeb").checked,
-      tools_level: $("#recTools").value,
       kv: $("#recKv").value,
       extra: $("#recExtra").value.trim(),
     };
   }
 
   const REC_SHOW = {
-    tools_level: { off: "关闭", read: "只读", write: "可写", full: "可执行" },
     vision: { true: "开", false: "关" },
     web: { true: "开", false: "关" },
     flash_attn: { on: "开", off: "关" },
@@ -174,7 +169,6 @@
       ["cache_type_v", "KV V", "kv"],
       ["flash_attn", "Flash Attn", "fa"],
       ["max_tokens", "max_tokens", "number"],
-      ["tools_level", T("工具上限"), "tools"],
       ["vision", T("视觉"), "bool"],
       ["web", T("联网"), "bool"],
     ];
@@ -244,7 +238,7 @@
   function recBackToForm() {
     const cur = recLast || {
       purposes: ["chat"], quality: 60, ctx_per: 32768, sessions: 1, offload: true,
-      vision: false, web: false, tools_level: "read", kv: "auto", extra: "",
+      vision: false, web: false, kv: "auto", extra: "",
     };
     $("#recBody").innerHTML = recFormHtml(cur, recCard());
     bindRecForm();

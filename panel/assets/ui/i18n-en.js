@@ -265,7 +265,6 @@ window.UI_I18N_EN = {
   "允许溢出到内存（慢一点但跑得起来）": "Allow spilling into RAM (slower but it runs)",
   "能力开关": "Capability toggles",
   "图片": "Images",
-  "工具权限上限": "Tool permission ceiling",
   "只读": "Read-only",
   "可写": "Writable",
   "可执行": "Executable",
@@ -311,8 +310,15 @@ window.UI_I18N_EN = {
   "实测（近似配置）": "measured (similar config)",
   "探测不到显存": "VRAM not detected",
 
-  // ---------------- 信任等级 ----------------
+  // ---------------- 权限与信任 ----------------
+  "模型权限": "Model permissions",
   "模型信任等级": "Model trust level",
+  "工具权限上限": "Tool permission ceiling",
+  "工具权限已改：{label}": "Tool permission changed: {label}",
+  "只对这张卡生效：只读 = 只能读文件，可写 = 能改文件，可执行 = 能跑命令":
+    "Applies to this card only: read = read files, write = modify files, full = run commands",
+  "信任等级决定问不问、能连用几步；工具权限上限决定这张卡最多能用哪些工具。":
+    "Trust decides whether to ask and how many steps can run; the tool ceiling decides which tools this card may use at all.",
   "保守": "Conservative",
   "标准": "Standard",
   "宽松": "Lenient",
@@ -380,6 +386,14 @@ window.UI_I18N_EN = {
   "可回收缓存 {gb} GB：mmap 的模型文件算在这里，需要内存时会自动让出": "Reclaimable cache {gb} GB: mmap'd model files count here and are released when memory is needed",
   "systemd 已启用": "enabled in systemd",
   "systemd 未启用": "not enabled in systemd",
+  "未安装": "not installed",
+  "不可用": "unavailable",
+  "systemd 用户单元 tlh-server 未安装或不可用：先跑 scripts/setup-linux.sh":
+    "The tlh-server systemd user unit is missing or unusable: run scripts/setup-linux.sh first",
+  "保活：登录时由 systemd 用户单元拉起": "Keep-alive: started at login by the systemd user unit",
+  "（已启用）": " (enabled)",
+  "（未启用：systemctl --user enable tlh-server）": " (disabled: systemctl --user enable tlh-server)",
+  "\n当前状态：{state}": "\nCurrent state: {state}",
   "未注册": "not registered",
   "无法查询": "unavailable",
   "已启用": "Enabled",

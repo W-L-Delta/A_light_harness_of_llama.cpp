@@ -34,7 +34,6 @@ from core.recommend import (
 )
 from models import (
     SAMPLING_KEYS,
-    TOOL_LEVELS,
     as_int,
     all_roles,
     build_models,
@@ -287,9 +286,6 @@ def recommend_card(payload: dict) -> dict:
     offload_ok = bool(ans.get("offload"))
     want_vision = bool(ans.get("vision"))
     want_web = bool(ans.get("web"))
-    tools_level = str(ans.get("tools_level") or "read").strip().lower()
-    if tools_level not in TOOL_LEVELS:
-        tools_level = "read"
 
     notes = []
     ctx_train = int(meta.get("ctx_train") or 0)
@@ -321,14 +317,13 @@ def recommend_card(payload: dict) -> dict:
             "extra_args": cur.get("extra_args") or "",
             "vision": "true" if cur["vision"] else "false",
             "web": "true" if cur["web"] else "false",
-            "tools_level": cur["tools_level"],
         }
         return {
             "role": role,
             "label": info.get("label") or role,
             "answers": {"purposes": purposes, "quality": quality, "ctx_per": ctx_per,
                         "sessions": sessions, "offload": offload_ok,
-                        "vision": want_vision, "web": want_web, "tools_level": tools_level},
+                        "vision": want_vision, "web": want_web},
             "hardware": hw,
             "gguf": meta,
             "current": dict(keep),
@@ -441,7 +436,6 @@ def recommend_card(payload: dict) -> dict:
         "extra_args": extra,
         "vision": "true" if vision else "false",
         "web": "true" if want_web else "false",
-        "tools_level": tools_level,
     }
     proposed.update(profile["sampling"])
 
@@ -458,7 +452,7 @@ def recommend_card(payload: dict) -> dict:
         "label": info.get("label") or role,
         "answers": {"purposes": purposes, "quality": quality, "ctx_per": ctx_per,
                     "sessions": sessions, "offload": offload_ok,
-                    "vision": vision, "web": want_web, "tools_level": tools_level},
+                    "vision": vision, "web": want_web},
         "hardware": hw,
         "gguf": meta,
         "current": {
@@ -472,7 +466,6 @@ def recommend_card(payload: dict) -> dict:
             "extra_args": cur.get("extra_args") or "",
             "vision": "true" if cur["vision"] else "false",
             "web": "true" if cur["web"] else "false",
-            "tools_level": cur["tools_level"],
             **{k: (info.get("sampling") or {}).get(k, "") for k in SAMPLING_KEYS},
         },
         "proposed": proposed,
@@ -528,9 +521,6 @@ def apply_recommend(payload: dict) -> dict:
     fa = "on" if str(p.get("flash_attn") or "on").lower() in ("on", "true", "1", "yes") else "off"
     vision = "true" if str(p.get("vision") or "false").lower() in ("true", "1", "yes", "on") else "false"
     web = "true" if str(p.get("web") or "false").lower() in ("true", "1", "yes", "on") else "false"
-    tools_level = str(p.get("tools_level") or "off").lower()
-    if tools_level not in TOOL_LEVELS:
-        tools_level = "off"
     if vision == "true" and not (build_models(values).get(role) or {}).get("vision_ok"):
         raise ValueError("这张卡没有可用的 mmproj，不能开视觉")
 
@@ -544,7 +534,6 @@ def apply_recommend(payload: dict) -> dict:
         "parallel": str(parallel),
         "vision": vision,
         "web": web,
-        "tools_level": tools_level,
         "extra_args": str(p.get("extra_args") or "").replace("\n", " ").strip(),
     }}
     for key in SAMPLING_KEYS:
