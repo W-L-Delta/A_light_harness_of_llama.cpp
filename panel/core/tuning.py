@@ -16,10 +16,12 @@ from config import (ROOT, parse_conf, cfg_get, backup_conf, update_conf,
                      resolve_path)
 from core.bench import load_bench, save_bench  # noqa: F401  re-export：app/ops 仍从 core.tuning 导入
 from core.gguf import gguf_meta
-from core.panelhwinfo import gpu_info, gpu_process_mem, memory_channels, memory_info
-from core.panelpaths import log
-from core.panelproc import CACHE_TYPES, pool_cfg, pool_instance_info
+from core.panelhwinfo import (gpu_info, gpu_process_mem, memory_channels, memory_info,
+                              process_names)
+from core.panelpaths import IS_WIN, PID_FILE, log
+from core.panelproc import CACHE_TYPES, pid_alive, pool_cfg, pool_instance_info
 from core.panelsess import web_cfg
+from core.systemd import unit_state
 from core.recommend import (
     active_weights_mb,
     compute_buffer_mb,
@@ -40,40 +42,136 @@ from models import (
     image_size,
 )
 
-def foreign_vram_mb(procs: dict) -> tuple[int, list]:
-    """非 llama-server 进程占的显存（游戏、浏览器、桌面色偏等）。
+def _proc_pid(key) -> int:
+    """进程表 key → 正整数 PID；不是数字（旧式 name→MiB）返回 0。"""
+    try:
+        pid = int(key)
+    except (TypeError, ValueError):
+        return 0
+    return pid if pid > 0 else 0
+
+
+def foreign_vram_mb(procs: dict, exclude_pids=(), names: dict | None = None) -> tuple[int, list]:
+    """非本机 llama-server 进程占的显存（游戏、浏览器、桌面色偏等）。
+
+    ``procs`` 是 ``gpu_process_mem()`` 返回的 **pid→MiB**；``exclude_pids`` 是本机
+    当前 llama-server 的 PID 集合（单实例 + 常驻池所有 running 实例）。以前按名字
+    筛 ``llama-server``，可 nvidia-smi 给的是 PID 表、名字根本不在 key 里，于是服务
+    自己的显存被当成「其它程序」重复扣掉两次。
+
+    ``names`` 是 pid→进程名，仅用于界面展示；拿不到名字时 ``name`` 留空（前端显示
+    「PID n」），绝不把纯数字 PID 当程序名。
 
     这些占用不会随「应用并重启」释放，必须从预算里扣掉；而 llama-server
     自己占的那部分会在重启时先释放，所以不扣——两种模式都适用。
     """
-    total, names = 0, []
-    for name, mb in (procs or {}).items():
-        low = str(name).lower()
-        if "llama-server" in low or "llama_server" in low:
+    exclude = set()
+    for raw in exclude_pids or ():
+        pid = _proc_pid(raw)
+        if pid:
+            exclude.add(pid)
+    names = names or {}
+    total, rows = 0, []
+    for key, mb in (procs or {}).items():
+        pid = _proc_pid(key)
+        if pid and pid in exclude:
             continue
-        mb = int(mb or 0)
+        try:
+            mb = int(mb or 0)
+        except (TypeError, ValueError):
+            continue
         if mb <= 0:
             continue
+        name = ""
+        if pid:
+            name = str(names.get(pid) or names.get(str(pid)) or "")
+        elif isinstance(key, str):
+            # 兼容旧式 name→MiB 调用：key 本身就是程序名（不作为 PID 排除的依据）
+            name = key.strip()
+            low = name.lower()
+            if "llama-server" in low or "llama_server" in low:
+                continue
         total += mb
-        names.append({"name": str(name), "mb": mb})
-    names.sort(key=lambda x: -x["mb"])
-    return total, names
+        rows.append({"pid": pid, "name": name, "mb": mb})
+    rows.sort(key=lambda x: -x["mb"])
+    return total, rows
+
+
+def _pid_is_llama_server(pid: int) -> bool:
+    """PID 文件可能是上次运行的残留：只认「活着、且确实是 llama-server」的 PID。
+
+    PID 会被复用；Linux 上再读一次 /proc/<pid>/comm 确认，Windows 侧只做存活检查
+    （与 ``ctl.resolve_pid_uptime`` 的口径一致）。
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or not pid_alive(pid):
+        return False
+    if IS_WIN:
+        return True
+    try:
+        comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+    return comm.lower().startswith("llama-server")
+
+
+def current_server_pids(values: dict, instances: dict | None = None) -> set[int]:
+    """本机当前 llama-server 的 PID 集合（用于从「其它程序占显存」里排除自己）。
+
+    来源与 ``ctl.resolve_pid_uptime`` 一致：
+    * 常驻池：所有 running 实例各自在 ``logs/llama-server-<port>.pid`` 里记了 PID；
+    * 单实例：启动脚本写的 ``logs/llama-server.pid``（systemd 前台启动也会写）；
+      PID 文件缺失/残留时，Linux 再问一次 systemd 单元的主进程。
+    """
+    pids: set[int] = set()
+    for inst in (instances or {}).values():
+        if not inst.get("running"):
+            continue
+        try:
+            pid = int(inst.get("pid") or 0)
+        except (TypeError, ValueError):
+            pid = 0
+        if pid > 0:
+            pids.add(pid)
+    try:
+        pid = int(PID_FILE.read_text(encoding="utf-8-sig").strip())
+    except (OSError, ValueError):
+        pid = 0
+    if pid > 0 and _pid_is_llama_server(pid):
+        pids.add(pid)
+    if not IS_WIN and not pids:
+        try:
+            state = unit_state()
+        except Exception:  # noqa: BLE001
+            state = {}
+        try:
+            pid = int(state.get("main_pid") or 0)
+        except (TypeError, ValueError):
+            pid = 0
+        if state.get("active") == "active" and pid > 0:
+            pids.add(pid)
+    return pids
 
 
 def hardware_snapshot(exclude_role: str = "") -> dict:
     """探测硬件 + 算「这张卡能用多少显存」。
 
     口径：**总显存 − 别的常驻实例 − 非模型进程 − 预留**。
-    本卡自己正在跑的那份不加回也不扣掉——llama-server 进程的占用天然被
-    `foreign_vram_mb` 排除在外，而重启会先释放它，所以等价于「加回自己」。
+    本卡自己正在跑的那份不加回也不扣掉——本机 llama-server 的 PID 由
+    `current_server_pids` 按 PID 排除在外，而重启会先释放它，所以等价于「加回自己」。
     """
     values = parse_conf()
     gpu = gpu_info(force=True) or {}
     mem = memory_info(0) or {}
     total = int(gpu.get("total_mb") or 0)
     others = 0
+    instances: dict = {}
     if pool_cfg(values)["enabled"]:
-        for role, inst in pool_instance_info(values).items():
+        instances = pool_instance_info(values)
+        for role, inst in instances.items():
             if role == exclude_role or not inst.get("running"):
                 continue
             others += int(inst.get("vram_measured_mb") or inst.get("vram_mb")
@@ -82,7 +180,17 @@ def hardware_snapshot(exclude_role: str = "") -> dict:
         procs = gpu_process_mem() or {}
     except Exception:  # noqa: BLE001
         procs = {}
-    foreign, foreign_names = foreign_vram_mb(procs)
+    try:
+        own_pids = current_server_pids(values, instances)
+    except Exception:  # noqa: BLE001  探测失败不能把推荐打挂
+        own_pids = set()
+    wanted = [pid for pid in map(_proc_pid, (procs or {}))
+              if pid and pid not in own_pids]
+    try:
+        proc_names = process_names(wanted) if wanted else {}
+    except Exception:  # noqa: BLE001
+        proc_names = {}
+    foreign, foreign_names = foreign_vram_mb(procs, exclude_pids=own_pids, names=proc_names)
     try:
         ch = memory_channels()
     except Exception:  # noqa: BLE001
@@ -143,9 +251,47 @@ PURPOSE_PROFILES = {
 PURPOSE_ORDER = ("code", "translate", "longtext", "rp", "chat")
 
 
+_INT_TOKEN_RE = re.compile(r"^[+-]?\d+$")
+
+
 def _extra_without_nmoe(text: str) -> str:
-    return " ".join(t for t in str(text or "").split()
-                    if not t.startswith("--n-cpu-moe") and not t.startswith("--cpu-moe"))
+    """删掉 extra_args 里的 ``--n-cpu-moe`` / ``--cpu-moe``（包括它们带的数值）。
+
+    以前只按 token 前缀删 flag，``--n-cpu-moe 37`` 会留下孤立的 ``37``；第二次
+    推荐把它一起写回去（``"37 --n-cpu-moe 37"``），启动脚本按空白切分后
+    llama-server 把 ``37`` 当未知参数直接退出。这里按「flag + 可选值」消费 token。
+    """
+    tokens = str(text or "").split()
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        low = tokens[i].lower()
+        if low == "--n-cpu-moe":
+            # 空格形式的 ``--n-cpu-moe 37``：下一个 token 是整数就一起吃掉；
+            # 不是整数（配置写坏了/后面紧跟别的 flag）就只删 flag，别误删参数
+            if i + 1 < len(tokens) and _INT_TOKEN_RE.match(tokens[i + 1]):
+                i += 2
+            else:
+                i += 1
+            continue
+        if low.startswith("--n-cpu-moe=") or low.startswith("--cpu-moe=") or low == "--cpu-moe":
+            # 等号形式 ``--n-cpu-moe=37`` 是单个 token；``--cpu-moe`` 是布尔 flag
+            i += 1
+            continue
+        out.append(tokens[i])
+        i += 1
+    return " ".join(out)
+
+
+def _extra_with_moe(extra: str, nmoe: int) -> str:
+    """清掉旧的 CPU-MoE 参数后，按需写回唯一一个 ``--n-cpu-moe N``。
+
+    重复推荐必须幂等：先整段消费旧值，再写新值，不能残留旧数字或重复 flag。
+    """
+    cleaned = _extra_without_nmoe(extra)
+    if nmoe:
+        return (cleaned + f" --n-cpu-moe {int(nmoe)}").strip()
+    return cleaned
 
 
 def tuning_reference(role: str = "") -> dict:
@@ -391,9 +537,7 @@ def recommend_card(payload: dict) -> dict:
     if want_web and not web_cfg(values)["enabled"]:
         notes.append("全局联网默认是关的；这张卡会单独打开（全局只是默认值，卡上写了就按卡走）")
 
-    extra = _extra_without_nmoe(cur.get("extra_args") or "")
-    if nmoe:
-        extra = (extra + f" --n-cpu-moe {nmoe}").strip()
+    extra = _extra_with_moe(cur.get("extra_args") or "", nmoe)
 
     # 速度：优先用这张卡实测过的 tok/s（同一张卡，ctx 不同也给个数，只是标注出来）
     bench = load_bench().get(role) or {}

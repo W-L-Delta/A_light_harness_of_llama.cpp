@@ -157,8 +157,19 @@
       + (changed ? ' style="color:var(--accent)"' : "") + ">" + ctl + "</td></tr>";
   }
 
+  // 「其它程序占显存」明细：进程名来自 nvidia-smi/进程表，不可信，一律 esc；
+  // 拿不到名字时显示「PID n」，绝不把纯数字 PID 当程序名拼进 HTML
+  function recForeignDetail(procs) {
+    return (procs || []).slice(0, 3).map((x) => {
+      const name = x && x.name ? esc(String(x.name)) : esc("PID " + ((x && x.pid) || "?"));
+      const mb = (x && x.mb) || 0;
+      return name + " " + esc(String(mb));
+    }).join("、");
+  }
+
   function renderRecPreview(r) {
     const b = r.budget || {};
+    const foreignDetail = recForeignDetail(b.vram_foreign_procs);
     const p = r.proposed || {};
     const c = r.current || {};
     const rows = [
@@ -184,8 +195,7 @@
     const budget = '<div class="rec-budget">'
       + T("显存：<b>{total}</b> MiB 总 · 其它实例占 {others} · 其它程序占 {foreign} · 预留 {reserve} → 可用 <b>{avail}</b> MiB", {
         total: b.vram_total_mb, others: b.vram_others_mb,
-        foreign: (b.vram_foreign_mb || 0) + ((b.vram_foreign_procs || []).length
-          ? "（" + (b.vram_foreign_procs || []).slice(0, 3).map((x) => x.name + " " + x.mb).join("、") + "）" : ""),
+        foreign: (b.vram_foreign_mb || 0) + (foreignDetail ? "（" + foreignDetail + "）" : ""),
         reserve: b.reserve_mb, avail: b.available_mb,
       })
       + (b.vram_foreign_mb ? '<br><span style="color:var(--amber)">'
