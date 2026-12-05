@@ -188,9 +188,17 @@
     const fitsTxt = b.fits ? '<span style="color:#2fbf8f">' + esc(T("装得下")) + "</span>"
       : '<span style="color:var(--amber)">' + esc(T("装不下（会 OOM 或需要降配）")) + "</span>";
     const budget = '<div class="rec-budget">'
-      + T("显存：<b>{total}</b> MiB 总 · 其它实例占 {others} · 预留 {reserve} → 可用 <b>{avail}</b> MiB", {
-        total: b.vram_total_mb, others: b.vram_others_mb, reserve: b.reserve_mb, avail: b.available_mb,
-      }) + "<br>"
+      + T("显存：<b>{total}</b> MiB 总 · 其它实例占 {others} · 其它程序占 {foreign} · 预留 {reserve} → 可用 <b>{avail}</b> MiB", {
+        total: b.vram_total_mb, others: b.vram_others_mb,
+        foreign: (b.vram_foreign_mb || 0) + ((b.vram_foreign_procs || []).length
+          ? "（" + (b.vram_foreign_procs || []).slice(0, 3).map((x) => x.name + " " + x.mb).join("、") + "）" : ""),
+        reserve: b.reserve_mb, avail: b.available_mb,
+      })
+      + (b.vram_foreign_mb ? '<br><span style="color:var(--amber)">'
+        + esc(T("检测到其它程序占用显存：推荐按当前状态给出，可能偏小；关掉后再点一次更准。")) + "</span>" : "")
+      + '<br><span style="color:var(--dim2)">'
+      + esc(T("预算按点击时的瞬时状态计算，结果受当时开着什么程序影响。"))
+      + ' <button class="btn" id="recReprobe" type="button">' + esc(T("重新探测")) + "</button></span><br>"
       + T("本次占用（GPU 侧）：权重 {weights}/{weightsAll} + KV {kv}/{kvAll} + 缓冲 {buffer}", {
         weights: b.weights_gpu_mb, weightsAll: b.weights_mb, kv: b.kv_gpu_mb, kvAll: b.kv_mb, buffer: b.buffer_mb,
       })
@@ -223,6 +231,8 @@
       return;
     }
     $("#recBody").innerHTML = table + budget + why + notes;
+    const rb = $("#recReprobe");
+    if (rb) rb.onclick = recReprobe;
     $("#recFoot").innerHTML = '<button class="btn ghost" id="recBack">' + esc(T("返回修改")) + "</button>"
       + '<span class="spacer"></span>'
       + '<span class="hint">' + esc(T("只写配置，不重启")) + "</span>"
@@ -260,6 +270,24 @@
       toast(e.message, true);
     } finally {
       const b = $("#recNext");
+      if (b) b.disabled = false;
+    }
+  }
+
+  async function recReprobe() {
+    const btn = $("#recReprobe");
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api("/api/recommend", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: state.selected, answers: recLast || {} }),
+      });
+      recData = r;
+      renderRecPreview(r);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      const b = $("#recReprobe");
       if (b) b.disabled = false;
     }
   }
