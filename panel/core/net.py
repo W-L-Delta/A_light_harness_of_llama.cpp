@@ -117,6 +117,15 @@ def _blocked_ip_of(url: str) -> str:
     return ""
 
 
+def _refresh_header_url(value: str, base: str) -> str:
+    """解析 HTTP ``Refresh: 0; url=...`` 头，返回绝对 URL（没有则空串）。"""
+    raw = str(value or "")
+    m = re.search(r"url\s*=\s*([^;\"'\s]+)", raw, re.I)
+    if not m:
+        return ""
+    return urllib.parse.urljoin(base, m.group(1))
+
+
 def _peer_ip(resp) -> str:
     """取这次连接真正的对端 IP（HTTP / HTTPS 都能拿到）。"""
     sock = None
@@ -173,6 +182,16 @@ def _http_get(url: str, timeout: float | None = None, headers: dict | None = Non
             err = ValueError(f"HTTP {exc.code}：{cur}")
             err.body = err_body
             raise err
+        # HTTP Refresh 头也是浏览器会跟随的导航；无头渲染兜底会无视逐跳校验。
+        # 目标若解析到内网，直接按 SSRF 拒绝（web_fetch 不再进渲染/Jina）。
+        refresh = _refresh_header_url(resp.headers.get("Refresh") or "", cur)
+        if refresh:
+            try:
+                safe_url(refresh, trusted_local=trusted_local)
+            except SSRFBlocked:
+                raise
+            except ValueError:
+                pass
         # DNS 重绑定防护：连接建立后校验「真正连上的 IP」，
         # 防止 DNS 先返回公网 IP 骗过前置检查、真正连接时换成内网地址
         peer = _peer_ip(resp)

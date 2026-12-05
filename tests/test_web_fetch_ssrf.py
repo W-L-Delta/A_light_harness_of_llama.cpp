@@ -27,6 +27,13 @@ def _addrinfo(*ips):
 
 
 class MetaRefreshSsrfTest(unittest.TestCase):
+    def test_refresh_header_target_parsed(self):
+        self.assertEqual(net_mod._refresh_header_url("0; url=/next", "http://a.example/"),
+                         "http://a.example/next")
+        self.assertEqual(net_mod._refresh_header_url("5;url=https://b.example/x", "http://a/"),
+                         "https://b.example/x")
+        self.assertEqual(net_mod._refresh_header_url("", "http://a/"), "")
+
     def test_private_meta_refresh_detected(self):
         body = '<meta http-equiv="refresh" content="0;url=http://127.0.0.1:8090/">'
         self.assertTrue(fetch_mod._meta_refresh_to_private(body, "http://public.example/"))
