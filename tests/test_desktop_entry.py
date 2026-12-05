@@ -9,7 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_FILE = ROOT / "scripts" / "tlh.desktop"
-SETUP = (ROOT / "scripts" / "setup-linux.sh").read_text(encoding="utf-8")
+SETUP_FILE = ROOT / "scripts" / "setup-linux.sh"
+# main 分支没有这两个 Linux-only 文件：模块级读取要容错，否则还没走到 skipUnless 就 ImportError
+SETUP = SETUP_FILE.read_text(encoding="utf-8") if SETUP_FILE.exists() else ""
 
 
 @unittest.skipUnless(DESKTOP_FILE.exists(), "main 分支没有 Linux 桌面入口")
