@@ -185,8 +185,11 @@ def main():
         win = Gtk.Window(title=TITLE)
         win.set_default_size(1280, 860)
         win.set_wmclass(WMCLASS, WMCLASS)   # 让 Dock/任务栏认出这是同一个应用
-        icon = os.path.join(HERE, "icon.png")
-        if os.path.isfile(icon):
+        # 图标：优先外壳目录的 icon.png；没有就用仓库里的 app.png（和桌面入口同一张）
+        icon = next((p for p in (os.path.join(HERE, "icon.png"),
+                                 os.path.join(HERE, "..", "web", "assets", "app.png"))
+                     if os.path.isfile(p)), "")
+        if icon:
             try:
                 win.set_icon_from_file(icon)
             except Exception as e:
