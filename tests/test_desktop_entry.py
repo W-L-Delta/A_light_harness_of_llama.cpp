@@ -1,0 +1,41 @@
+# -*- coding: utf-8 -*-
+"""桌面入口：优先原生壳、失败退回浏览器，并且要真的装到桌面（2026-12-05）。
+
+旧版 `Exec` 直接指向 `open-panel.sh`（永远只有浏览器），`setup-linux.sh` 也只写
+`~/.local/share/applications`——GNOME 不把那里显示到桌面，用户删掉图标后就没了。
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DESKTOP_FILE = ROOT / "scripts" / "tlh.desktop"
+SETUP = (ROOT / "scripts" / "setup-linux.sh").read_text(encoding="utf-8")
+
+
+@unittest.skipUnless(DESKTOP_FILE.exists(), "main 分支没有 Linux 桌面入口")
+class DesktopEntryTest(unittest.TestCase):
+    def setUp(self):
+        self.desktop = DESKTOP_FILE.read_text(encoding="utf-8")
+        self.wrapper = (ROOT / "scripts" / "open-tlh.sh").read_text(encoding="utf-8")
+
+    def test_exec_points_to_wrapper(self):
+        self.assertIn("Exec=@ROOT@/scripts/open-tlh.sh", self.desktop)
+        self.assertIn("TryExec=@ROOT@/scripts/open-tlh.sh", self.desktop)
+        self.assertIn("StartupWMClass=tlh", self.desktop)
+        self.assertNotIn("Exec=@ROOT@/scripts/open-panel.sh", self.desktop)
+
+    def test_wrapper_prefers_shell_and_falls_back(self):
+        self.assertIn("shell/tlh_shell.py", self.wrapper)
+        self.assertIn("--check", self.wrapper)
+        self.assertIn("open-panel.sh", self.wrapper)
+        self.assertIn("pgrep -f", self.wrapper)
+
+    def test_installer_puts_icon_on_desktop(self):
+        self.assertIn("xdg-user-dir DESKTOP", SETUP)
+        self.assertIn('cp -f "$DESK_DIR/tlh.desktop" "$DESKTOP_DIR/tlh.desktop"', SETUP)
+        self.assertIn("metadata::trusted", SETUP)
+        self.assertIn('chmod +x "$ROOT/scripts/open-tlh.sh"', SETUP)
+
+
+if __name__ == "__main__":
+    unittest.main()
