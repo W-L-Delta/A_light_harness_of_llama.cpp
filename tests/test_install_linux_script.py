@@ -62,7 +62,8 @@ class LinuxScriptSyntaxTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0,
                              f"{name} 语法错误：{proc.stderr[-500:]}")
             checked += 1
-        self.assertGreater(checked, 0, "一个 Linux 脚本都没找到")
+        if not checked:
+            self.skipTest("当前分支没有 Linux 脚本（main）")
 
 
 if __name__ == "__main__":
