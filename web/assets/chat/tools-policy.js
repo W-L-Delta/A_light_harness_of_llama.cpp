@@ -168,7 +168,9 @@
     const auto = approvalGrants();
     const pol = trustPolicy();
     const clamp = PERM_RANK[raw] > PERM_RANK[perm]
-      ? I18N.t("（这张卡上限 {perm}，已按上限收着）", { perm: permText(cardCeiling()) }) : "";
+      ? I18N.t("（已按上限收着：本机 {global} / 这张卡 {card}）", {
+          global: permText(toolCfg.ceiling || "full"), card: permText(cardCeiling()),
+        }) : "";
     btn.title = I18N.t("本会话的工具权限：{perm}", { perm: permText(perm) }) + clamp +
       I18N.t(" · 信任等级：{trust}（{ask}，最多 {steps} 步）",
              { trust: I18N.t(TRUST_LABEL[pol.level] || pol.level),
@@ -223,8 +225,14 @@
       const tip = document.createElement("div");
       tip.className = "it disabled";
       tip.style.cursor = "default";
-      tip.textContent = I18N.t("这张卡上限：{perm}（在控制台模型卡里改）",
-        { perm: permText(cardCeiling()) });
+      // 到底是被「本机上限」还是「这张卡上限」挡住？以前一律怪卡，用户改卡也没用
+      const cardCap = cardCeiling();
+      const globalCap = toolCfg.ceiling || "full";
+      const cardRank = PERM_RANK[cardCap] ?? 3;
+      const globalRank = PERM_RANK[globalCap] ?? 3;
+      tip.textContent = cardRank <= globalRank
+        ? I18N.t("这张卡上限：{perm}（在控制台「模型权限」里改）", { perm: permText(cardCap) })
+        : I18N.t("本机上限：{perm}（在控制台「模型权限」→「本机上限（全局）」里改）", { perm: permText(globalCap) });
       menu.appendChild(tip);
     }
     const auto = approvalGrants();
