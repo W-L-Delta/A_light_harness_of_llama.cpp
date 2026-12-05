@@ -27,13 +27,13 @@
     menu.innerHTML = "";
     Array.from(sel.options).forEach((opt, i) => {
       const it = document.createElement("div");
-      it.className = "tlsel-item";
+      it.className = "tlsel-item" + (opt.disabled ? " disabled" : "");
       it.setAttribute("role", "option");
       it.textContent = opt.textContent;
       it.dataset.index = String(i);
       it.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        if (sel.disabled) return;
+        if (sel.disabled || opt.disabled) return;
         if (sel.selectedIndex !== i) {
           sel.selectedIndex = i;
           sel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -60,8 +60,8 @@
   function closeAll() {
     document.querySelectorAll(".tlsel-menu.show").forEach((m) => {
       m.classList.remove("show");
-      if (m.parentNode) m.parentNode.classList.remove("open");
     });
+    document.querySelectorAll(".tlsel.open").forEach((w) => w.classList.remove("open"));
   }
 
   function placeMenu(sel) {
@@ -109,6 +109,7 @@
     wrap.appendChild(btn);
     document.body.appendChild(menu);   // 挂 body：不被对话框/卡片的 overflow 裁掉
     sel._tlsel = { wrap: wrap, btn: btn, menu: menu };
+    sel.tabIndex = -1;   // 原生 select 被藏起来了，Tab 只停在按钮上
 
     // 代码里直接 `sel.value = x` 时也刷新按钮文案
     const proto = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
@@ -137,7 +138,7 @@
     });
     // 选项是后来填进去的（模型卡、推荐弹窗）：选项一变就重建菜单
     const mo = new MutationObserver(() => refresh(sel));
-    mo.observe(sel, { childList: true, subtree: true });
+    mo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
     sel._tlsel.mo = mo;
 
     buildMenu(sel);
